@@ -1,5 +1,7 @@
 package com.zhaoyao.lightledger.ui
 
+import com.zhaoyao.lightledger.i18n.tr
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -194,18 +196,18 @@ fun AddTransactionSheet(
                 FilterChip(
                     selected = type == TYPE_EXPENSE,
                     onClick = { type = TYPE_EXPENSE },
-                    label = { Text("支出") },
+                    label = { Text(tr("支出")) },
                 )
                 Spacer(Modifier.width(8.dp))
                 FilterChip(
                     selected = type == TYPE_INCOME,
                     onClick = { type = TYPE_INCOME },
-                    label = { Text("收入") },
+                    label = { Text(tr("收入")) },
                 )
                 Spacer(Modifier.weight(1f))
                 if (record != null) {
                     TextButton(onClick = { confirmDelete = true }) {
-                        Text("删除", color = MaterialTheme.colorScheme.error)
+                        Text(tr("删除"), color = MaterialTheme.colorScheme.error)
                     }
                 }
             }
@@ -264,7 +266,7 @@ fun AddTransactionSheet(
                                 expr = centsToPlain(t.amountCents)
                                 if (t.note.isNotBlank()) note = t.note
                             },
-                            label = { Text("${t.name} ${shortYuan(t.amountCents)}") },
+                            label = { Text("${tr(t.name)} ${shortYuan(t.amountCents)}") },
                         )
                     }
                 }
@@ -273,12 +275,12 @@ fun AddTransactionSheet(
             Spacer(Modifier.height(6.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "分类",
+                    tr("分类"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { showWheel = true }) { Text("🎡 转盘帮我选") }
+                TextButton(onClick = { showWheel = true }) { Text(tr("🎡 转盘帮我选")) }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 cats.forEach { c ->
@@ -298,7 +300,7 @@ fun AddTransactionSheet(
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             categoryId = c.id
                         },
-                        label = { Text("${c.emoji} ${c.name}") },
+                        label = { Text("${c.emoji} ${tr(c.name)}") },
                     )
                 }
             }
@@ -307,7 +309,7 @@ fun AddTransactionSheet(
             if (autoMerchant != null) {
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "🏪 商户：$autoMerchant（自动识别，已存入记录）",
+                    tr("🏪 商户：$autoMerchant（自动识别，已存入记录）"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -322,7 +324,7 @@ fun AddTransactionSheet(
                 OutlinedTextField(
                     value = note,
                     onValueChange = { note = it },
-                    placeholder = { Text("备注（选填）") },
+                    placeholder = { Text(tr("备注（选填）")) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -334,7 +336,7 @@ fun AddTransactionSheet(
                 listOf("7", "8", "9", "⌫"),
                 listOf("4", "5", "6", "+"),
                 listOf("1", "2", "3", "-"),
-                listOf("0", ".", "=", "保存"),
+                listOf("0", ".", "=", tr("保存")),
             )
             rows.forEach { row ->
                 Row(
@@ -344,7 +346,7 @@ fun AddTransactionSheet(
                     row.forEach { key ->
                         val modifier = Modifier.weight(1f).height(54.dp)
                         when (key) {
-                            "保存" -> SpringKey(
+                            tr("保存") -> SpringKey(
                                 modifier = modifier,
                                 primary = true,
                                 enabled = saveCents != null && categoryId > 0,
@@ -365,7 +367,7 @@ fun AddTransactionSheet(
                                         )
                                     )
                                 },
-                            ) { Text("保存") }
+                            ) { Text(tr("保存")) }
                             "=" -> SpringKey(
                                 modifier = modifier,
                                 onClick = {
@@ -423,9 +425,9 @@ fun AddTransactionSheet(
                         timeMillis = newDate.atTime(oldTime).atZone(ZONE).toInstant().toEpochMilli()
                     }
                     showDatePicker = false
-                }) { Text("确定") }
+                }) { Text(tr("确定")) }
             },
-            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text("取消") } },
+            dismissButton = { TextButton(onClick = { showDatePicker = false }) { Text(tr("取消")) } },
         ) {
             DatePicker(state = dpState)
         }
@@ -445,19 +447,19 @@ fun AddTransactionSheet(
     if (confirmDelete && record != null) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },
-            title = { Text("删除这笔记录？") },
+            title = { Text(tr("删除这笔记录？")) },
             text = {
-                val catName = categories.firstOrNull { it.id == record.categoryId }?.name ?: "这笔"
-                Text("「$catName」${centsToYuan(record.amountCents)}，删除后无法恢复")
+                val catName = tr(categories.firstOrNull { it.id == record.categoryId }?.name ?: "这笔")
+                Text(tr("「$catName」${centsToYuan(record.amountCents)}，删除后无法恢复"))
             },
             confirmButton = {
                 TextButton(onClick = {
                     confirmDelete = false
                     onDelete(record)
-                }) { Text("删除", color = MaterialTheme.colorScheme.error) }
+                }) { Text(tr("删除"), color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmDelete = false }) { Text("取消") }
+                TextButton(onClick = { confirmDelete = false }) { Text(tr("取消")) }
             },
         )
     }
@@ -501,7 +503,7 @@ private fun SpringBackspaceKey(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Icon(Icons.Default.Backspace, contentDescription = "退格，长按清空")
+        Icon(Icons.Default.Backspace, contentDescription = tr("退格，长按清空"))
     }
 }
 
@@ -544,8 +546,8 @@ private fun moneyPieceLabel(denom: Long): String = when (denom) {
     1000L -> "10"
     500L -> "5"
     100L -> "1"
-    50L -> "5角"
-    else -> "1角"
+    50L -> tr("5角")
+    else -> tr("1角")
 }
 
 @Composable
@@ -555,7 +557,7 @@ private fun MoneyPieces(cents: Long, modifier: Modifier = Modifier) {
     LaunchedEffect(pieces) { scroll.animateScrollTo(0) }
     if (pieces.isEmpty()) {
         Text(
-            "输入金额，看看它变成哪些 3D 钱币 💰",
+            tr("输入金额，看看它变成哪些 3D 钱币 💰"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = modifier,

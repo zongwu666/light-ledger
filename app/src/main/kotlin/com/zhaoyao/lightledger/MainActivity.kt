@@ -1,5 +1,7 @@
 package com.zhaoyao.lightledger
 
+import com.zhaoyao.lightledger.i18n.tr
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -186,18 +188,18 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch {
             val (name, bytes) = withContext(Dispatchers.IO) {
                 try {
-                    var n = "账单文件"
+                    var n = tr("账单文件")
                     contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                         if (c.moveToFirst()) n = c.getString(0) ?: n
                     }
                     val b = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
                     n to b
                 } catch (_: Exception) {
-                    "账单文件" to ByteArray(0)
+                    tr("账单文件") to ByteArray(0)
                 }
             }
             if (bytes.isEmpty()) {
-                Toast.makeText(this@MainActivity, "读取账单文件失败", Toast.LENGTH_SHORT).show()
+                Toast.makeText(this@MainActivity, tr("读取账单文件失败"), Toast.LENGTH_SHORT).show()
             } else {
                 vm.importBill(name, bytes) { msg ->
                     Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()

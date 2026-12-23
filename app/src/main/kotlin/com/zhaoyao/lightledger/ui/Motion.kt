@@ -1,5 +1,7 @@
 package com.zhaoyao.lightledger.ui
 
+import com.zhaoyao.lightledger.i18n.tr
+
 import android.os.SystemClock
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
@@ -566,7 +568,7 @@ fun SpinWheelDialog(
                     Modifier.padding(horizontal = 22.dp, vertical = 20.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text("分类轮盘", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(tr("分类轮盘"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(2.dp))
                     AnimatedContent(
                         targetState = if (spinning) null else if (dragging) "drag" else picked,
@@ -578,9 +580,9 @@ fun SpinWheelDialog(
                         val isDrag = p == "drag"
                         Text(
                             when {
-                                p == null -> "转盘转动中，看看落在哪个分类…"
-                                isDrag -> "松手后轮盘会带着惯性继续转…"
-                                else -> "转到：${(p as? Category)?.emoji ?: ""} ${(p as? Category)?.name ?: ""}"
+                                p == null -> tr("转盘转动中，看看落在哪个分类…")
+                                isDrag -> tr("松手后轮盘会带着惯性继续转…")
+                                else -> tr("转到：${(p as? Category)?.emoji ?: ""} ${tr((p as? Category)?.name ?: "")}")
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = if (p is Category) scheme.primary else scheme.onSurfaceVariant,
@@ -780,21 +782,21 @@ fun SpinWheelDialog(
                     }
                     Spacer(Modifier.height(14.dp))
                     Row {
-                        OutlinedButton(onClick = { if (!spinning) onDismiss() }, enabled = !spinning) { Text("取消") }
+                        OutlinedButton(onClick = { if (!spinning) onDismiss() }, enabled = !spinning) { Text(tr("取消")) }
                         Spacer(Modifier.size(10.dp))
-                        Button(onClick = { spin() }, enabled = !spinning) { Text("再转一次") }
+                        Button(onClick = { spin() }, enabled = !spinning) { Text(tr("再转一次")) }
                     }
                     Spacer(Modifier.height(8.dp))
                     Button(
                         onClick = { picked?.let { onPick(it) } },
                         enabled = !spinning && !dragging && picked != null,
                         modifier = Modifier.fillMaxWidth().height(44.dp),
-                    ) { Text(if (picked != null) "就它了 ✓  ${picked?.emoji ?: ""} ${picked?.name ?: ""}" else "等轮盘停下来…") }
+                    ) { Text(if (picked != null) tr("就它了 ✓  ${picked?.emoji ?: ""} ${tr(picked?.name ?: "")}") else tr("等轮盘停下来…")) }
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        if (spinning) "转到的分类会自动选上，点保存才记账 · 也可以直接用手指拨动轮盘"
-                        else if (picked == null) "用手指拨动轮盘，松手看它停在哪"
-                        else "也可以用手指拨动轮盘重转 · 点保存才记账",
+                        if (spinning) tr("转到的分类会自动选上，点保存才记账 · 也可以直接用手指拨动轮盘")
+                        else if (picked == null) tr("用手指拨动轮盘，松手看它停在哪")
+                        else tr("也可以用手指拨动轮盘重转 · 点保存才记账"),
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.onSurfaceVariant,
                     )

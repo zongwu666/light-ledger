@@ -1,5 +1,7 @@
 package com.zhaoyao.lightledger.ui
 
+import com.zhaoyao.lightledger.i18n.tr
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.Spring
@@ -133,11 +135,11 @@ fun StatsScreen(records: List<TxRecord>, categories: List<Category>) {
             .padding(horizontal = 16.dp)
             .padding(top = 8.dp, bottom = 100.dp),
     ) {
-        Text("统计", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(tr("统计"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            FilterChip(selected = mode == 0, onClick = { mode = 0 }, label = { Text("周报") })
-            FilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text("月报") })
+            FilterChip(selected = mode == 0, onClick = { mode = 0 }, label = { Text(tr("周报")) })
+            FilterChip(selected = mode == 1, onClick = { mode = 1 }, label = { Text(tr("月报")) })
             Spacer(Modifier.weight(1f))
             FilterChip(
                 selected = use3D,
@@ -145,7 +147,7 @@ fun StatsScreen(records: List<TxRecord>, categories: List<Category>) {
                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                     use3D = !use3D
                 },
-                label = { Text(if (use3D) "🧊 3D 立体" else "🧊 2D 平面") },
+                label = { Text(if (use3D) tr("🧊 3D 立体") else tr("🧊 2D 平面")) },
             )
         }
         Spacer(Modifier.height(12.dp))
@@ -173,7 +175,7 @@ private fun WeeklyReport(records: List<TxRecord>, catMap: Map<Long, Category>, t
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("本周支出", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("本周支出"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 AnimatedMoney(exp, MaterialTheme.typography.headlineLarge, MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -183,7 +185,7 @@ private fun WeeklyReport(records: List<TxRecord>, catMap: Map<Long, Category>, t
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     Text(
-                        "较上周 ${if (delta >= 0) "+" else "-"}${centsToYuan(kotlin.math.abs(delta))}（$pctText）",
+                        tr("较上周 ${if (delta >= 0) "+" else "-"}${centsToYuan(kotlin.math.abs(delta))}（$pctText）"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = deltaColor,
                     )
@@ -195,7 +197,7 @@ private fun WeeklyReport(records: List<TxRecord>, catMap: Map<Long, Category>, t
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "本周收入 ${centsToYuan(inc)} · 日均支出 ${centsToYuan(if (exp > 0) exp / 7 else 0)}",
+            tr("本周收入 ${centsToYuan(inc)} · 日均支出 ${centsToYuan(if (exp > 0) exp / 7 else 0)}"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -213,14 +215,14 @@ private fun WeeklyReport(records: List<TxRecord>, catMap: Map<Long, Category>, t
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "每天花了多少",
+                tr("每天花了多少"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
             if (use3D) {
                 Text(
-                    "3D 立体柱",
+                    tr("3D 立体柱"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold,
@@ -229,14 +231,14 @@ private fun WeeklyReport(records: List<TxRecord>, catMap: Map<Long, Category>, t
         }
         if (use3D) {
             Text(
-                "按住左右拖动可旋转视角",
+                tr("按住左右拖动可旋转视角"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(2.dp))
             BarChart3D(
                 values = dayTotals.map { it.second },
-                labels = dayTotals.map { weekdayCn(it.first).removePrefix("周") },
+                labels = dayTotals.map { weekdayCn(it.first).removePrefix(tr("周")) },
                 highlightIndex = dayTotals.indexOfFirst { it.first == today },
                 height = 230.dp,
             )
@@ -269,7 +271,7 @@ private fun WeeklyReport(records: List<TxRecord>, catMap: Map<Long, Category>, t
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            weekdayCn(date).removePrefix("周"),
+                            weekdayCn(date).removePrefix(tr("周")),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (date == today) FontWeight.Bold else FontWeight.Normal,
                             color = if (date == today) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -281,7 +283,7 @@ private fun WeeklyReport(records: List<TxRecord>, catMap: Map<Long, Category>, t
     }
 
     Spacer(Modifier.height(12.dp))
-    CategoryRankCard(curExpense, catMap, exp, "本周分类排行")
+    CategoryRankCard(curExpense, catMap, exp, tr("本周分类排行"))
 
     Spacer(Modifier.height(12.dp))
     TopMerchantCard(curExpense)
@@ -299,11 +301,11 @@ private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, 
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("${ym.monthValue}月支出", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(tr("${ym.monthValue}月支出"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 AnimatedMoney(exp, MaterialTheme.typography.headlineLarge, MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "本月 ${expRecords.size} 笔支出",
+                    tr("本月 ${expRecords.size} 笔支出"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -314,7 +316,7 @@ private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, 
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            "本月收入 ${centsToYuan(inc)} · 结余 ${centsToYuan(inc - exp)}",
+            tr("本月收入 ${centsToYuan(inc)} · 结余 ${centsToYuan(inc - exp)}"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -328,16 +330,16 @@ private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, 
             .sortedByDescending { it.second }
     }
     SectionCard {
-        Text("分类占比", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(tr("分类占比"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(2.dp))
         Text(
-            "点一下环形图的扇区，或点下面的分类，看这一项花了多少",
+            tr("点一下环形图的扇区，或点下面的分类，看这一项花了多少"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Spacer(Modifier.height(10.dp))
         if (slices.isEmpty()) {
-            Text("本月还没有支出记录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("本月还没有支出记录"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             val total = slices.sumOf { it.second }.coerceAtLeast(1L)
             var selected by remember(slices) { mutableIntStateOf(-1) }
@@ -436,21 +438,21 @@ private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, 
                     ) {
                         if (sel != null) {
                             Text(
-                                "${sel.first?.emoji ?: "📦"} ${sel.first?.name ?: "未分类"}",
+                                tr("${sel.first?.emoji ?: "📦"} ${tr(sel.first?.name ?: "未分类")}"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                             AnimatedMoney(sel.second, MaterialTheme.typography.titleMedium, categoryColor(sel.first), fontWeight = FontWeight.Bold)
                             Text(
-                                String.format(Locale.CHINA, "%.1f%% · 再点取消", sel.second * 100.0 / total),
+                                String.format(Locale.CHINA, tr("%.1f%% · 再点取消"), sel.second * 100.0 / total),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         } else {
-                            Text("本月支出", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(tr("本月支出"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             AnimatedMoney(exp, MaterialTheme.typography.titleLarge, MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.Bold)
                             Text(
-                                "点扇区看分类明细",
+                                tr("点扇区看分类明细"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                             )
@@ -478,7 +480,7 @@ private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, 
                         Box(Modifier.size(10.dp).background(categoryColor(cat), CircleShape))
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            "${cat?.emoji ?: "📦"} ${cat?.name ?: "未分类"}",
+                            tr("${cat?.emoji ?: "📦"} ${tr(cat?.name ?: "未分类")}"),
                             style = MaterialTheme.typography.bodyMedium,
                             fontWeight = if (isSel) FontWeight.SemiBold else FontWeight.Normal,
                             modifier = Modifier.weight(1f),
@@ -510,17 +512,17 @@ private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, 
     val maxRec = expRecords.maxByOrNull { it.amountCents }
     val activeDays = expRecords.map { it.timeMillis.toLocalDate() }.distinct().size
     SectionCard {
-        Text("本月洞察", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(tr("本月洞察"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(10.dp))
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            InsightTile(Modifier.weight(1f), 0, "📅 日均支出", avgPerDay)
-            InsightTile(Modifier.weight(1f), 1, "💸 最大一笔", maxRec?.amountCents ?: 0L)
+            InsightTile(Modifier.weight(1f), 0, tr("📅 日均支出"), avgPerDay)
+            InsightTile(Modifier.weight(1f), 1, tr("💸 最大一笔"), maxRec?.amountCents ?: 0L)
             Column(Modifier.weight(1f)) {
                 StaggeredReveal(2) {
                     Column {
-                        Text("✍️ 记账天数", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(tr("✍️ 记账天数"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Spacer(Modifier.height(4.dp))
-                        Text("$activeDays 天", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text(tr("$activeDays 天"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -529,7 +531,7 @@ private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, 
             Spacer(Modifier.height(10.dp))
             val mCat = catMap[maxRec.categoryId]
             Text(
-                "最大一笔：${mCat?.emoji ?: "📦"} ${mCat?.name ?: "未分类"} · ${if (LocalHideAmounts.current) "¥••••" else centsToYuan(maxRec.amountCents)} · ${com.zhaoyao.lightledger.util.formatDateHeader(maxRec.timeMillis.toLocalDate())}",
+                tr("最大一笔：${mCat?.emoji ?: "📦"} ${tr(mCat?.name ?: "未分类")} · ${if (LocalHideAmounts.current) "¥••••" else centsToYuan(maxRec.amountCents)} · ${com.zhaoyao.lightledger.util.formatDateHeader(maxRec.timeMillis.toLocalDate())}"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -548,14 +550,14 @@ private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, 
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                "近 6 个月支出趋势",
+                tr("近 6 个月支出趋势"),
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier.weight(1f),
             )
             if (use3D) {
                 Text(
-                    "3D 立体柱",
+                    tr("3D 立体柱"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.primary,
                     fontWeight = FontWeight.SemiBold,
@@ -564,14 +566,14 @@ private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, 
         }
         if (use3D) {
             Text(
-                "按住左右拖动可旋转视角",
+                tr("按住左右拖动可旋转视角"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(2.dp))
             BarChart3D(
                 values = monthTotals.map { it.second },
-                labels = monthTotals.map { "${it.first.monthValue}月" },
+                labels = monthTotals.map { tr("${it.first.monthValue}月") },
                 highlightIndex = monthTotals.indexOfFirst { it.first == ym },
                 height = 232.dp,
             )
@@ -599,7 +601,7 @@ private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, 
                         }
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "${m.monthValue}月",
+                            tr("${m.monthValue}月"),
                             style = MaterialTheme.typography.labelMedium,
                             fontWeight = if (m == ym) FontWeight.Bold else FontWeight.Normal,
                             color = if (m == ym) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
@@ -611,7 +613,7 @@ private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, 
     }
 
     Spacer(Modifier.height(12.dp))
-    CategoryRankCard(expRecords, catMap, exp, "本月分类排行")
+    CategoryRankCard(expRecords, catMap, exp, tr("本月分类排行"))
 }
 
 @Composable
@@ -625,7 +627,7 @@ private fun CategoryRankCard(expRecords: List<TxRecord>, catMap: Map<Long, Categ
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         if (rank.isEmpty()) {
-            Text("暂无支出记录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("暂无支出记录"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             rank.forEachIndexed { idx, (cat, sum) ->
                 val ratio = if (total > 0) sum.toFloat() / total.toFloat() else 0f
@@ -639,7 +641,7 @@ private fun CategoryRankCard(expRecords: List<TxRecord>, catMap: Map<Long, Categ
                 Column(Modifier.padding(vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            "${cat?.emoji ?: "📦"} ${cat?.name ?: "未分类"}",
+                            tr("${cat?.emoji ?: "📦"} ${tr(cat?.name ?: "未分类")}"),
                             style = MaterialTheme.typography.bodyMedium,
                             modifier = Modifier.weight(1f),
                         )
@@ -684,17 +686,17 @@ private fun InsightTile(modifier: Modifier, index: Int, label: String, cents: Lo
 @Composable
 private fun TopMerchantCard(expRecords: List<TxRecord>) {
     val top = remember(expRecords) {
-        expRecords.groupBy { it.merchant.ifBlank { it.note }.ifBlank { "未备注" } }
+        expRecords.groupBy { it.merchant.ifBlank { it.note }.ifBlank { tr("未备注") } }
             .mapValues { e -> e.value.sumOf { it.amountCents } }
             .toList()
             .sortedByDescending { it.second }
             .take(3)
     }
     SectionCard {
-        Text("常去的商户 / 备注 Top 3", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+        Text(tr("常去的商户 / 备注 Top 3"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
         if (top.isEmpty()) {
-            Text("暂无数据", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(tr("暂无数据"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else {
             top.forEachIndexed { i, (name, sum) ->
                 StaggeredReveal(i) {

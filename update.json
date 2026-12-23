@@ -1,21 +1,20 @@
 {
-  "versionCode": 11,
-  "versionName": "1.10",
+  "versionCode": 12,
+  "versionName": "1.11",
   "date": "2026-12-23",
-  "title": "检测更新 · GitHub 自动更新",
+  "title": "七种语言切换",
   "points": [
-    "新增「检测更新」：我的 → 检测更新，实时查询 GitHub 上最新版本",
-    "每次启动自动检查 GitHub：发现新版本自动弹窗展示更新内容，可一键下载并校验 SHA-256",
-    "每次安装新版 APK 后，首次打开自动弹出更新提示，这次加了什么一目了然",
-    "内置完整更新历史：从 v1.0 到 v1.10 每次加了什么都能回看",
-    "仅更新时联网访问 GitHub 更新源与下载 APK，不上传任何账本数据；离线时自动降级为本地提示"
+    "新增语言设置：简体中文 / 繁體中文 / English / 한국어 / 日本語 / Русский / Français，切换立即生效",
+    "界面文案、分类/模板名、日期星期、更新弹窗与更新历史全部 7 语言适配",
+    "语言选择只保存在本机，切换不联网、不上传任何数据",
+    "启动时自动恢复上次选择的语言；中文简体保持原样"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.10/light-ledger-v1.10.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.11/light-ledger-v1.11.apk",
   "apkMirrorUrls": [
-    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.10.apk",
-    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.10.apk"
+    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.11.apk",
+    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.11.apk"
   ],
-  "apkSize": 20116121,
-  "sha256": "a804a8a7394ad699140a0f6c36a42543079e86f7a9806b4bf0fe0aab5cbd0a4a",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.10"
+  "apkSize": 20230813,
+  "sha256": "b8f6ddf1531ddb04d923c54ddcb6741f20d8105d38863e48905da7119518d348",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.11"
 }

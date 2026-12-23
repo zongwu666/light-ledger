@@ -1,5 +1,7 @@
 package com.zhaoyao.lightledger.ui
 
+import com.zhaoyao.lightledger.i18n.tr
+
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
@@ -126,23 +128,23 @@ fun HomeScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                "轻记",
+                tr("轻记"),
                 style = MaterialTheme.typography.headlineMedium,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f),
             )
             if (searchOpen) {
                 IconButton(onClick = { searchOpen = false; query = "" }) {
-                    Icon(Icons.Default.Close, contentDescription = "关闭搜索")
+                    Icon(Icons.Default.Close, contentDescription = tr("关闭搜索"))
                 }
             } else {
                 IconButton(onClick = { searchOpen = true }) {
-                    Icon(Icons.Default.Search, contentDescription = "搜索")
+                    Icon(Icons.Default.Search, contentDescription = tr("搜索"))
                 }
                 IconButton(onClick = onToggleHide) {
                     Icon(
                         if (hidden) Icons.Default.VisibilityOff else Icons.Default.Visibility,
-                        contentDescription = if (hidden) "显示金额" else "隐藏金额",
+                        contentDescription = if (hidden) tr("显示金额") else tr("隐藏金额"),
                     )
                 }
             }
@@ -162,12 +164,12 @@ fun HomeScreen(
                         pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
                     }
                 }) {
-                    Icon(Icons.Default.ChevronLeft, contentDescription = "上个月")
+                    Icon(Icons.Default.ChevronLeft, contentDescription = tr("上个月"))
                 }
                 Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                     Text(currentYm.toCn(), style = MaterialTheme.typography.titleMedium)
                     Text(
-                        "左右滑动切换月份",
+                        tr("左右滑动切换月份"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -177,7 +179,7 @@ fun HomeScreen(
                         pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(MONTH_PAGE_COUNT - 1))
                     }
                 }) {
-                    Icon(Icons.Default.ChevronRight, contentDescription = "下个月")
+                    Icon(Icons.Default.ChevronRight, contentDescription = tr("下个月"))
                 }
             }
             HorizontalPager(
@@ -281,9 +283,9 @@ private fun MonthPage(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             when {
-                                todayDone && streak >= 2 -> "已连续记账 $streak 天 · 今天也记好啦"
-                                todayDone -> "新的开始 · 今天记下了第 1 天"
-                                else -> "已连续记账 $streak 天 · 今天记一笔就接上啦"
+                                todayDone && streak >= 2 -> tr("已连续记账 $streak 天 · 今天也记好啦")
+                                todayDone -> tr("新的开始 · 今天记下了第 1 天")
+                                else -> tr("已连续记账 $streak 天 · 今天记一笔就接上啦")
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -299,13 +301,13 @@ private fun MonthPage(
                         Text("🧾", fontSize = 40.sp)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "这个月还没有记账",
+                            tr("这个月还没有记账"),
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.SemiBold,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "点下面按钮记第一笔，或到「我的 → 账单导入」导入微信 / 支付宝账单",
+                            tr("点下面按钮记第一笔，或到「我的 → 账单导入」导入微信 / 支付宝账单"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
@@ -315,7 +317,7 @@ private fun MonthPage(
                             val date = if (isCurrentMonth) System.currentTimeMillis()
                             else ym.atDay(1).atTime(12, 0).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
                             onAdd(date)
-                        }) { Text("＋ 记第一笔") }
+                        }) { Text(tr("＋ 记第一笔")) }
                     }
                 }
             }
@@ -339,7 +341,7 @@ private fun MonthPage(
                         )
                         if (dayExpense > 0) {
                             Text(
-                                if (hidden) "支出 ¥••••" else "支出 ${centsToYuan(dayExpense)}",
+                                if (hidden) tr("支出 ¥••••") else tr("支出 ${centsToYuan(dayExpense)}"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -347,7 +349,7 @@ private fun MonthPage(
                         if (dayExpense > 0 && dayIncome > 0) Spacer(Modifier.width(8.dp))
                         if (dayIncome > 0) {
                             Text(
-                                if (hidden) "收入 +¥••••" else "收入 +${centsToYuan(dayIncome)}",
+                                if (hidden) tr("收入 +¥••••") else tr("收入 +${centsToYuan(dayIncome)}"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.primary,
                             )
@@ -415,7 +417,7 @@ private fun SwipeToDeleteRecord(
                 contentAlignment = Alignment.CenterEnd,
             ) {
                 Row(Modifier.padding(end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text("左滑删除", style = MaterialTheme.typography.labelMedium, color = scheme.onErrorContainer)
+                    Text(tr("左滑删除"), style = MaterialTheme.typography.labelMedium, color = scheme.onErrorContainer)
                     Spacer(Modifier.width(6.dp))
                     Icon(Icons.Default.Delete, contentDescription = null, tint = scheme.onErrorContainer)
                 }
@@ -457,14 +459,14 @@ private fun HeroCard(
         Column(Modifier.padding(20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "${ym.monthValue}月支出",
+                    tr("${ym.monthValue}月支出"),
                     style = MaterialTheme.typography.labelLarge,
                     color = scheme.onPrimaryContainer,
                     modifier = Modifier.weight(1f),
                 )
                 if (count > 0) {
                     Text(
-                        "本月已记 $count 笔",
+                        tr("本月已记 $count 笔"),
                         style = MaterialTheme.typography.labelSmall,
                         color = scheme.onPrimaryContainer.copy(alpha = 0.78f),
                         modifier = Modifier
@@ -485,7 +487,7 @@ private fun HeroCard(
             Row(Modifier.fillMaxWidth()) {
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "收入",
+                        tr("收入"),
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.onPrimaryContainer.copy(alpha = 0.75f),
                     )
@@ -498,7 +500,7 @@ private fun HeroCard(
                 }
                 Column(Modifier.weight(1f)) {
                     Text(
-                        "结余",
+                        tr("结余"),
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.onPrimaryContainer.copy(alpha = 0.75f),
                     )
@@ -530,16 +532,16 @@ private fun HeroCard(
                     val pct = (expenseTotal * 100 / budget).toInt()
                     val hidden = LocalHideAmounts.current
                     Text(
-                        if (hidden) "预算 ¥•••• · 已用 $pct%" else "预算 ${centsToYuan(budget)} · 已用 $pct%",
+                        if (hidden) tr("预算 ¥•••• · 已用 $pct%") else tr("预算 ${centsToYuan(budget)} · 已用 $pct%"),
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.onPrimaryContainer,
                         modifier = Modifier.weight(1f),
                     )
                     Text(
                         when {
-                            hidden -> if (over) "已超支" else "还有结余"
-                            over -> "超支 ${centsToYuan(expenseTotal - budget)}"
-                            else -> "剩余 ${centsToYuan(budget - expenseTotal)}"
+                            hidden -> if (over) tr("已超支") else tr("还有结余")
+                            over -> tr("超支 ${centsToYuan(expenseTotal - budget)}")
+                            else -> tr("剩余 ${centsToYuan(budget - expenseTotal)}")
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = scheme.onPrimaryContainer,
@@ -548,7 +550,7 @@ private fun HeroCard(
             } else if (isCurrentMonth) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    "还没设置本月预算，可在「我的」里设置",
+                    tr("还没设置本月预算，可在「我的」里设置"),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onPrimaryContainer.copy(alpha = 0.7f),
                 )
@@ -570,12 +572,12 @@ private fun SearchBar(query: String, onQueryChange: (String) -> Unit) {
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp)
             .focusRequester(focusRequester),
-        placeholder = { Text("搜备注 / 商户 / 分类 / 金额") },
+        placeholder = { Text(tr("搜备注 / 商户 / 分类 / 金额")) },
         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
         trailingIcon = {
             if (query.isNotEmpty()) {
                 IconButton(onClick = { onQueryChange("") }) {
-                    Icon(Icons.Default.Close, contentDescription = "清空")
+                    Icon(Icons.Default.Close, contentDescription = tr("清空"))
                 }
             }
         },
@@ -601,7 +603,7 @@ private fun SearchResults(
             val hay = listOf(
                 rec.note,
                 rec.merchant,
-                cat?.name ?: "",
+                cat?.let { tr(it.name) } ?: "",
                 cat?.emoji ?: "",
                 amount,
                 amount.replace("¥", "").replace(",", ""),
@@ -617,7 +619,7 @@ private fun SearchResults(
     ) {
         item {
             Text(
-                if (q.isEmpty()) "全部记录 · 最近 ${filtered.size} 笔" else "找到 ${filtered.size} 笔",
+                if (q.isEmpty()) tr("全部记录 · 最近 ${filtered.size} 笔") else tr("找到 ${filtered.size} 笔"),
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(vertical = 6.dp),
@@ -630,14 +632,14 @@ private fun SearchResults(
                         Text("🔍", fontSize = 36.sp)
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            if (q.isEmpty()) "还没有任何记录" else "没有找到「$query」相关的记录",
+                            if (q.isEmpty()) tr("还没有任何记录") else tr("没有找到「$query」相关的记录"),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold,
                             textAlign = TextAlign.Center,
                         )
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            "换个关键词试试，或点右上角 × 清空搜索",
+                            tr("换个关键词试试，或点右上角 × 清空搜索"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
