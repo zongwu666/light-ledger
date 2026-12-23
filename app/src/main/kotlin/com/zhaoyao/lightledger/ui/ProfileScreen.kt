@@ -4,9 +4,12 @@ import com.zhaoyao.lightledger.i18n.AppLanguage
 import com.zhaoyao.lightledger.i18n.Lang
 import com.zhaoyao.lightledger.i18n.tr
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -67,6 +70,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.zhaoyao.lightledger.MockBillActivity
 import com.zhaoyao.lightledger.MockPayActivity
 import com.zhaoyao.lightledger.data.Category
 import com.zhaoyao.lightledger.data.TYPE_EXPENSE
@@ -128,6 +132,10 @@ fun ProfileScreen(
     val scanState by AutoBillAccessibilityService.state.collectAsState()
     val records by vm.records.collectAsState()
     var showScanConfirm by remember { mutableStateOf(false) }
+    var showA11yGuide by remember { mutableStateOf(false) }
+    // 进程被杀或重启后，仍显示上一次扫描结果（从本地 pref 读取）
+    val persistedScanMsg = prefs.getString("last_scan_message", "") ?: ""
+    val shownScanMsg = scanState.message.ifBlank { persistedScanMsg }
 
     // v1.7 付款后自动识别 + 隐私与安全中心
     var payWatchEnabled by remember { mutableStateOf(prefs.getBoolean("pay_watch_enabled", true)) }
@@ -184,7 +192,7 @@ fun ProfileScreen(
         }
     }
 
-    // 只负责“跳到系统无障碍列表”，开关由用户在系统页面里自己打开——轻记绝不替你改任何设置
+    // 只负责“跳到系统无障碍列表 / 应用信息”，开关由用户在系统页面里自己打开——轻记绝不替你改任何设置
     fun openA11ySettings() {
         try {
             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -193,11 +201,69 @@ fun ProfileScreen(
         }
     }
 
+    fun openAppDetails() {
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+            )
+        } catch (_: Exception) {
+            resultMsg = tr("请手动打开：设置 → 应用设置 → 应用管理 → 轻记 → 右上角 ⋮")
+        }
+    }
+
+    fun copyScanDiagnostic() {
+        val txt = buildString {
+            appendLine("轻记自动扫描诊断")
+            appendLine("时间：${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())}")
+            appendLine("系统：Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）/ ${Build.MANUFACTURER} ${Build.MODEL} / ${Build.DISPLAY}")
+            appendLine("无障碍开关：${if (a11yOn) "已开启" else "未开启"}（isServiceEnabled=${AutoBillAccessibilityService.isServiceEnabled(context)}）")
+            appendLine("扫描状态：running=${scanState.running} stage=${scanState.stage} imported=${scanState.imported} skipped=${scanState.skipped}")
+            appendLine("结果：${shownScanMsg.ifBlank { "（无）" }}")
+            if (scanState.actions.isNotEmpty()) {
+                appendLine("操作记录：")
+                scanState.actions.forEach { appendLine("· $it") }
+            }
+        }
+        try {
+            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            cm?.setPrimaryClip(ClipData.newPlainText("LightLedger scan diagnostic", txt))
+            resultMsg = tr("诊断信息已复制，可直接粘贴发给我排查。")
+        } catch (_: Exception) {
+            resultMsg = txt
+        }
+    }
+
     fun beginAutoScan(mock: Boolean) {
         showScanConfirm = false
-        if (!AutoBillAccessibilityService.requestScan(context, mock)) {
+        if (!AutoBillAccessibilityService.isServiceEnabled(context)) {
             a11yOn = false
-            openA11ySettings()
+            showA11yGuide = true
+            return
+        }
+        a11yOn = true
+        // 关键：在轻记还是前台时，直接由 Activity 打开第一个目标 App。
+        // 澎湃 OS 会拦截后台服务拉起其他 App（后台弹出界面），这样就不会出现「点了没反应」。
+        var prelaunch: String? = null
+        try {
+            if (mock) {
+                context.startActivity(Intent(context, MockBillActivity::class.java))
+                prelaunch = AutoBillAccessibilityService.MOCK_PACKAGE
+            } else {
+                val pkg = AutoBillAccessibilityService.firstTargetPackage(context)
+                if (pkg != null) {
+                    val li = context.packageManager.getLaunchIntentForPackage(pkg)
+                    if (li != null) {
+                        context.startActivity(li)
+                        prelaunch = pkg
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            prelaunch = null
+        }
+        if (!AutoBillAccessibilityService.requestScan(context, mock, prelaunch)) {
+            a11yOn = AutoBillAccessibilityService.isServiceEnabled(context)
+            showA11yGuide = true
         }
     }
 
@@ -374,7 +440,7 @@ fun ProfileScreen(
                     color = if (a11yOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
                     modifier = Modifier.weight(1f),
                 )
-                OutlinedButton(onClick = { openA11ySettings() }) { Text(if (a11yOn) tr("查看") else tr("去开启")) }
+                OutlinedButton(onClick = { if (a11yOn) openA11ySettings() else showA11yGuide = true }) { Text(if (a11yOn) tr("查看") else tr("去开启")) }
             }
             if (!a11yOn) {
                 Text(
@@ -382,6 +448,9 @@ fun ProfileScreen(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
+                TextButton(onClick = { showA11yGuide = true }) {
+                    Text(tr("开关是灰色的 / 打不开？点我看澎湃 OS 开启步骤"))
+                }
             }
             Spacer(Modifier.height(8.dp))
             if (scanState.running) {
@@ -408,13 +477,13 @@ fun ProfileScreen(
             } else {
                 Button(
                     onClick = {
-                        if (a11yOn) showScanConfirm = true else openA11ySettings()
+                        if (a11yOn) showScanConfirm = true else showA11yGuide = true
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(tr("开始自动扫描微信 + 支付宝账单")) }
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(
-                    onClick = { if (a11yOn) beginAutoScan(mock = true) else openA11ySettings() },
+                    onClick = { if (a11yOn) beginAutoScan(mock = true) else showA11yGuide = true },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(tr("🧪 先演练：用内置模拟账单页试一遍")) }
                 Text(
@@ -423,7 +492,7 @@ fun ProfileScreen(
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (scanState.message.isNotBlank()) {
+            if (shownScanMsg.isNotBlank()) {
                 Spacer(Modifier.height(8.dp))
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
@@ -431,13 +500,16 @@ fun ProfileScreen(
                 ) {
                     Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(tr("上次扫描结果"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                        Text(scanState.message, style = MaterialTheme.typography.bodySmall)
+                        Text(shownScanMsg, style = MaterialTheme.typography.bodySmall)
                         if (scanState.actions.isNotEmpty()) {
                             Spacer(Modifier.height(2.dp))
                             Text(tr("操作记录（只做了这些）："), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             scanState.actions.takeLast(14).forEach { a ->
                                 Text("· $a", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
+                        }
+                        TextButton(onClick = { copyScanDiagnostic() }) {
+                            Text(tr("复制诊断信息（排查失败用）"))
                         }
                     }
                 }
@@ -488,7 +560,7 @@ fun ProfileScreen(
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.weight(1f),
                     )
-                    OutlinedButton(onClick = { openA11ySettings() }) { Text(tr("去开启")) }
+                    OutlinedButton(onClick = { showA11yGuide = true }) { Text(tr("去开启")) }
                 }
                 Text(
                     tr("点「去开启」只会跳到系统无障碍列表，由你自己打开；轻记不会替你改任何开关。"),
@@ -802,6 +874,37 @@ fun ProfileScreen(
             onDismiss = { showTemplates = false },
             onAdd = { name, type, amountCents, categoryId, note -> vm.addTemplate(name, type, amountCents, categoryId, note) },
             onDelete = { id -> vm.deleteTemplate(id) },
+        )
+    }
+    if (showA11yGuide) {
+        AlertDialog(
+            onDismissRequest = { showA11yGuide = false },
+            title = { Text(tr("开启无障碍服务（澎湃 OS 4 / 小米）")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        tr("1. 打开「无障碍」：设置 → 更多设置 → 无障碍 → 无障碍功能，找到「轻记 · 自动扫描账单」并打开。\n") +
+                            tr("2. 列表里没有 / 开关是灰色 / 打开又自动弹回：这是 Android 13+ 对侧载安装 App 的「受限设置」保护，不是轻记故障。点下面「打开应用信息」→ 右上角 ⋮（或「更多」）→ 允许受限设置，再回来打开无障碍。\n") +
+                            tr("3. 回到轻记「我的」页，看到「✅ 无障碍服务已开启」后再点「开始自动扫描」。\n") +
+                            tr("4. 若系统弹「轻记将查看屏幕内容」之类提示，选允许 / 继续。\n") +
+                            tr("5. 若微信 / 支付宝能打开但没被自动操作，可在 应用信息 → 权限 里允许轻记「后台弹出界面」（可选）。"),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        tr("以上都只是在系统设置里跳转，轻记不会替你改任何开关，也不会碰支付、转账、密码等任何按钮。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = { openAppDetails() }) { Text(tr("打开应用信息")) }
+                    Button(onClick = { openA11ySettings() }) { Text(tr("去无障碍设置")) }
+                }
+            },
+            dismissButton = { TextButton(onClick = { showA11yGuide = false }) { Text(tr("知道了")) } },
         )
     }
     if (showScanConfirm) {

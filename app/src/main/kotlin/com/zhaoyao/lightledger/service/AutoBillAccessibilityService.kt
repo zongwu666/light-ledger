@@ -128,6 +128,16 @@ class AutoBillAccessibilityService : AccessibilityService() {
         val enabled = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("pay_watch_enabled", true)
         _payState.value = _payState.value.copy(enabled = enabled, listening = enabled)
         if (enabled) syncPayWatchNotification() else cancelPayWatchNotification()
+        // 用户在等系统连接时点了「开始自动扫描」：连上后自动接着跑
+        val queuedAt = pendingScanAt
+        if (queuedAt != 0L && SystemClock.uptimeMillis() - queuedAt <= 60_000L) {
+            val mock = pendingScanMock
+            val pre = pendingScanPrelaunch
+            pendingScanAt = 0L
+            beginScan(mock, pre)
+        } else {
+            pendingScanAt = 0L
+        }
     }
 
     /**
@@ -232,6 +242,15 @@ class AutoBillAccessibilityService : AccessibilityService() {
         @Volatile
         private var instance: AutoBillAccessibilityService? = null
 
+        // 系统刚开启无障碍但服务还没绑定到进程时（HyperOS 上很常见），先把扫描请求排队，连上后自动开始
+        @Volatile
+        private var pendingScanAt: Long = 0L
+        @Volatile
+        private var pendingScanMock: Boolean = false
+        @Volatile
+        private var pendingScanPrelaunch: String? = null
+        private val pendingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
         private val _state = MutableStateFlow(AutoScanState())
         val state: StateFlow<AutoScanState> = _state.asStateFlow()
 
@@ -286,15 +305,67 @@ class AutoBillAccessibilityService : AccessibilityService() {
             }
         }
 
-        /** 用户在界面点了「开始」：服务已开启返回 true 并启动；没开启返回 false（由界面提示去开启） */
-        fun requestScan(context: Context, mock: Boolean = false): Boolean {
-            val svc = instance ?: return false
-            svc.beginScan(mock)
+        /** 前台第一个要打开的 App：优先微信，其次支付宝；都没装返回 null */
+        fun firstTargetPackage(context: Context): String? {
+            for (pkg in listOf(WECHAT_TARGET.pkg, ALIPAY_TARGET.pkg)) {
+                try {
+                    if (context.packageManager.getLaunchIntentForPackage(pkg) != null) return pkg
+                } catch (_: Throwable) {
+                }
+            }
+            return null
+        }
+
+        /**
+         * 用户在界面点了「开始」：
+         * - 无障碍没开 → 返回 false（由界面弹「如何开启」引导）
+         * - 服务已连接 → 立即开始，返回 true
+         * - 服务已开但系统还没绑定 → 排队等待 onServiceConnected 自动开始（最多等 12 秒并给出可见提示），返回 true
+         */
+        fun requestScan(context: Context, mock: Boolean = false, prelaunchPkg: String? = null): Boolean {
+            if (!isServiceEnabled(context)) return false
+            val svc = instance
+            if (svc != null) {
+                pendingScanAt = 0L
+                svc.beginScan(mock, prelaunchPkg)
+                return true
+            }
+            pendingScanMock = mock
+            pendingScanPrelaunch = prelaunchPkg
+            pendingScanAt = SystemClock.uptimeMillis()
+            // 让界面立刻有反馈，而不是点了没动静
+            _state.value = AutoScanState(running = true, stage = "等待系统连接无障碍服务…", isMock = mock)
+            pendingScope.launch {
+                delay(12_000L)
+                if (pendingScanAt != 0L && instance == null) {
+                    pendingScanAt = 0L
+                    _state.value = AutoScanState(
+                        running = false,
+                        message = "扫描没有开始：无障碍开关是开的，但系统一直没把服务连上。请到系统设置 → 更多设置 → 无障碍 → 无障碍功能，把「轻记 · 自动扫描账单」关掉再重新打开，然后回来重试。若开关是灰色的，请先到 应用信息 → 右上角 ⋮ → 允许受限设置。",
+                        finishedAt = System.currentTimeMillis(),
+                        isMock = mock,
+                    )
+                    cancelScanNotificationCompat(context)
+                }
+            }
             return true
         }
 
+        private fun cancelScanNotificationCompat(context: Context) {
+            try {
+                NotificationManagerCompat.from(context).cancel(SCAN_NOTIFICATION_ID)
+            } catch (_: Throwable) {
+            }
+        }
+
         fun requestStop(reason: String = "已手动停止扫描（没有做任何多余操作）") {
-            instance?.stopScan(reason)
+            pendingScanAt = 0L
+            val svc = instance
+            if (svc != null) {
+                svc.stopScan(reason)
+            } else if (_state.value.running) {
+                _state.value = _state.value.copy(running = false, stage = "", message = reason, finishedAt = System.currentTimeMillis())
+            }
         }
 
         private val ALLOWED_NAV_LABELS = setOf("我", "我的", "服务", "钱包", "账单")
@@ -845,13 +916,13 @@ class AutoBillAccessibilityService : AccessibilityService() {
 
     // ---------------------------------------------------------------- 主流程
 
-    private fun beginScan(mock: Boolean) {
+    private fun beginScan(mock: Boolean, prelaunchPkg: String? = null) {
         if (scanJob?.isActive == true) return
         _state.value = AutoScanState(running = true, stage = "准备开始…", isMock = mock)
         postScanNotification("准备开始…")
         scanJob = serviceScope.launch {
             try {
-                val msg = withTimeoutOrNull(150_000L) { runScanFlow(mock) }
+                val msg = withTimeoutOrNull(150_000L) { runScanFlow(mock, prelaunchPkg) }
                     ?: "扫描超时（最多 2 分半），已自动停止，没有做任何多余操作"
                 completeScan(msg)
             } catch (e: CancellationException) {
@@ -879,6 +950,14 @@ class AutoBillAccessibilityService : AccessibilityService() {
             skipped = cur.skipped,
             finishedAt = System.currentTimeMillis(),
         )
+        // 持久化最近一次结果，方便回到「我的」页或重启 App 后仍能看到失败原因
+        try {
+            getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
+                .putString("last_scan_message", message)
+                .putLong("last_scan_at", System.currentTimeMillis())
+                .commit()
+        } catch (_: Throwable) {
+        }
         cancelScanNotification()
         bringAppToFront()
     }
@@ -894,13 +973,14 @@ class AutoBillAccessibilityService : AccessibilityService() {
         }
     }
 
-    private suspend fun runScanFlow(mock: Boolean): String {
+    private suspend fun runScanFlow(mock: Boolean, prelaunchPkg: String? = null): String {
         val targets = if (mock) listOf(MOCK_TARGET) else listOf(WECHAT_TARGET, ALIPAY_TARGET)
         val notes = ArrayList<String>()
         var totalFound = 0
         var totalImported = 0
         var totalSkipped = 0
         var mockCleaned = 0
+        var prelaunch = prelaunchPkg
 
         for (t in targets) {
             if (!currentCoroutineContext().isActive) break
@@ -909,15 +989,28 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 notes.add(if (t.isMock) "找不到内置演练页" else "没有检测到${t.label}，已跳过")
                 continue
             }
-            setStage("正在打开${t.label}…")
-            try {
-                startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (e: Exception) {
-                notes.add("无法打开${t.label}（${e.message ?: "被系统拦截"}），已跳过")
-                continue
+            // 第一个目标 App 由轻记界面在前台时直接打开（绕过澎湃「后台弹出界面」拦截）；
+            // 如果已经在最前台就不重复拉一次。
+            val alreadyFront = safeRoot(t.pkg) != null
+            if (t.pkg == prelaunch && alreadyFront) {
+                addAction("已由轻记前台打开${t.label}")
+            } else if (alreadyFront) {
+                addAction("${t.label}已在最前台")
+            } else {
+                setStage("正在打开${t.label}…")
+                try {
+                    startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                } catch (e: Exception) {
+                    notes.add("无法打开${t.label}（${e.message ?: "被系统拦截"}），已跳过")
+                    continue
+                }
             }
+            prelaunch = null
             if (!waitForPackage(t.pkg, 9000L)) {
-                notes.add("等待${t.label}界面超时，已跳过（没有做任何点击）")
+                notes.add(
+                    if (t.isMock) "等待${t.label}界面超时，已跳过（没有做任何点击）"
+                    else "等待${t.label}界面超时（可能被系统的「后台弹出界面 / 保护隐私」拦截），没有做任何点击。可以回到轻记手动打开${t.label}再点扫描，或在系统设置里允许轻记「后台弹出界面」"
+                )
                 continue
             }
             delay(700)
