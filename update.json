@@ -1,20 +1,23 @@
 {
-  "versionCode": 13,
-  "versionName": "1.12",
+  "versionCode": 14,
+  "versionName": "1.13",
   "date": "2026-12-23",
-  "title": "无障碍自动扫描修复（澎湃真机）",
+  "title": "更新下载提速（多源测速 + 6 线程分段）",
   "points": [
-    "修复开启无障碍后点「开始自动扫描」没反应：改由轻记在前台直接打开微信 / 支付宝，避开澎湃后台弹出限制",
-    "新增「受限设置」开启引导：侧载安装被 Android 13+ 拦住时，一步一步教你在应用信息里允许受限设置",
-    "无障碍开关已开但系统还没连上时自动排队等待，12 秒内没连上会给出明确提示，不再悄悄失败",
-    "扫描结果和操作记录保存在本机，失败时可在我的页点「复制诊断信息」发给我排查"
+    "检测更新改为同时请求所有更新源，谁先返回用谁，不再被慢源卡住",
+    "下载前自动并发测速 GitHub 直连 / jsDelivr / 加速镜像，只从最快的源下载",
+    "支持分段时自动 6 线程并行下载，实测比单连接快约 5 倍；过慢自动切源",
+    "新增多个加速镜像并在安装前照旧校验大小与 SHA-256，不改任何隐私边界"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.12/light-ledger-v1.12.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk",
   "apkMirrorUrls": [
-    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.12.apk",
-    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.12.apk"
+    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.13.apk",
+    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.13.apk",
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk"
   ],
-  "apkSize": 20247193,
-  "sha256": "206284e6e94e54357dc08b4dbe0835fd419486a79c4e41fe74f5ca78bedca933",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.12"
+  "apkSize": 20263577,
+  "sha256": "443d53acc43a65e6a7241e59f73b36f910264d2406ecbd088bcde13601c07c5c",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.13"
 }

@@ -287,7 +287,7 @@ fun UpdatePromptDialog(
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = if (canDownload) {
-                                tr("🌐 仅从 GitHub 更新源下载 APK，并校验 SHA-256 后才交给系统安装器；不上传任何账本数据")
+                                tr("🌐 仅从本仓库更新源 / 加速镜像下载 APK，并校验 SHA-256 后才交给系统安装器；不上传任何账本数据")
                             } else {
                                 tr("🔒 更新日志内置在本机，离线也能查看")
                             },
@@ -453,7 +453,7 @@ fun UpdateCheckCard() {
                 Text(tr("当前版本 v$name（versionCode $code）"), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    tr("联网检测只访问 GitHub 更新源（${UpdateClient.REPO_OWNER}/${UpdateClient.REPO_NAME}），下载 APK 后先校验 SHA-256 再交给系统安装器；账本数据绝不上传，离线时自动降级为本地提示。"),
+                    tr("联网检测只访问本仓库更新源 / 加速镜像（${UpdateClient.REPO_OWNER}/${UpdateClient.REPO_NAME}），下载 APK 后先校验 SHA-256 再交给系统安装器；账本数据绝不上传，离线时自动降级为本地提示。"),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )

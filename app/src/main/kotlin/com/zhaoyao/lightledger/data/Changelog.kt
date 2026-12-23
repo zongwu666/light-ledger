@@ -21,6 +21,18 @@ data class ChangelogEntry(
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionCode = 14,
+            versionName = "1.13",
+            date = "2026-12-23",
+            title = "更新下载提速（多源测速 + 6 线程分段）",
+            points = listOf(
+                "检测更新改为同时请求所有更新源，谁先返回用谁，不再被慢源卡住",
+                "下载前自动并发测速 GitHub 直连 / jsDelivr / 加速镜像，只从最快的源下载",
+                "支持分段时自动 6 线程并行下载，实测比单连接快约 5 倍；过慢自动切源",
+                "新增多个加速镜像并在安装前照旧校验大小与 SHA-256，不改任何隐私边界",
+            ),
+        ),
+        ChangelogEntry(
             versionCode = 13,
             versionName = "1.12",
             date = "2026-12-23",

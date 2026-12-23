@@ -14,9 +14,20 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
+import java.nio.ByteBuffer
 import java.security.MessageDigest
+import java.util.concurrent.Callable
+import java.util.concurrent.CompletionService
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 
 /**
  * 轻记更新源（GitHub 公开仓库）。
@@ -36,22 +47,36 @@ object UpdateClient {
         "https://cdn.jsdelivr.net/gh/$REPO_OWNER/$REPO_NAME@main/update.json",
     )
 
-    private const val CONNECT_TIMEOUT_MS = 6500
+    private const val CONNECT_TIMEOUT_MS = 4500
     private const val READ_TIMEOUT_MS = 6500
+    private const val PROBE_RANGE_BYTES = 256 * 1024
+    private const val SEGMENT_COUNT = 6
+    private const val MIN_SEGMENT_SIZE = 2L * 1024L * 1024L
     private const val UA = "LightLedger-Android-UpdateChecker"
 
+    /** 并发请求所有更新源，谁先返回有效 JSON 就用谁，避免被慢源拖住 */
     suspend fun fetchLatest(): Result<RemoteRelease> = withContext(Dispatchers.IO) {
-        var lastError: Throwable? = null
-        for (url in updateJsonUrls) {
-            try {
-                val text = httpGetText(url, READ_TIMEOUT_MS)
-                val release = parseRelease(text)
-                return@withContext Result.success(release)
-            } catch (t: Throwable) {
-                lastError = t
+        val pool = Executors.newFixedThreadPool(updateJsonUrls.size)
+        try {
+            val cs: CompletionService<Result<RemoteRelease>> = ExecutorCompletionService(pool)
+            updateJsonUrls.forEach { url ->
+                cs.submit(Callable {
+                    runCatching { parseRelease(httpGetText(url, READ_TIMEOUT_MS)) }
+                })
             }
+            var lastError: Throwable? = null
+            val deadline = System.currentTimeMillis() + 6000L
+            repeat(updateJsonUrls.size) {
+                val left = deadline - System.currentTimeMillis()
+                if (left <= 0) return@repeat
+                val res = cs.poll(left, TimeUnit.MILLISECONDS)?.get() ?: return@repeat
+                if (res.isSuccess) return@withContext res
+                lastError = res.exceptionOrNull() ?: lastError
+            }
+            Result.failure(lastError ?: IOException("无法连接更新服务器"))
+        } finally {
+            pool.shutdownNow()
         }
-        Result.failure(lastError ?: IOException("无法连接更新服务器"))
     }
 
     fun parseRelease(jsonText: String): RemoteRelease {
@@ -135,9 +160,15 @@ object UpdateClient {
         return f
     }
 
+    private data class MirrorProbe(val url: String, val bytesPerSec: Long, val rangeOk: Boolean)
+
     /**
-     * 下载 APK：依次尝试 apkUrl 与镜像；下载到应用专属目录，校验大小与 SHA-256。
-     * 若已经存在校验通过的缓存文件则直接返回。
+     * 下载 APK（v1.13 提速版）：
+     * 1) 同时探测所有下载源（GitHub Release / 镜像 / 加速代理）各自前 256KB 的实时速度；
+     * 2) 只从最快的源下载；
+     * 3) 源支持 Range 时开 6 个连接分段并行下载，并由进度条实时汇总；
+     * 4) 失败或过慢自动切换下一个源，最终仍做大小 + SHA-256 校验。
+     * 只读 GET，不携带账号、Cookie 或账本内容；镜像只看到 IP 与文件请求，校验可防止内容被篡改。
      */
     suspend fun downloadApk(
         context: Context,
@@ -148,58 +179,44 @@ object UpdateClient {
             onProgress(1f)
             return@withContext it
         }
-        val urls = (listOf(release.apkUrl) + release.apkMirrorUrls).filter { it.startsWith("https://") }
+        val urls = (listOf(release.apkUrl) + release.apkMirrorUrls)
+            .filter { it.startsWith("https://") }
+            .distinct()
         if (urls.isEmpty()) throw IOException("更新源没有提供 APK 下载地址")
         val target = apkFileFor(context, release)
+        val tmp = File(target.parentFile, target.name + ".part")
+        val probes = probeMirrors(urls)
+        val ordered = if (probes.isNotEmpty()) {
+            probes.sortedByDescending { it.bytesPerSec }
+        } else {
+            urls.map { MirrorProbe(it, 0L, false) }
+        }
         var lastError: Throwable? = null
-        for (url in urls) {
-            val tmp = File(target.parentFile, target.name + ".part")
+        for (mirror in ordered) {
             try {
                 if (tmp.exists()) tmp.delete()
-                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    connectTimeout = CONNECT_TIMEOUT_MS
-                    readTimeout = 30000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", UA)
+                var done = false
+                if (mirror.rangeOk && release.apkSize >= MIN_SEGMENT_SIZE * 2) {
+                    done = tryParallelDownload(mirror.url, tmp, release, onProgress)
+                    if (!done && tmp.exists()) tmp.delete()
                 }
-                try {
-                    val code = conn.responseCode
-                    if (code !in 200..299) throw IOException("HTTP $code")
-                    val total = conn.contentLengthLong.takeIf { it > 0 } ?: release.apkSize
-                    var downloaded = 0L
-                    conn.inputStream.use { input ->
-                        FileOutputStream(tmp).use { out ->
-                            val buf = ByteArray(64 * 1024)
-                            while (true) {
-                                val n = input.read(buf)
-                                if (n <= 0) break
-                                out.write(buf, 0, n)
-                                downloaded += n
-                                if (total > 0) onProgress((downloaded.toFloat() / total).coerceIn(0f, 0.99f))
-                            }
-                            out.flush()
-                        }
-                    }
-                    if (downloaded <= 0L) throw IOException("下载内容为空")
-                    if (release.apkSize > 0 && downloaded != release.apkSize) {
-                        throw IOException("文件大小不一致")
-                    }
-                    if (release.sha256.isNotEmpty()) {
-                        val actual = sha256Of(tmp)
-                        if (actual != release.sha256) throw IOException("SHA-256 校验失败")
-                    }
-                    if (target.exists()) target.delete()
-                    if (!tmp.renameTo(target)) {
-                        tmp.copyTo(target, overwrite = true)
-                        tmp.delete()
-                    }
-                    onProgress(1f)
-                    return@withContext target
-                } finally {
-                    conn.disconnect()
-                    if (tmp.exists() && !target.exists()) tmp.delete()
+                if (!done) {
+                    singleStreamDownload(mirror.url, tmp, release, onProgress)
                 }
+                if (release.apkSize > 0 && tmp.length() != release.apkSize) {
+                    throw IOException("文件大小不一致")
+                }
+                if (release.sha256.isNotEmpty()) {
+                    val actual = sha256Of(tmp)
+                    if (actual != release.sha256) throw IOException("SHA-256 校验失败")
+                }
+                if (target.exists()) target.delete()
+                if (!tmp.renameTo(target)) {
+                    tmp.copyTo(target, overwrite = true)
+                    tmp.delete()
+                }
+                onProgress(1f)
+                return@withContext target
             } catch (t: Throwable) {
                 lastError = t
                 try {
@@ -209,6 +226,188 @@ object UpdateClient {
             }
         }
         throw IOException("APK 下载失败：${lastError?.message ?: "网络不可用"}")
+    }
+
+    /** 并发测速：每个源 GET Range 前 256KB，记录耗时与是否支持分段 */
+    private fun probeMirrors(urls: List<String>): List<MirrorProbe> {
+        val pool = Executors.newFixedThreadPool(minOf(8, urls.size))
+        try {
+            val futures = urls.map { u ->
+                pool.submit(Callable { runCatching { probeMirror(u) }.getOrNull() })
+            }
+            return futures.mapNotNull { f ->
+                try {
+                    f.get(8, TimeUnit.SECONDS)
+                } catch (_: Throwable) {
+                    null
+                }
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    private fun probeMirror(url: String): MirrorProbe {
+        val t0 = System.nanoTime()
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 3500
+            readTimeout = 4500
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", UA)
+            setRequestProperty("Range", "bytes=0-${PROBE_RANGE_BYTES - 1}")
+        }
+        try {
+            val code = conn.responseCode
+            if (code != 200 && code != 206) throw IOException("HTTP $code")
+            val rangeOk = code == 206
+            var read = 0
+            val buf = ByteArray(32 * 1024)
+            conn.inputStream.use { input ->
+                while (read < PROBE_RANGE_BYTES) {
+                    val n = input.read(buf, 0, minOf(buf.size, PROBE_RANGE_BYTES - read))
+                    if (n <= 0) break
+                    read += n
+                }
+            }
+            if (read <= 0) throw IOException("empty probe")
+            val seconds = System.nanoTime().minus(t0).coerceAtLeast(50_000_000L) / 1_000_000_000.0
+            return MirrorProbe(url, (read / seconds).toLong(), rangeOk)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** 6 连接分段并行下载；任一连接失败返回 false，由上层回退到单连接 */
+    private fun tryParallelDownload(
+        url: String,
+        tmp: File,
+        release: RemoteRelease,
+        onProgress: (Float) -> Unit,
+    ): Boolean {
+        val size = release.apkSize
+        if (size <= 0L) return false
+        val segCount = SEGMENT_COUNT.coerceAtMost(((size + MIN_SEGMENT_SIZE - 1) / MIN_SEGMENT_SIZE).toInt())
+        if (segCount < 2) return false
+        val segSize = (size + segCount - 1) / segCount
+        val failed = AtomicBoolean(false)
+        val err = AtomicReference<Throwable?>(null)
+        val done = AtomicLong(0L)
+        val lastPct = AtomicInteger(-1)
+        val latch = java.util.concurrent.CountDownLatch(segCount)
+        try {
+            RandomAccessFile(tmp, "rw").use { it.setLength(size) }
+            FileOutputStream(tmp).use { out ->
+                val channel = out.channel
+                val pool = Executors.newFixedThreadPool(segCount)
+                try {
+                    repeat(segCount) { idx ->
+                        pool.submit {
+                            try {
+                                val start = idx * segSize
+                                val end = minOf(size - 1, start + segSize - 1)
+                                val len = end - start + 1
+                                val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+                                    requestMethod = "GET"
+                                    connectTimeout = 5000
+                                    readTimeout = 15000
+                                    instanceFollowRedirects = true
+                                    setRequestProperty("User-Agent", UA)
+                                    setRequestProperty("Range", "bytes=$start-$end")
+                                }
+                                try {
+                                    val code = conn.responseCode
+                                    if (code != 206) throw IOException("HTTP $code")
+                                    val buf = ByteArray(128 * 1024)
+                                    var pos = start
+                                    var read = 0L
+                                    val t0 = System.currentTimeMillis()
+                                    conn.inputStream.use { input ->
+                                        while (read < len && !failed.get()) {
+                                            val n = input.read(buf)
+                                            if (n <= 0) break
+                                            channel.write(ByteBuffer.wrap(buf, 0, n), pos)
+                                            pos += n
+                                            read += n
+                                            val d = done.addAndGet(n.toLong())
+                                            val pct = ((d * 100) / size).toInt().coerceIn(0, 99)
+                                            if (lastPct.getAndSet(pct) != pct) onProgress(pct / 100f)
+                                            val now = System.currentTimeMillis()
+                                            if (read < len && now - t0 > 10000 && read * 1000 / (now - t0) < 6000) {
+                                                throw IOException("下载过慢")
+                                            }
+                                        }
+                                    }
+                                    if (read != len) throw IOException("分段不完整")
+                                } finally {
+                                    conn.disconnect()
+                                }
+                            } catch (t: Throwable) {
+                                failed.set(true)
+                                err.compareAndSet(null, t)
+                            } finally {
+                                latch.countDown()
+                            }
+                        }
+                    }
+                    val finished = latch.await(150, TimeUnit.SECONDS)
+                    if (!finished) failed.set(true)
+                    pool.shutdownNow()
+                } catch (t: Throwable) {
+                    pool.shutdownNow()
+                    throw t
+                }
+            }
+            if (failed.get()) return false
+            if (tmp.length() != size) return false
+            // 每段是否写满：由单连接回退 + 最终 SHA-256 兜底
+            return true
+        } catch (_: Throwable) {
+            return false
+        }
+    }
+
+    /** 单连接流式下载，带低速熔断（10 秒后均速低于 6KB/s 切源） */
+    private fun singleStreamDownload(
+        url: String,
+        tmp: File,
+        release: RemoteRelease,
+        onProgress: (Float) -> Unit,
+    ) {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = CONNECT_TIMEOUT_MS
+            readTimeout = 12000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", UA)
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IOException("HTTP $code")
+            val total = conn.contentLengthLong.takeIf { it > 0 } ?: release.apkSize
+            var downloaded = 0L
+            val t0 = System.currentTimeMillis()
+            conn.inputStream.use { input ->
+                FileOutputStream(tmp).use { out ->
+                    val buf = ByteArray(128 * 1024)
+                    while (true) {
+                        val n = input.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                        downloaded += n
+                        if (total > 0) onProgress((downloaded.toFloat() / total).coerceIn(0f, 0.99f))
+                        val now = System.currentTimeMillis()
+                        if (now - t0 > 10000 && downloaded * 1000 / (now - t0) < 6000) {
+                            throw IOException("下载过慢")
+                        }
+                    }
+                    out.flush()
+                }
+            }
+            if (downloaded <= 0L) throw IOException("下载内容为空")
+        } finally {
+            conn.disconnect()
+        }
     }
 
     /**
