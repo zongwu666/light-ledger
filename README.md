@@ -23,6 +23,7 @@
 - **一键导入账单**：导入微信 / 支付宝 / 京东 / 淘宝等导出的账单文件（csv / xlsx / zip）
 - **自动记账（可选）**：支持通知监听识别付款结果 + 无障碍只读扫描微信 / 支付宝账单（仅点击白名单位置，内置模拟演练页）
 - **7 种语言切换**：简体中文 / 繁體中文 / English / 한국어 / 日本語 / Русский / Français，我的 → 语言里一点即切、立即生效；界面文案、分类与模板名、日期星期、更新弹窗与更新历史全部本地化；语言选择只存本机 SharedPreferences，不联网、不上传任何数据
+- **更新下载提速**：检测更新并发请求全部更新源取最先响应者；下载前并发测速 GitHub 直连 / jsDelivr / 加速镜像，支持分段时 6 线程并行下载（实测约 5 倍），失败或过慢自动切源
 - **检测更新**：启动时自动检查 GitHub 最新版本，发现新版自动弹窗；支持应用内下载 APK 并校验 SHA-256 后交给系统安装器；安装新版后首次打开自动弹出更新说明
 - **无障碍开启引导**：侧载安装遇 Android 13+「受限设置」拦截或无障碍开关灰色时，我的页会弹出 5 步开启引导；可在应用信息 → ⋮ → 允许受限设置；开关已开但服务未连接时自动排队等待并给出提示；失败时一键复制诊断信息（不含账本内容）。调用无障碍前会由轻记在前台打开微信 / 支付宝，避开澎湃后台弹出限制
 - **隐私与安全**：默认不联网（仅更新时访问本仓库更新源）；无账号、无第三方 SDK；禁云备份；防截屏 / 防录屏 / 防悬浮窗遮挡；敏感字段用 Android Keystore AES-256-GCM 加密；无应用锁，打开即用
@@ -31,13 +32,13 @@
 
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
-- v1.12 APK：[`releases/light-ledger-v1.12.apk`](releases/light-ledger-v1.12.apk)
+- v1.13 APK：[`releases/light-ledger-v1.13.apk`](releases/light-ledger-v1.13.apk)
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.12-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.12-调试版.apk`。
+1. 把 `轻记-v1.13-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.13-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
 4. 想让应用显示其他语言：**我的 → 语言**，选择后立即生效，下次启动自动记住。
@@ -83,13 +84,13 @@
 
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
-- v1.12 APK: [`releases/light-ledger-v1.12.apk`](releases/light-ledger-v1.12.apk)
+- v1.13 APK: [`releases/light-ledger-v1.13.apk`](releases/light-ledger-v1.13.apk)
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.12-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.12-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.13-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.13-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
 3. To change the display language: **Me → Language**, tap a language and it applies immediately; the choice persists across restarts.
 
