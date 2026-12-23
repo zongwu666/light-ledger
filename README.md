@@ -13,7 +13,7 @@
 
 ## 中文简介
 
-**轻记（LightLedger）** 是一款面向 Android（适配 Redmi K70E / 澎湃 OS 4，Android 8+）的本地记账应用：不注册账号、不把账本上传云端，数据只保存在你自己的手机里，离线也能完整记账。
+**轻记（LightLedger）** 是一款面向 Android 8+ 的本地记账应用，**不限定红米 K70E 一款机型**，其他 Android 8 及以上手机同样可以安装使用；只是目前开发阶段只在 **Redmi K70E（澎湃 OS 4）** 上做了实测，其它机型/系统未逐一验证，可能有个别效果差异。不注册账号、不把账本上传云端，数据只保存在你自己的手机里，离线也能完整记账。
 
 ### 主要功能
 
@@ -34,7 +34,7 @@
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
-### 安装到红米 K70E
+### 安装（以红米 K70E 为例）
 
 1. 把 `轻记-v1.11-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.11-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
@@ -65,7 +65,7 @@
 
 ## English
 
-**LightLedger** is a privacy-first, local-first personal finance app for Android (tested on Redmi K70E / HyperOS 4, Android 8+). No account, no cloud sync — your ledger stays on your device and works fully offline.
+**LightLedger** is a privacy-first, local-first personal finance app for Android 8+. It is **not limited to the Redmi K70E** — any Android 8+ phone can install it; however, it has so far only been tested on a **Redmi K70E (HyperOS 4)**, so other models/ROMs have not been individually verified and minor visual differences are possible. No account, no cloud sync — your ledger stays on your device and works fully offline.
 
 ### Highlights
 
@@ -86,7 +86,7 @@
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
-### Install on Redmi K70E
+### Install (using Redmi K70E as an example)
 
 1. Copy `轻记-v1.11-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.11-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
