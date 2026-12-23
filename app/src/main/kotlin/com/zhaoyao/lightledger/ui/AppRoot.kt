@@ -1,0 +1,352 @@
+package com.zhaoyao.lightledger.ui
+
+import android.content.Context
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.PieChart
+import androidx.compose.material.icons.filled.ReceiptLong
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.zhaoyao.lightledger.data.Changelog
+import com.zhaoyao.lightledger.data.ChangelogEntry
+import com.zhaoyao.lightledger.data.RemoteRelease
+import com.zhaoyao.lightledger.data.TYPE_EXPENSE
+import com.zhaoyao.lightledger.data.TxRecord
+import com.zhaoyao.lightledger.data.UpdateClient
+import com.zhaoyao.lightledger.util.centsToYuan
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private data class TabItem(val label: String, val icon: ImageVector)
+
+@Composable
+fun AppRoot(
+    vm: LedgerViewModel = viewModel(),
+    themeMode: Int,
+    dynamicColor: Boolean,
+    onThemeModeChange: (Int) -> Unit,
+    onDynamicColorChange: (Boolean) -> Unit,
+    secureScreen: Boolean = true,
+    onSecureScreenChange: (Boolean) -> Unit = {},
+) {
+    val records by vm.records.collectAsStateWithLifecycle()
+    val categories by vm.categories.collectAsStateWithLifecycle()
+    val templates by vm.templates.collectAsStateWithLifecycle()
+    val budgets by vm.budgets.collectAsStateWithLifecycle()
+
+    var tab by rememberSaveable { mutableIntStateOf(0) }
+    var hideAmounts by rememberSaveable { mutableStateOf(false) }
+    var sheetOpen by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<TxRecord?>(null) }
+    var prefill by remember { mutableStateOf<TxRecord?>(null) }
+    var presetDate by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    val confetti = rememberConfettiState()
+    val scope = rememberCoroutineScope()
+    var lastAddedId by remember { mutableStateOf<Long?>(null) }
+
+    // v1.10 更新检查：
+    // 1) 刚安装新版 APK 后首次打开 → 自动弹「新版本更新提示」（离线，读内置更新日志）；
+    // 2) 每次启动后台静默查一次 GitHub update.json → 有更新版本则自动弹窗，可直接下载校验安装。
+    val appContext = LocalContext.current
+    val updatePrefs = remember { appContext.getSharedPreferences("settings", Context.MODE_PRIVATE) }
+    val (installedCode, _) = remember { installedAppVersion(appContext) }
+    var startupLocalEntry by remember { mutableStateOf<ChangelogEntry?>(null) }
+    var startupLocalFrom by remember { mutableStateOf<String?>(null) }
+    var startupRemote by remember { mutableStateOf<RemoteRelease?>(null) }
+    LaunchedEffect(Unit) {
+        val seen = updatePrefs.getInt("seen_version_code", 0)
+        if (installedCode > 0 && installedCode > seen) {
+            delay(380)
+            startupLocalFrom = if (seen > 0) Changelog.forCode(seen)?.versionName else null
+            startupLocalEntry = Changelog.currentFor(installedCode)
+        }
+        delay(500)
+        // 自动检查失败时保持安静（离线 / 网络受限时不影响使用），手动检测会给出明确提示
+        UpdateClient.fetchLatest().onSuccess { r ->
+            if (r.versionCode > installedCode &&
+                r.versionCode > updatePrefs.getInt("prompted_remote_code", 0)
+            ) {
+                startupRemote = r
+            }
+        }
+    }
+
+    // 智能预选：取该类型最近一笔记录的分类（records 已按时间倒序）
+    val defaultCategoryForType: (Int) -> Long = remember(records) {
+        { t -> records.firstOrNull { it.type == t }?.categoryId ?: -1L }
+    }
+
+    // 点了付款提醒通知里的「记一笔」：打开记账面板并预填金额 / 分类 / 商户
+    val quick by vm.quickPrefill.collectAsStateWithLifecycle()
+    LaunchedEffect(quick) {
+        val q = quick ?: return@LaunchedEffect
+        editing = null
+        prefill = TxRecord(
+            id = 0,
+            type = q.type,
+            amountCents = q.amountCents,
+            categoryId = q.categoryId,
+            note = q.note,
+            merchant = q.merchant,
+            timeMillis = q.timeMillis,
+            source = q.source,
+            extId = q.extId,
+        )
+        presetDate = q.timeMillis
+        sheetOpen = true
+        vm.consumeQuickAdd()
+    }
+
+    val openAdd: (Long) -> Unit = { date ->
+        editing = null
+        prefill = null
+        presetDate = date
+        sheetOpen = true
+    }
+    val openEdit: (TxRecord) -> Unit = { rec ->
+        editing = rec
+        prefill = null
+        sheetOpen = true
+    }
+
+    val tabs = listOf(
+        TabItem("明细", Icons.Default.ReceiptLong),
+        TabItem("统计", Icons.Default.PieChart),
+        TabItem("日历", Icons.Default.DateRange),
+        TabItem("我的", Icons.Default.Person),
+    )
+
+    CompositionLocalProvider(LocalHideAmounts provides hideAmounts) {
+    Box(Modifier.fillMaxSize()) {
+        Scaffold(
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            bottomBar = {
+                NavigationBar {
+                    tabs.forEachIndexed { i, item ->
+                        val selected = tab == i
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (selected) 1.18f else 1f,
+                            animationSpec = spring(dampingRatio = 0.38f, stiffness = 420f),
+                            label = "tab_icon_scale",
+                        )
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = { tab = i },
+                            icon = {
+                                Icon(
+                                    item.icon,
+                                    contentDescription = item.label,
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    },
+                                )
+                            },
+                            label = { Text(item.label) },
+                        )
+                    }
+                }
+            },
+            floatingActionButton = {
+                AnimatedVisibility(
+                    visible = tab != 3,
+                    enter = scaleIn(spring(dampingRatio = 0.50f, stiffness = 380f)) + fadeIn(tween(200)),
+                    exit = scaleOut(tween(140)) + fadeOut(tween(140)),
+                ) {
+                    ExtendedFloatingActionButton(
+                        onClick = { openAdd(System.currentTimeMillis()) },
+                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
+                        text = { Text("记一笔") },
+                    )
+                }
+            },
+        ) { innerPad ->
+            Box(Modifier.fillMaxSize().padding(innerPad)) {
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = {
+                        val dir = if (targetState > initialState) 1 else -1
+                        (fadeIn(tween(220)) + slideInHorizontally(
+                            animationSpec = spring(dampingRatio = 0.86f, stiffness = Spring.StiffnessMediumLow),
+                        ) { dir * it / 8 }) togetherWith
+                            (fadeOut(tween(150)) + slideOutHorizontally(
+                                animationSpec = spring<IntOffset>(dampingRatio = 0.9f, stiffness = Spring.StiffnessMediumLow),
+                            ) { -dir * it / 12 })
+                    },
+                    label = "tab_content",
+                ) { t ->
+                    when (t) {
+                        0 -> HomeScreen(
+                            records = records,
+                            categories = categories,
+                            budgets = budgets,
+                            onToggleHide = { hideAmounts = !hideAmounts },
+                            onEdit = openEdit,
+                            onDelete = { rec ->
+                                vm.deleteRecord(rec.id)
+                                val cat = categories.firstOrNull { it.id == rec.categoryId }
+                                scope.launch {
+                                    val result = snackbarHostState.showSnackbar(
+                                        message = "已删除 · ${cat?.emoji ?: "📦"} ${cat?.name ?: "未分类"} ${if (hideAmounts) "¥••••" else centsToYuan(rec.amountCents)}",
+                                        actionLabel = "撤销",
+                                        duration = SnackbarDuration.Short,
+                                    )
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        vm.addRecord(rec.copy(id = 0, extId = ""))
+                                    }
+                                }
+                            },
+                            onAdd = openAdd,
+                        )
+                        1 -> StatsScreen(records, categories)
+                        2 -> CalendarScreen(records, categories, onEdit = openEdit)
+                        else -> ProfileScreen(
+                            vm = vm,
+                            categories = categories,
+                            templates = templates,
+                            budgets = budgets,
+                            themeMode = themeMode,
+                            dynamicColor = dynamicColor,
+                            onThemeModeChange = onThemeModeChange,
+                            onDynamicColorChange = onDynamicColorChange,
+                            secureScreen = secureScreen,
+                            onSecureScreenChange = onSecureScreenChange,
+                        )
+                    }
+                }
+            }
+        }
+        // 保存成功后的撒花 + 金币庆祝层（不拦截触摸）
+        ConfettiBurst(trigger = confetti.trigger, modifier = Modifier.fillMaxSize())
+    }
+    }
+
+    if (sheetOpen) {
+        AddTransactionSheet(
+            record = editing,
+            prefill = prefill,
+            categories = categories,
+            templates = templates,
+            initialDate = presetDate,
+            defaultCategoryForType = defaultCategoryForType,
+            onDismiss = {
+                sheetOpen = false
+                prefill = null
+            },
+            onSave = { rec ->
+                val isNew = rec.id <= 0L
+                if (isNew) {
+                    vm.addRecord(rec) { id -> lastAddedId = id }
+                } else {
+                    vm.updateRecord(rec)
+                }
+                sheetOpen = false
+                prefill = null
+                if (isNew) {
+                    confetti.launch()
+                    val cat = categories.firstOrNull { it.id == rec.categoryId }
+                    val msg = "已记一笔 · ${cat?.emoji ?: "📦"} ${cat?.name ?: "未分类"} ${if (hideAmounts) "¥••••" else centsToYuan(rec.amountCents)}"
+                    scope.launch {
+                        val result = snackbarHostState.showSnackbar(
+                            message = msg,
+                            actionLabel = "撤销",
+                            duration = SnackbarDuration.Short,
+                        )
+                        if (result == SnackbarResult.ActionPerformed) {
+                            var id = lastAddedId
+                            if (id == null) {
+                                delay(250)
+                                id = lastAddedId
+                            }
+                            id?.let {
+                                vm.deleteRecord(it)
+                                lastAddedId = null
+                            }
+                        }
+                    }
+                } else {
+                    scope.launch { snackbarHostState.showSnackbar("已更新") }
+                }
+            },
+            onDelete = { rec ->
+                vm.deleteRecord(rec.id)
+                sheetOpen = false
+                prefill = null
+            },
+        )
+    }
+
+    // 启动自动更新提示：本地新装版本优先，其次是在线发现的新版本
+    val localEntry = startupLocalEntry
+    if (localEntry != null) {
+        UpdatePromptDialog(
+            entry = localEntry,
+            previousVersionName = startupLocalFrom,
+            autoMode = true,
+            onDismiss = {
+                updatePrefs.edit().putInt("seen_version_code", installedCode).apply()
+                startupLocalEntry = null
+            },
+        )
+    } else {
+        val remoteEntry = startupRemote
+        if (remoteEntry != null) {
+            UpdatePromptDialog(
+                entry = remoteEntry.toEntry(),
+                autoMode = false,
+                remote = remoteEntry,
+                installedCode = installedCode,
+                onDismiss = {
+                    updatePrefs.edit().putInt("prompted_remote_code", remoteEntry.versionCode).apply()
+                    startupRemote = null
+                },
+            )
+        }
+    }
+}

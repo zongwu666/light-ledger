@@ -1,0 +1,149 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- v1.10 检测更新：仅用于访问 GitHub 更新源与下载新版 APK，不上传任何账本数据 -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 防悬浮窗遮挡 / 点按劫持：开启防截屏保护时用 Window.setHideOverlayWindows 挡住盖在轻记上面的悬浮窗 -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+
+    <!-- 只查询微信、支付宝的启动入口（用于自动打开账单页）；不查询、不读取其他任何 App -->
+    <queries>
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.eg.android.AlipayGphone" />
+    </queries>
+
+    <application
+        android:name=".LightLedgerApp"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.LightLedger">
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- 用其他应用打开账单文件（csv / xlsx / zip） -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:mimeType="text/csv" />
+                <data android:mimeType="text/comma-separated-values" />
+                <data android:mimeType="application/csv" />
+                <data android:mimeType="application/vnd.ms-excel" />
+                <data android:mimeType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" />
+                <data android:mimeType="application/zip" />
+                <data android:mimeType="application/x-zip-compressed" />
+                <data android:mimeType="application/octet-stream" />
+                <data android:scheme="content" />
+                <data android:scheme="file" />
+            </intent-filter>
+            <!-- 从文件管理器 / 微信里「分享」账单文件到轻记 -->
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- v1.10：把下载并校验过的 APK 通过 FileProvider 安全交给系统安装器（不开放文件 URI） -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
+        <receiver
+            android:name=".service.PayPromptDismissReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.zhaoyao.lightledger.action.DISMISS_PAY_PROMPT" />
+            </intent-filter>
+        </receiver>
+
+        <service
+            android:name=".service.PayNotificationListener"
+            android:exported="true"
+            android:label="轻记自动记账"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- 无障碍自动扫描账单：只读导航（详见 res/xml/auto_bill_config.xml 与服务的注释） -->
+        <service
+            android:name=".service.AutoBillAccessibilityService"
+            android:exported="true"
+            android:label="轻记 · 自动扫描账单"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/auto_bill_config" />
+        </service>
+
+        <receiver
+            android:name=".service.AutoBillStopReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.zhaoyao.lightledger.action.STOP_AUTO_SCAN" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 付款识别常驻通知上的「暂停」按钮：只改轻记自己的开关 -->
+        <receiver
+            android:name=".service.PayWatchActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.zhaoyao.lightledger.action.PAUSE_PAY_WATCH" />
+            </intent-filter>
+        </receiver>
+
+        <!-- 内置演练页：模拟支付宝「支付成功」页，验证付款后自动识别 + 悬浮确认卡（不会产生任何真实扣款） -->
+        <activity
+            android:name=".MockPayActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="支付成功页演练（模拟页）"
+            android:theme="@style/Theme.LightLedger" />
+
+        <!-- 内置演练页：模拟微信账单界面，供用户在不动真实微信 / 支付宝的情况下先看自动扫描怎么操作 -->
+        <activity
+            android:name=".MockBillActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:label="账单扫描演练（模拟页）"
+            android:theme="@style/Theme.LightLedger" />
+
+        <receiver
+            android:name=".widget.LightLedgerWidgetProvider"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/lightledger_widget_info" />
+        </receiver>
+    </application>
+
+</manifest>

@@ -1,0 +1,344 @@
+package com.zhaoyao.lightledger.util
+
+import com.zhaoyao.lightledger.data.Category
+import com.zhaoyao.lightledger.data.TYPE_EXPENSE
+import com.zhaoyao.lightledger.data.TYPE_INCOME
+import com.zhaoyao.lightledger.data.TxRecord
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
+import java.nio.charset.Charset
+import java.nio.charset.CodingErrorAction
+import java.util.zip.ZipInputStream
+
+data class BillParseResult(
+    val records: List<TxRecord>,
+    val skipped: Int,
+    /** wechat / alipay / jd / taobao / tmall / pdd / jdorder / shop */
+    val source: String,
+    val label: String,
+)
+
+/**
+ * 账单解析 + 自动分类。支持：
+ *  - 微信支付账单（csv / xlsx / zip）
+ *  - 支付宝账单（csv / xlsx / zip）
+ *  - 京东钱包账单（csv / xlsx，表头和支付宝类似）
+ *  - 淘宝 / 天猫 / 京东 / 拼多多 电脑端「导出订单」（xlsx / csv，一行一个订单）
+ */
+object BillImporter {
+
+    private val ORDER_SKIP_STATUS = listOf("关闭", "取消", "未付款", "待付款", "等待付款", "交易失败", "已失效", "退款")
+    private val PAY_SKIP_STATUS = listOf("关闭", "失败", "退款")
+
+    fun parse(fileName: String, bytes: ByteArray, categories: List<Category>): BillParseResult {
+        if (bytes.isEmpty()) throw IllegalArgumentException("文件是空的")
+
+        // 1. 统一成行列表：xlsx 直接读第一张表；zip 里找表格文件解出来；否则按文本 csv 解析
+        val rows: List<List<String>> = run {
+            val xlsx = XlsxReader.tryRead(bytes)
+            if (xlsx != null) {
+                xlsx.map { r -> r.map { clean(it) } }.filter { r -> r.any { it.isNotEmpty() } }
+            } else {
+                val content = if (isZip(bytes)) {
+                    unzipFirstSheetFile(bytes) ?: throw IllegalArgumentException("压缩包里没找到表格文件（csv / xlsx）")
+                } else bytes
+                val xlsx2 = XlsxReader.tryRead(content)
+                if (xlsx2 != null) {
+                    xlsx2.map { r -> r.map { clean(it) } }.filter { r -> r.any { it.isNotEmpty() } }
+                } else {
+                    val text = decodeSmart(content)
+                    text.split(Regex("\r?\n"))
+                        .map { line -> parseCsvLine(line.trim().trimStart('`').trim()).map { clean(it) } }
+                        .filter { it.isNotEmpty() }
+                }
+            }
+        }
+
+        // 2. 找表头：支付账单（含「交易时间」+「收/支」）或购物订单导出（订单号 + 金额 + 时间）
+        val payHeaderIdx = rows.indexOfFirst { isPayHeader(it) }
+        val orderHeaderIdx = rows.indexOfFirst { isOrderHeader(it) }
+        val useOrder = orderHeaderIdx >= 0 && (payHeaderIdx < 0 || orderHeaderIdx < payHeaderIdx)
+        val headerIdx = if (useOrder) orderHeaderIdx else payHeaderIdx
+        if (headerIdx < 0) {
+            throw IllegalArgumentException("没找到账单表头，请确认是微信 / 支付宝 / 京东账单或淘宝等订单导出文件")
+        }
+        val header = rows[headerIdx].map { normalizeHeader(it) }.toList()
+        val preamble = (rows.take(headerIdx).flatten() + fileName).joinToString(" ")
+
+        val col: (List<String>) -> Int = { names ->
+            val exact = names.firstNotNullOfOrNull { n -> header.indexOfFirst { it == n }.takeIf { i -> i >= 0 } }
+            exact ?: names.firstNotNullOfOrNull { n -> header.indexOfFirst { it.contains(n) }.takeIf { i -> i >= 0 } } ?: -1
+        }
+
+        val catId = HashMap<String, Long>()
+        for (c in categories) catId["${c.type}:${c.name}"] = c.id
+        fun resolve(type: Int, textForRule: String, fallbackName: String): Long {
+            var name = AutoCategory.categoryNameFor(textForRule, type)
+            if (name == "其他" && fallbackName != "其他" && catId.containsKey("$type:$fallbackName")) name = fallbackName
+            return catId["$type:$name"] ?: catId["$type:其他"] ?: categories.firstOrNull { it.type == type }?.id ?: 0L
+        }
+
+        return if (useOrder) {
+            parseOrderExport(rows, headerIdx, preamble, fileName, col, ::resolve)
+        } else {
+            parsePaymentBill(rows, headerIdx, header, preamble, col, ::resolve)
+        }
+    }
+
+    // ------------------------------------------------------------------ 支付账单
+
+    private fun parsePaymentBill(
+        rows: List<List<String>>,
+        headerIdx: Int,
+        header: List<String>,
+        preamble: String,
+        col: (List<String>) -> Int,
+        resolve: (Int, String, String) -> Long,
+    ): BillParseResult {
+        val iTime = col(listOf("交易时间", "交易日期", "付款时间", "时间"))
+        val iDir = col(listOf("收/支", "收支"))
+        val iAmount = col(listOf("金额(元)", "金额（元）", "金额", "交易金额"))
+        val iMerchant = col(listOf("交易对方", "商户名称", "交易商户", "对方户名", "商户"))
+        val iGoods = col(listOf("商品说明", "商品", "交易说明", "商品名称", "交易备注"))
+        val iStatus = col(listOf("当前状态", "交易状态", "状态"))
+        val iExt = col(listOf("交易单号", "交易订单号", "交易流水号", "订单号", "流水号", "商户单号"))
+
+        val sig = header.joinToString("|")
+        val lowPre = preamble.lowercase()
+        val source = when {
+            preamble.contains("微信") || lowPre.contains("wechat") || lowPre.contains("weixin") || sig.contains("商户单号") -> "wechat"
+            preamble.contains("京东") || lowPre.contains("jd") -> "jd"
+            preamble.contains("支付宝") || sig.contains("交易订单号") || sig.contains("对方账号") || sig.contains("收/付款方式") -> "alipay"
+            else -> "alipay"
+        }
+        val label = when (source) {
+            "wechat" -> "微信支付账单"
+            "jd" -> "京东账单"
+            else -> "支付宝账单"
+        }
+
+        val records = ArrayList<TxRecord>()
+        var skipped = 0
+        val seenExt = HashMap<String, Int>()
+        for (r in rows.drop(headerIdx + 1)) {
+            if (r.size < 4) continue
+            fun cell(i: Int) = if (i in r.indices) r[i].trim() else ""
+            val timeStr = cell(iTime)
+            if (parseDateTimeMillis(timeStr) == null) continue
+
+            val dir = cell(iDir)
+            val type = when {
+                dir.contains("不计") -> { skipped++; continue }
+                dir == "支出" || dir == "支" || dir.contains("支出") -> TYPE_EXPENSE
+                dir == "收入" || dir == "收" || dir.contains("收入") -> TYPE_INCOME
+                else -> { skipped++; continue }
+            }
+            val status = cell(iStatus)
+            if (PAY_SKIP_STATUS.any { status.contains(it) }) { skipped++; continue }
+
+            val amount = parseYuanToCents(cell(iAmount).replace("+", "")) ?: run { skipped++; continue }
+            if (amount <= 0) { skipped++; continue }
+            val timeMillis = parseDateTimeMillis(timeStr) ?: run { skipped++; continue }
+
+            val merchant = cell(iMerchant)
+            val goods = cell(iGoods)
+            val note = if (goods.isNotBlank() && goods != "/") goods else ""
+            val rawExt = cell(iExt)
+            val extId = uniqueExt(rawExt, seenExt)
+
+            records.add(
+                TxRecord(
+                    type = type,
+                    amountCents = amount,
+                    categoryId = resolve(type, "$merchant $goods".trim(), "其他"),
+                    note = note,
+                    merchant = merchant,
+                    timeMillis = timeMillis,
+                    source = source,
+                    extId = extId,
+                )
+            )
+        }
+        return BillParseResult(records, skipped, source, label)
+    }
+
+    // ------------------------------------------------------------------ 购物订单导出
+
+    private fun parseOrderExport(
+        rows: List<List<String>>,
+        headerIdx: Int,
+        preamble: String,
+        fileName: String,
+        col: (List<String>) -> Int,
+        resolve: (Int, String, String) -> Long,
+    ): BillParseResult {
+        val iTime = col(listOf("订单提交时间", "下单时间", "订单创建时间", "创建时间", "下单日期", "订单时间", "成交时间", "付款时间", "时间"))
+        val iAmount = col(listOf("实付金额", "实付款", "实付", "订单实付金额", "订单金额", "应付金额", "商品金额", "金额"))
+        val iMerchant = col(listOf("店铺名称", "店铺", "卖家昵称", "卖家名称", "卖家", "商家名称", "商家"))
+        val iGoods = col(listOf("商品名称", "商品标题", "宝贝标题", "宝贝名称", "商品明细", "商品"))
+        val iStatus = col(listOf("订单状态", "交易状态", "状态"))
+        val iExt = col(listOf("订单号", "订单编号", "订单号码", "主订单编号"))
+
+        val lowPre = preamble.lowercase()
+        val source = when {
+            preamble.contains("天猫") || lowPre.contains("tmall") -> "tmall"
+            preamble.contains("淘宝") || lowPre.contains("taobao") || preamble.contains("已买到的宝贝") || preamble.contains("已买到的货物") -> "taobao"
+            preamble.contains("拼多多") || lowPre.contains("pdd") || lowPre.contains("pinduoduo") -> "pdd"
+            preamble.contains("京东") || lowPre.contains("jd") -> "jdorder"
+            else -> "shop"
+        }
+        val label = when (source) {
+            "tmall" -> "天猫订单"
+            "taobao" -> "淘宝订单"
+            "pdd" -> "拼多多订单"
+            "jdorder" -> "京东订单"
+            else -> "购物订单"
+        }
+        val platformName = when (source) {
+            "tmall" -> "天猫"
+            "taobao" -> "淘宝"
+            "pdd" -> "拼多多"
+            "jdorder" -> "京东"
+            else -> "购物"
+        }
+
+        val records = ArrayList<TxRecord>()
+        var skipped = 0
+        val seenExt = HashMap<String, Int>()
+        for (r in rows.drop(headerIdx + 1)) {
+            if (r.size < 2) continue
+            fun cell(i: Int) = if (i in r.indices) r[i].trim() else ""
+            val timeStr = cell(iTime)
+            val timeMillis = parseDateTimeMillis(timeStr) ?: continue
+
+            val status = cell(iStatus)
+            if (ORDER_SKIP_STATUS.any { status.contains(it) }) { skipped++; continue }
+
+            val amount = parseYuanToCents(cell(iAmount).replace("+", "")) ?: run { skipped++; continue }
+            if (amount <= 0) { skipped++; continue }
+
+            val shop = cell(iMerchant).ifBlank { platformName }
+            val goods = cell(iGoods)
+            val rawExt = cell(iExt)
+            val extId = uniqueExt(rawExt, seenExt)
+
+            records.add(
+                TxRecord(
+                    type = TYPE_EXPENSE,
+                    amountCents = amount,
+                    categoryId = resolve(TYPE_EXPENSE, "$shop $goods".trim(), "购物"),
+                    note = goods.ifBlank { shop },
+                    merchant = shop,
+                    timeMillis = timeMillis,
+                    source = source,
+                    extId = extId,
+                )
+            )
+        }
+        return BillParseResult(records, skipped, source, label)
+    }
+
+    // ------------------------------------------------------------------ 表头识别
+
+    private fun normalizeHeader(s: String): String =
+        clean(s).replace("（", "(").replace("）", ")").replace(" ", "")
+
+    private fun isPayHeader(row: List<String>): Boolean {
+        val cells = row.map { normalizeHeader(it) }
+        if (cells.none { it == "交易时间" || it == "交易日期" }) return false
+        val hasDir = cells.any { it.contains("收/支") || it == "收支" || it == "收支类型" }
+        val hasAmount = cells.any { it.contains("金额") }
+        return hasDir && hasAmount
+    }
+
+    private fun isOrderHeader(row: List<String>): Boolean {
+        val cells = row.map { normalizeHeader(it) }
+        val hasId = cells.any { it == "订单号" || it == "订单编号" || it == "订单号码" || it == "主订单编号" || it == "子订单编号" }
+        val hasAmount = cells.any { it in setOf("实付金额", "实付款", "实付", "订单金额", "商品金额", "应付金额", "订单实付金额") }
+        val hasTime = cells.any {
+            it in setOf("订单提交时间", "下单时间", "下单日期", "订单创建时间", "创建时间", "订单时间", "成交时间", "付款时间") ||
+                it.contains("下单时间") || it.contains("提交时间")
+        }
+        return hasId && hasAmount && hasTime
+    }
+
+    // ------------------------------------------------------------------ 小工具
+
+    private fun uniqueExt(raw: String, seen: MutableMap<String, Int>): String {
+        if (raw.isBlank()) return ""
+        val n = (seen[raw] ?: 0) + 1
+        seen[raw] = n
+        return if (n == 1) raw else "$raw#$n"
+    }
+
+    private fun clean(s: String): String =
+        s.replace("\uFEFF", "").trim().trim('\t', '"', '\'', '`').trim()
+
+    private fun isZip(b: ByteArray): Boolean = b.size > 4 && b[0] == 0x50.toByte() && b[1] == 0x4B.toByte()
+
+    private fun unzipFirstSheetFile(zipBytes: ByteArray): ByteArray? {
+        ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
+            var entry = zis.nextEntry
+            var firstAny: ByteArray? = null
+            while (entry != null) {
+                if (!entry.isDirectory) {
+                    val out = ByteArrayOutputStream()
+                    val buf = ByteArray(8192)
+                    while (true) {
+                        val n = zis.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                    }
+                    val data = out.toByteArray()
+                    val lower = entry.name.lowercase()
+                    if (lower.endsWith(".csv") || lower.endsWith(".xlsx")) return data
+                    if (firstAny == null) firstAny = data
+                }
+                entry = zis.nextEntry
+            }
+            return firstAny
+        }
+    }
+
+    private fun decodeSmart(bytes: ByteArray): String {
+        if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
+            return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+        }
+        return try {
+            val dec = Charsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+            dec.decode(ByteBuffer.wrap(bytes)).toString()
+        } catch (_: Exception) {
+            String(bytes, Charset.forName("GB18030"))
+        }
+    }
+
+    private fun parseCsvLine(line: String): List<String> {
+        if (line.isEmpty()) return emptyList()
+        val out = ArrayList<String>()
+        val sb = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < line.length) {
+            val ch = line[i]
+            when {
+                ch == '"' -> {
+                    if (inQuotes && i + 1 < line.length && line[i + 1] == '"') {
+                        sb.append('"'); i++
+                    } else {
+                        inQuotes = !inQuotes
+                    }
+                }
+                ch == ',' && !inQuotes -> {
+                    out.add(sb.toString()); sb.clear()
+                }
+                else -> sb.append(ch)
+            }
+            i++
+        }
+        out.add(sb.toString())
+        return out
+    }
+}

@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  轻记 · 付款后自动识别 + 自动扫描账单（无障碍，只读）
+  仅接收微信 / 支付宝（以及轻记自己的内置演练页）的窗口变化事件：
+   - 付款后自动识别（v1.7）：只读当前页文字，发现「支付成功 / 账单详情」→ 本地解析 → 弹底部确认卡（用户点「记一笔」并保存才入库）；
+     不点击、不输入、不全局返回 / 主页，检测到密码键盘或确认支付类文案立即放弃；
+   - 自动扫描账单（v1.6）：只在用户点「开始自动扫描」后，才允许点击白名单导航文字与上下滑动。
+  不修改系统或任何 App 的设置。
+-->
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+    android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+    android:accessibilityFeedbackType="feedbackGeneric"
+    android:accessibilityFlags="flagDefault|flagIncludeNotImportantViews|flagReportViewIds|flagRetrieveInteractiveWindows"
+    android:canPerformGestures="true"
+    android:canRetrieveWindowContent="true"
+    android:description="@string/auto_bill_accessibility_desc"
+    android:notificationTimeout="200"
+    android:packageNames="com.tencent.mm,com.eg.android.AlipayGphone,com.zhaoyao.lightledger"
+    android:summary="@string/auto_bill_accessibility_summary" />

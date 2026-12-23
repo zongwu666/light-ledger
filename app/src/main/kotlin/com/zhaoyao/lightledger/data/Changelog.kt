@@ -1,0 +1,157 @@
+package com.zhaoyao.lightledger.data
+
+/** 一个版本的更新说明（versionCode 必须与 app/build.gradle.kts 保持一致） */
+data class ChangelogEntry(
+    val versionCode: Int,
+    val versionName: String,
+    val date: String,
+    val title: String,
+    val points: List<String>,
+)
+
+/**
+ * 轻记内置更新日志。
+ *
+ * 以后每次给轻记加功能时的固定动作：
+ *   1. 把 app/build.gradle.kts 的 versionCode +1、versionName 改成新版本号；
+ *   2. 在下面 entries 的最前面追加一条新的 ChangelogEntry（versionCode 与 build.gradle 同步）；
+ *   3. 装上新 APK 后首次打开，AppRoot 会比较 seen_version_code 与当前 versionCode，
+ *      自动弹出「新版本更新提示」；「我的 → 检测更新」里也能随时查看本次更新与完整历史。
+ */
+object Changelog {
+    val entries: List<ChangelogEntry> = listOf(
+        ChangelogEntry(
+            versionCode = 11,
+            versionName = "1.10",
+            date = "2026-12-23",
+            title = "检测更新 · GitHub 自动更新",
+            points = listOf(
+                "新增「检测更新」：我的 → 检测更新，实时查询 GitHub 上最新版本",
+                "每次启动自动检查 GitHub：发现新版本自动弹窗展示更新内容，可一键下载并校验 SHA-256",
+                "每次安装新版 APK 后，首次打开自动弹出更新提示，这次加了什么一目了然",
+                "内置完整更新历史：从 v1.0 到 v1.10 每次加了什么都能回看",
+                "仅更新时联网访问 GitHub 更新源与下载 APK，不上传任何账本数据；离线时自动降级为本地提示",
+            ),
+        ),
+        ChangelogEntry(
+            versionCode = 10,
+            versionName = "1.9",
+            date = "2026-12-23",
+            title = "3D 立体统计 · 3D 钱币",
+            points = listOf(
+                "统计页右上角一键切换「🧊 3D 立体 / 🧊 2D 平面」，默认 3D",
+                "3D 等距立体柱状图：底座网格、落地投影、错峰弹起，按住左右拖动可旋转视角",
+                "3D 立体环形图：侧壁厚度 + 落地阴影，点扇区外弹抬高，中心显示分类金额与占比",
+                "周报 / 月报主卡新增 3D 金币堆：错落叠放、缓慢浮动、星光闪烁",
+                "记一笔的钱币可视化升级为 3D 立体纸币叠 + 立体硬币",
+            ),
+        ),
+        ChangelogEntry(
+            versionCode = 9,
+            versionName = "1.8",
+            date = "2026-12-23",
+            title = "全新应用图标 · 移除应用锁",
+            points = listOf(
+                "新图标：极光渐变上的磨砂玻璃小票 + 金色 ¥ 硬币，适配圆形 / 圆角 / 主题单色图标",
+                "按你的要求去掉应用锁 / PIN 锁屏，打开即用",
+                "升级后自动清理旧版留下的 PIN 摘要与锁定状态",
+                "防截屏、防悬浮窗遮挡、本地字段加密等隐私保护全部保留",
+            ),
+        ),
+        ChangelogEntry(
+            versionCode = 8,
+            versionName = "1.7",
+            date = "2026-12-23",
+            title = "付款后自动识别 · 隐私与安全中心",
+            points = listOf(
+                "微信 / 支付宝付款完成后自动识别金额与商户，底部弹出确认卡，点保存才入库",
+                "新增内置付款演练页与商户 → 分类记忆",
+                "隐私与安全中心：防截屏 / 防录屏、防悬浮窗遮挡、禁云备份、Keystore AES-256-GCM 字段加密",
+            ),
+        ),
+        ChangelogEntry(
+            versionCode = 7,
+            versionName = "1.6",
+            date = "2026-12-23",
+            title = "无障碍自动扫描账单",
+            points = listOf(
+                "开启无障碍后自动打开微信 / 支付宝账单页，上下滑动只读收集账单",
+                "只点击 5 个白名单位置，敏感词硬拦截，不改任何设置、不碰支付",
+                "新增内置模拟账单演练页，演练记录校验后自动清理、不污染真实账本",
+            ),
+        ),
+        ChangelogEntry(
+            versionCode = 6,
+            versionName = "1.5",
+            date = "2026-12-23",
+            title = "交互大升级",
+            points = listOf(
+                "首页左右滑切月、搜索、左滑删除 + 撤销、👁 隐私遮罩",
+                "🧾 每日小票：出纸口 + 热敏打印动效 + 小票时光机",
+                "记一笔钱币可视化、长按 ⌫ 清空、分类轮盘惯性拨动",
+                "统计可点环形图、本月洞察、日历左右滑切月、柔光按压、温柔连记",
+            ),
+        ),
+        ChangelogEntry(
+            versionCode = 5,
+            versionName = "1.4",
+            date = "2026-12-23",
+            title = "全行动效升级",
+            points = listOf(
+                "首页极光流光主卡、预算条流光与呼吸光点、明细错峰入场",
+                "金额弹跳、按键回弹、保存撒花 + 金币 + 撤销",
+                "分类轮盘咔哒摆动与触感节拍、统计柱状图错峰生长、日历热力着色",
+            ),
+        ),
+        ChangelogEntry(
+            versionCode = 4,
+            versionName = "1.3",
+            date = "2026-12-23",
+            title = "分类转盘与动效",
+            points = listOf(
+                "记一笔新增「🎡 转盘帮我选」分类轮盘",
+                "首页金额滚动、预算条动画、环形图旋转生长、页签切换动效",
+            ),
+        ),
+        ChangelogEntry(
+            versionCode = 3,
+            versionName = "1.2",
+            date = "2026-12-23",
+            title = "付款提醒 · 澎湃岛适配",
+            points = listOf(
+                "监听微信 / 支付宝 / 淘宝 / 京东 / 美团等付款成功通知，弹「记一笔 / 不记」提醒",
+                "适配澎湃 OS 超级岛通知参数，锁屏只显示脱敏文案",
+                "新增一次性令牌防伪造、隐藏最近任务预览、无 INTERNET 权限",
+            ),
+        ),
+        ChangelogEntry(
+            versionCode = 2,
+            versionName = "1.1",
+            date = "2026-12-23",
+            title = "一键导入账单",
+            points = listOf(
+                "一键导入微信 / 支付宝 / 京东 / 淘宝等导出的账单文件（csv / xlsx / zip）",
+                "按交易单号 / 订单号去重，自动分类，支持分享导入与文件夹批量导入",
+            ),
+        ),
+        ChangelogEntry(
+            versionCode = 1,
+            versionName = "1.0",
+            date = "2026-12-23",
+            title = "轻记诞生",
+            points = listOf(
+                "本地记账：明细、记一笔、统计周报 / 月报、日历、预算、分类与模板管理",
+                "数据只存在本机，无账号、无云端",
+            ),
+        ),
+    )
+
+    /** 当前内置的最新版本（entries 按 versionCode 从高到低排列） */
+    val latest: ChangelogEntry get() = entries.first()
+
+    fun forCode(code: Int): ChangelogEntry? = entries.firstOrNull { it.versionCode == code }
+
+    /** 当前安装版本对应的更新说明；如果未来忘记写日志，就回退到不高于该版本的最新一条 */
+    fun currentFor(installedCode: Int): ChangelogEntry? =
+        entries.firstOrNull { it.versionCode <= installedCode } ?: entries.lastOrNull()
+}
