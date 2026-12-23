@@ -1,0 +1,134 @@
+package com.zhaoyao.lightledger.util
+
+import java.math.BigDecimal
+import java.math.RoundingMode
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.YearMonth
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
+import java.util.Locale
+
+val ZONE: ZoneId = ZoneId.systemDefault()
+
+/** 123456 -> "1234.56" */
+fun centsToPlain(cents: Long): String {
+    val neg = cents < 0
+    val abs = kotlin.math.abs(cents)
+    return (if (neg) "-" else "") + (abs / 100) + "." + (abs % 100).toString().padStart(2, '0')
+}
+
+/** 123456 -> "¥1,234.56" */
+fun centsToYuan(cents: Long): String {
+    val neg = cents < 0
+    val abs = kotlin.math.abs(cents)
+    val whole = abs / 100
+    val frac = (abs % 100).toString().padStart(2, '0')
+    val grouped = whole.toString().reversed().chunked(3).joinToString(",").reversed()
+    return (if (neg) "-" else "") + "¥" + grouped + "." + frac
+}
+
+/** "12.5" / "¥1,234.56" -> cents */
+fun parseYuanToCents(text: String): Long? {
+    val cleaned = text.trim()
+        .replace("¥", "").replace("￥", "").replace(",", "").replace("元", "")
+        .replace(" ", "")
+    if (cleaned.isEmpty()) return null
+    return try {
+        BigDecimal(cleaned).multiply(BigDecimal(100)).setScale(0, RoundingMode.HALF_UP).toLong()
+    } catch (e: Exception) {
+        null
+    }
+}
+
+/** 数字键盘算式求值：支持 + 和 -，例如 "12+8" -> 20；不合法返回 null */
+fun evalAmountExpression(expr: String): BigDecimal? {
+    var s = expr.trim().replace("＋", "+").replace("－", "-").replace("×", "*").replace("÷", "/")
+    while (s.isNotEmpty() && (s.last() == '+' || s.last() == '-' || s.last() == '.')) s = s.dropLast(1)
+    if (s.isEmpty()) return null
+    if (!s.matches(Regex("[0-9+\\-.]+"))) return null
+    var total = BigDecimal.ZERO
+    var i = 0
+    var sign = 1
+    var any = false
+    while (i < s.length) {
+        val ch = s[i]
+        if (ch == '+') { sign = 1; i++; continue }
+        if (ch == '-') { sign = -1; i++; continue }
+        val start = i
+        while (i < s.length && (s[i].isDigit() || s[i] == '.')) i++
+        val numStr = s.substring(start, i)
+        val v = numStr.toBigDecimalOrNull() ?: return null
+        total = total.add(v.multiply(BigDecimal(sign)))
+        sign = 1
+        any = true
+    }
+    return if (any) total else null
+}
+
+fun Long.toLocalDate(): LocalDate = Instant.ofEpochMilli(this).atZone(ZONE).toLocalDate()
+
+fun Long.toLocalDateTime(): LocalDateTime = Instant.ofEpochMilli(this).atZone(ZONE).toLocalDateTime()
+
+fun LocalDate.startMillis(): Long = atStartOfDay(ZONE).toInstant().toEpochMilli()
+
+fun LocalDate.endMillis(): Long = plusDays(1).atStartOfDay(ZONE).toInstant().toEpochMilli()
+
+fun YearMonth.startMillis(): Long = atDay(1).startMillis()
+
+fun YearMonth.endMillis(): Long = plusMonths(1).atDay(1).startMillis()
+
+fun monthKeyOf(date: LocalDate): String = date.format(DateTimeFormatter.ofPattern("yyyy-MM"))
+
+fun monthKeyOf(millis: Long): String = monthKeyOf(millis.toLocalDate())
+
+fun parseMonthKey(key: String): YearMonth = YearMonth.parse(key, DateTimeFormatter.ofPattern("yyyy-MM"))
+
+fun YearMonth.toCn(): String = "${year}年${monthValue}月"
+
+fun weekStart(date: LocalDate): LocalDate = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+
+fun weekdayCn(date: LocalDate): String = "周" + "一二三四五六日"[date.dayOfWeek.value - 1]
+
+fun formatDateHeader(date: LocalDate): String = "${date.monthValue}月${date.dayOfMonth}日 ${weekdayCn(date)}"
+
+fun formatTime(millis: Long): String = DateTimeFormatter.ofPattern("HH:mm").format(millis.toLocalDateTime())
+
+private val DATE_TIME_REGEX = Regex(
+    "(\\d{4})\\s*[-/.年]\\s*(\\d{1,2})\\s*[-/.月]\\s*(\\d{1,2})日?" +
+        "(?:[\\s\\u00A0\\u3000T]+(\\d{1,2})\\s*[:：时]\\s*(\\d{1,2})(?:\\s*[:：分]\\s*(\\d{1,2}))?)?"
+)
+
+/**
+ * 宽松解析日期时间：支持 2026-12-22 08:15:23、2026/12/22 8:15、2026年12月22日 等写法，
+ * 以及 Excel 单元格里的日期序列号（如 46378.3437）。
+ */
+fun parseDateTimeMillis(text: String): Long? {
+    val t = text.trim().trim('"', '\'', '\t')
+    if (t.isEmpty()) return null
+    DATE_TIME_REGEX.find(t)?.let { m ->
+        try {
+            val y = m.groupValues[1].toInt()
+            val mo = m.groupValues[2].toInt()
+            val d = m.groupValues[3].toInt()
+            val h = m.groupValues[4].toIntOrNull() ?: 0
+            val mi = m.groupValues[5].toIntOrNull() ?: 0
+            val s = m.groupValues[6].toIntOrNull() ?: 0
+            return LocalDateTime.of(y, mo, d, h, mi, s).atZone(ZONE).toInstant().toEpochMilli()
+        } catch (_: Exception) {
+            return null
+        }
+    }
+    // Excel 1900 日期系统序列号（1970 年 ≈ 25569，2100 年 ≈ 73415）
+    val serial = t.toDoubleOrNull()
+    if (serial != null && serial > 20000 && serial < 80000) {
+        val days = serial.toLong()
+        val secs = Math.round((serial - days) * 86400).toInt()
+        val date = LocalDate.of(1899, 12, 30).plusDays(days).atStartOfDay().plusSeconds(secs.toLong())
+        return date.atZone(ZONE).toInstant().toEpochMilli()
+    }
+    return null
+}

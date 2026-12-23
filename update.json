@@ -1,0 +1,21 @@
+{
+  "versionCode": 11,
+  "versionName": "1.10",
+  "date": "2026-12-23",
+  "title": "检测更新 · GitHub 自动更新",
+  "points": [
+    "新增「检测更新」：我的 → 检测更新，实时查询 GitHub 上最新版本",
+    "每次启动自动检查 GitHub：发现新版本自动弹窗展示更新内容，可一键下载并校验 SHA-256",
+    "每次安装新版 APK 后，首次打开自动弹出更新提示，这次加了什么一目了然",
+    "内置完整更新历史：从 v1.0 到 v1.10 每次加了什么都能回看",
+    "仅更新时联网访问 GitHub 更新源与下载 APK，不上传任何账本数据；离线时自动降级为本地提示"
+  ],
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.10/light-ledger-v1.10.apk",
+  "apkMirrorUrls": [
+    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.10.apk",
+    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.10.apk"
+  ],
+  "apkSize": 20116121,
+  "sha256": "a804a8a7394ad699140a0f6c36a42543079e86f7a9806b4bf0fe0aab5cbd0a4a",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.10"
+}
