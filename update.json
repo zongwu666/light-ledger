@@ -1,20 +1,20 @@
 {
-  "versionCode": 12,
-  "versionName": "1.11",
+  "versionCode": 13,
+  "versionName": "1.12",
   "date": "2026-12-23",
-  "title": "七种语言切换",
+  "title": "无障碍自动扫描修复（澎湃真机）",
   "points": [
-    "新增语言设置：简体中文 / 繁體中文 / English / 한국어 / 日本語 / Русский / Français，切换立即生效",
-    "界面文案、分类/模板名、日期星期、更新弹窗与更新历史全部 7 语言适配",
-    "语言选择只保存在本机，切换不联网、不上传任何数据",
-    "启动时自动恢复上次选择的语言；中文简体保持原样"
+    "修复开启无障碍后点「开始自动扫描」没反应：改由轻记在前台直接打开微信 / 支付宝，避开澎湃后台弹出限制",
+    "新增「受限设置」开启引导：侧载安装被 Android 13+ 拦住时，一步一步教你在应用信息里允许受限设置",
+    "无障碍开关已开但系统还没连上时自动排队等待，12 秒内没连上会给出明确提示，不再悄悄失败",
+    "扫描结果和操作记录保存在本机，失败时可在我的页点「复制诊断信息」发给我排查"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.11/light-ledger-v1.11.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.12/light-ledger-v1.12.apk",
   "apkMirrorUrls": [
-    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.11.apk",
-    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.11.apk"
+    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.12.apk",
+    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.12.apk"
   ],
-  "apkSize": 20230813,
-  "sha256": "b8f6ddf1531ddb04d923c54ddcb6741f20d8105d38863e48905da7119518d348",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.11"
+  "apkSize": 20247193,
+  "sha256": "206284e6e94e54357dc08b4dbe0835fd419486a79c4e41fe74f5ca78bedca933",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.12"
 }

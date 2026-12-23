@@ -21,6 +21,18 @@ data class ChangelogEntry(
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionCode = 13,
+            versionName = "1.12",
+            date = "2026-12-23",
+            title = "无障碍自动扫描修复（澎湃真机）",
+            points = listOf(
+                "修复开启无障碍后点「开始自动扫描」没反应：改由轻记在前台直接打开微信 / 支付宝，避开澎湃后台弹出限制",
+                "新增「受限设置」开启引导：侧载安装被 Android 13+ 拦住时，一步一步教你在应用信息里允许受限设置",
+                "无障碍开关已开但系统还没连上时自动排队等待，12 秒内没连上会给出明确提示，不再悄悄失败",
+                "扫描结果和操作记录保存在本机，失败时可在我的页点「复制诊断信息」发给我排查",
+            ),
+        ),
+        ChangelogEntry(
             versionCode = 12,
             versionName = "1.11",
             date = "2026-12-23",
