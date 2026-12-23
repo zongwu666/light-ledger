@@ -12,8 +12,8 @@ android {
     applicationId = "com.zhaoyao.lightledger"
     minSdk = 26
     targetSdk = 37
-    versionCode = 13
-    versionName = "1.12"
+    versionCode = 14
+    versionName = "1.13"
   }
 
   // 固定签名：使用工程内的调试密钥，保证后续版本能覆盖安装（与 v1.0–v1.4 同一把钥匙）
