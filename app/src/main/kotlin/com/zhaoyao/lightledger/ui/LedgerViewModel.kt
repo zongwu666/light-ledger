@@ -1,5 +1,7 @@
 package com.zhaoyao.lightledger.ui
 
+import com.zhaoyao.lightledger.i18n.tr
+
 import android.app.Application
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
@@ -100,13 +102,13 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                 try {
                     val result = BillImporter.parse(fileName, bytes, repo.categories.value)
                     if (result.records.isEmpty()) {
-                        "「${result.label}」里没有可导入的收支记录（跳过 ${result.skipped} 条），可能文件格式不匹配"
+                        tr("「${result.label}」里没有可导入的收支记录（跳过 ${result.skipped} 条），可能文件格式不匹配")
                     } else {
                         val (inserted, dup) = repo.addRecordsBulk(result.records)
-                        "已从${result.label}导入 $inserted 笔（自动分类完成），跳过重复 $dup 笔"
+                        tr("已从${result.label}导入 $inserted 笔（自动分类完成），跳过重复 $dup 笔")
                     }
                 } catch (e: Exception) {
-                    "导入失败：${e.message ?: "无法解析该文件"}"
+                    tr("导入失败：${e.message ?: tr("无法解析该文件")}")
                 }
             }
             onDone(msg)
@@ -120,7 +122,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                 try {
                     val files = BillScanner.findBills(getApplication(), treeUri)
                     if (files.isEmpty()) {
-                        return@withContext "这个文件夹里没找到账单文件。\n\n支持：微信 / 支付宝 / 京东账单（csv、xlsx、zip）和淘宝等购物 App 的订单导出（xlsx、csv），文件名里要带「账单」「订单」「微信」「支付宝」「淘宝」「京东」等字样。\n\n换个文件夹试试，比如「下载」。"
+                        return@withContext tr("这个文件夹里没找到账单文件。\n\n支持：微信 / 支付宝 / 京东账单（csv、xlsx、zip）和淘宝等购物 App 的订单导出（xlsx、csv），文件名里要带「账单」「订单」「微信」「支付宝」「淘宝」「京东」等字样。\n\n换个文件夹试试，比如「下载」。")
                     }
                     val sb = StringBuilder()
                     var totalInserted = 0
@@ -132,17 +134,17 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                             totalInserted += ins
                             totalDup += dup
                             if (res.records.isEmpty()) {
-                                sb.append("· ${f.name} → 没有可导入的记录（跳过 ${res.skipped} 条）\n")
+                                sb.append(tr("· ${f.name} → 没有可导入的记录（跳过 ${res.skipped} 条）\n"))
                             } else {
-                                sb.append("· ${f.name} → ${res.label}：新增 $ins 笔，重复 $dup 笔\n")
+                                sb.append(tr("· ${f.name} → ${res.label}：新增 $ins 笔，重复 $dup 笔\n"))
                             }
                         } catch (e: Exception) {
-                            sb.append("· ${f.name} → 无法识别：${e.message ?: "格式不匹配"}\n")
+                            sb.append(tr("· ${f.name} → 无法识别：${e.message ?: tr("格式不匹配")}\n"))
                         }
                     }
-                    "扫描到 ${files.size} 个账单文件：共新增 $totalInserted 笔，跳过重复 $totalDup 笔\n\n${sb.toString().trimEnd()}"
+                    tr("扫描到 ${files.size} 个账单文件：共新增 $totalInserted 笔，跳过重复 $totalDup 笔\n\n${sb.toString().trimEnd()}")
                 } catch (e: Exception) {
-                    "扫描文件夹失败：${e.message ?: "没有读取权限，请在下方点「更换扫描文件夹」重新授权"}"
+                    tr("扫描文件夹失败：${e.message ?: tr("没有读取权限，请在下方点「更换扫描文件夹」重新授权")}")
                 }
             }
             onDone(msg)
@@ -161,9 +163,9 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
             val msg = withContext(Dispatchers.IO) {
                 try {
                     val (inserted, dup) = repo.importJson(text)
-                    "恢复完成：新增 $inserted 笔流水，跳过重复 $dup 笔"
+                    tr("恢复完成：新增 $inserted 笔流水，跳过重复 $dup 笔")
                 } catch (e: Exception) {
-                    "恢复失败：备份文件格式不正确"
+                    tr("恢复失败：备份文件格式不正确")
                 }
             }
             onDone(msg)
@@ -185,11 +187,11 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         if (before < budget && total >= budget) {
             val over = total > budget
             val text = if (over) {
-                "${ym.monthValue}月已支出 ${centsToYuan(total)}，超出预算 ${centsToYuan(total - budget)}"
+                tr("${ym.monthValue}月已支出 ${centsToYuan(total)}，超出预算 ${centsToYuan(total - budget)}")
             } else {
-                "${ym.monthValue}月已支出 ${centsToYuan(total)}，预算 ${centsToYuan(budget)} 已用完"
+                tr("${ym.monthValue}月已支出 ${centsToYuan(total)}，预算 ${centsToYuan(budget)} 已用完")
             }
-            Notifier.notifyBudget(getApplication(), if (over) "预算超支了" else "本月预算已用完", text)
+            Notifier.notifyBudget(getApplication(), if (over) tr("预算超支了") else tr("本月预算已用完"), text)
         }
     }
 }

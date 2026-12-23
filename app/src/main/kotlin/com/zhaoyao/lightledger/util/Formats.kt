@@ -1,5 +1,8 @@
 package com.zhaoyao.lightledger.util
 
+import com.zhaoyao.lightledger.i18n.AppLanguage
+import com.zhaoyao.lightledger.i18n.Lang
+import com.zhaoyao.lightledger.i18n.monthLabel
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.DayOfWeek
@@ -87,13 +90,41 @@ fun monthKeyOf(millis: Long): String = monthKeyOf(millis.toLocalDate())
 
 fun parseMonthKey(key: String): YearMonth = YearMonth.parse(key, DateTimeFormatter.ofPattern("yyyy-MM"))
 
-fun YearMonth.toCn(): String = "${year}年${monthValue}月"
+fun YearMonth.toCn(): String = when (Lang.current) {
+    AppLanguage.ZH_CN, AppLanguage.ZH_TW -> "${year}年${monthValue}月"
+    AppLanguage.JA -> "${year}年${monthValue}月"
+    AppLanguage.KO -> "${year}년 ${monthValue}월"
+    AppLanguage.EN -> "${monthLabel(monthValue, Lang.current)} $year"
+    AppLanguage.RU, AppLanguage.FR -> "${monthLabel(monthValue, Lang.current)} $year"
+}
 
 fun weekStart(date: LocalDate): LocalDate = date.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
 
-fun weekdayCn(date: LocalDate): String = "周" + "一二三四五六日"[date.dayOfWeek.value - 1]
+fun weekdayCn(date: LocalDate): String {
+    val idx = date.dayOfWeek.value - 1
+    return when (Lang.current) {
+        AppLanguage.ZH_CN -> "周" + "一二三四五六日"[idx]
+        AppLanguage.ZH_TW -> "週" + "一二三四五六日"[idx]
+        AppLanguage.EN -> listOf("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")[idx]
+        AppLanguage.KO -> listOf("월", "화", "수", "목", "금", "토", "일")[idx]
+        AppLanguage.JA -> listOf("月", "火", "水", "木", "金", "土", "日")[idx]
+        AppLanguage.RU -> listOf("Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс")[idx]
+        AppLanguage.FR -> listOf("Lun", "Mar", "Mer", "Jeu", "Ven", "Sam", "Dim")[idx]
+    }
+}
 
-fun formatDateHeader(date: LocalDate): String = "${date.monthValue}月${date.dayOfMonth}日 ${weekdayCn(date)}"
+fun formatDateHeader(date: LocalDate): String {
+    val wd = weekdayCn(date)
+    return when (Lang.current) {
+        AppLanguage.ZH_CN -> "${date.monthValue}月${date.dayOfMonth}日 $wd"
+        AppLanguage.ZH_TW -> "${date.monthValue}月${date.dayOfMonth}日 $wd"
+        AppLanguage.EN -> "${monthLabel(date.monthValue, Lang.current)} ${date.dayOfMonth} · $wd"
+        AppLanguage.KO -> "${date.monthValue}월 ${date.dayOfMonth}일 ($wd)"
+        AppLanguage.JA -> "${date.monthValue}月${date.dayOfMonth}日($wd)"
+        AppLanguage.RU -> "${date.dayOfMonth} ${monthLabel(date.monthValue, Lang.current)}, $wd"
+        AppLanguage.FR -> "${date.dayOfMonth} ${monthLabel(date.monthValue, Lang.current)}, $wd"
+    }
+}
 
 fun formatTime(millis: Long): String = DateTimeFormatter.ofPattern("HH:mm").format(millis.toLocalDateTime())
 

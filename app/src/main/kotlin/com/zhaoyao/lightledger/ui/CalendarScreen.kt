@@ -1,5 +1,7 @@
 package com.zhaoyao.lightledger.ui
 
+import com.zhaoyao.lightledger.i18n.tr
+
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Spring
@@ -70,7 +72,7 @@ private const val CAL_BASE_PAGE = 120
 
 private fun dayLabel(cents: Long): String {
     val y = cents / 100
-    return if (y >= 10000) String.format(Locale.CHINA, "¥%.1f万", y / 10000.0)
+    return if (y >= 10000) String.format(Locale.CHINA, tr("¥%.1f万"), y / 10000.0)
     else if (cents % 100 == 0L) "¥$y"
     else String.format(Locale.CHINA, "¥%.1f", cents / 100.0)
 }
@@ -117,7 +119,7 @@ fun CalendarScreen(records: List<TxRecord>, categories: List<Category>, onEdit: 
             .padding(horizontal = 16.dp)
             .padding(top = 8.dp, bottom = 100.dp),
     ) {
-        Text("日历", style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Text(tr("日历"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = {
@@ -125,12 +127,12 @@ fun CalendarScreen(records: List<TxRecord>, categories: List<Category>, onEdit: 
                     pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
                 }
             }) {
-                Icon(Icons.Default.ChevronLeft, contentDescription = "上个月")
+                Icon(Icons.Default.ChevronLeft, contentDescription = tr("上个月"))
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(ym.toCn(), style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "左右滑动切换月份",
+                    tr("左右滑动切换月份"),
                     style = MaterialTheme.typography.labelSmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -140,12 +142,12 @@ fun CalendarScreen(records: List<TxRecord>, categories: List<Category>, onEdit: 
                     pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(CAL_PAGE_COUNT - 1))
                 }
             }) {
-                Icon(Icons.Default.ChevronRight, contentDescription = "下个月")
+                Icon(Icons.Default.ChevronRight, contentDescription = tr("下个月"))
             }
         }
 
         // 星期表头
-        val weekNames = listOf("一", "二", "三", "四", "五", "六", "日")
+        val weekNames = listOf(tr("一"), tr("二"), tr("三"), tr("四"), tr("五"), tr("六"), tr("日"))
         Row(Modifier.fillMaxWidth()) {
             weekNames.forEach { w ->
                 Text(
@@ -179,7 +181,7 @@ fun CalendarScreen(records: List<TxRecord>, categories: List<Category>, onEdit: 
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            "格子颜色越深，当天花得越多 · 左右滑动切换月份",
+            tr("格子颜色越深，当天花得越多 · 左右滑动切换月份"),
             style = MaterialTheme.typography.labelSmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -194,7 +196,7 @@ fun CalendarScreen(records: List<TxRecord>, categories: List<Category>, onEdit: 
             )
             if (selectedExpense > 0) {
                 Text(
-                    if (hidden) "支出 ¥••••" else "支出 ${centsToYuan(selectedExpense)}",
+                    if (hidden) tr("支出 ¥••••") else tr("支出 ${centsToYuan(selectedExpense)}"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -202,7 +204,7 @@ fun CalendarScreen(records: List<TxRecord>, categories: List<Category>, onEdit: 
             if (selectedIncome > 0) {
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    if (hidden) "收 +¥••••" else "收 +${centsToYuan(selectedIncome)}",
+                    if (hidden) tr("收 +¥••••") else tr("收 +${centsToYuan(selectedIncome)}"),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.primary,
                 )
@@ -216,7 +218,7 @@ fun CalendarScreen(records: List<TxRecord>, categories: List<Category>, onEdit: 
             Column {
                 if (list.isEmpty()) {
                     Text(
-                        "这天没有记录，点右下角「记一笔」可以在当天补记。",
+                        tr("这天没有记录，点右下角「记一笔」可以在当天补记。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(vertical = 12.dp),

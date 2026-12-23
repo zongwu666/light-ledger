@@ -21,6 +21,18 @@ data class ChangelogEntry(
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionCode = 12,
+            versionName = "1.11",
+            date = "2026-12-23",
+            title = "七种语言切换",
+            points = listOf(
+                "新增语言设置：简体中文 / 繁體中文 / English / 한국어 / 日本語 / Русский / Français，切换立即生效",
+                "界面文案、分类/模板名、日期星期、更新弹窗与更新历史全部 7 语言适配",
+                "语言选择只保存在本机，切换不联网、不上传任何数据",
+                "启动时自动恢复上次选择的语言；中文简体保持原样",
+            ),
+        ),
+        ChangelogEntry(
             versionCode = 11,
             versionName = "1.10",
             date = "2026-12-23",

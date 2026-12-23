@@ -1,5 +1,7 @@
 package com.zhaoyao.lightledger.ui
 
+import com.zhaoyao.lightledger.i18n.tr
+
 import android.content.Context
 import android.os.Build
 import androidx.compose.animation.core.Animatable
@@ -138,15 +140,15 @@ fun UpdatePromptDialog(
                     installState = InstallState.Installing
                     val ok = UpdateClient.installApk(context, cached)
                     installState = if (ok) {
-                        InstallState.Message("已调起系统安装器，请按系统提示完成安装")
+                        InstallState.Message(tr("已调起系统安装器，请按系统提示完成安装"))
                     } else {
-                        InstallState.Message("请允许「安装未知应用」后返回，再点一次「下载并安装」", error = true)
+                        InstallState.Message(tr("请允许「安装未知应用」后返回，再点一次「下载并安装」"), error = true)
                     }
                     return@launch
                 }
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
                     UpdateClient.installApk(context, UpdateClient.apkFileFor(context, r))
-                    installState = InstallState.Message("已打开「安装未知应用」设置，请允许后返回，再点一次「下载并安装」", error = true)
+                    installState = InstallState.Message(tr("已打开「安装未知应用」设置，请允许后返回，再点一次「下载并安装」"), error = true)
                     return@launch
                 }
                 installState = InstallState.Downloading(0f)
@@ -156,12 +158,12 @@ fun UpdatePromptDialog(
                 installState = InstallState.Installing
                 val ok = UpdateClient.installApk(context, file)
                 installState = if (ok) {
-                    InstallState.Message("下载完成并通过 SHA-256 校验，已调起系统安装器")
+                    InstallState.Message(tr("下载完成并通过 SHA-256 校验，已调起系统安装器"))
                 } else {
-                    InstallState.Message("请允许「安装未知应用」后返回，再点一次「下载并安装」", error = true)
+                    InstallState.Message(tr("请允许「安装未知应用」后返回，再点一次「下载并安装」"), error = true)
                 }
             } catch (t: Throwable) {
-                installState = InstallState.Message("更新失败：${t.message ?: "网络不可用"}，请稍后重试", error = true)
+                installState = InstallState.Message(tr("更新失败：${t.message ?: tr("网络不可用")}，请稍后重试"), error = true)
             }
         }
     }
@@ -228,9 +230,9 @@ fun UpdatePromptDialog(
                             ) {
                                 Text(
                                     text = when {
-                                        autoMode -> "✨ 新版本更新提示"
-                                        canDownload -> "⬆️ 发现新版本"
-                                        else -> "📋 本次更新内容"
+                                        autoMode -> tr("✨ 新版本更新提示")
+                                        canDownload -> tr("⬆️ 发现新版本")
+                                        else -> tr("📋 本次更新内容")
                                     },
                                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 4.dp),
                                     style = MaterialTheme.typography.labelMedium,
@@ -260,24 +262,24 @@ fun UpdatePromptDialog(
                     }
 
                     Column(Modifier.padding(horizontal = 20.dp).padding(top = 16.dp, bottom = 18.dp)) {
-                        Text(entry.title, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                        Text(tr(entry.title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
                         Text(
                             text = when {
                                 previousVersionName != null && previousVersionName != entry.versionName ->
-                                    "已从 v$previousVersionName 升级到 v${entry.versionName}，来看看这次更新了什么："
-                                canDownload -> "GitHub 上发布了新版本 v${entry.versionName}，更新内容如下："
-                                autoMode -> "已是最新版本 v${entry.versionName}，来看看这次更新了什么："
-                                else -> "当前版本 v${entry.versionName}，本次更新的内容如下："
+                                    tr("已从 v$previousVersionName 升级到 v${entry.versionName}，来看看这次更新了什么：")
+                                canDownload -> tr("GitHub 上发布了新版本 v${entry.versionName}，更新内容如下：")
+                                autoMode -> tr("已是最新版本 v${entry.versionName}，来看看这次更新了什么：")
+                                else -> tr("当前版本 v${entry.versionName}，本次更新的内容如下：")
                             },
                             style = MaterialTheme.typography.bodySmall,
                             color = scheme.onSurfaceVariant,
                         )
                         Spacer(Modifier.height(12.dp))
 
-                        val points = entry.points.ifEmpty { listOf("细节优化与问题修复。") }
+                        val points = entry.points.ifEmpty { listOf(tr("细节优化与问题修复。")) }
                         Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
-                            points.forEachIndexed { idx, text -> UpdatePointRow(index = idx, text = text) }
+                            points.forEachIndexed { idx, text -> UpdatePointRow(index = idx, text = tr(text)) }
                         }
 
                         Spacer(Modifier.height(14.dp))
@@ -285,9 +287,9 @@ fun UpdatePromptDialog(
                         Spacer(Modifier.height(10.dp))
                         Text(
                             text = if (canDownload) {
-                                "🌐 仅从 GitHub 更新源下载 APK，并校验 SHA-256 后才交给系统安装器；不上传任何账本数据"
+                                tr("🌐 仅从 GitHub 更新源下载 APK，并校验 SHA-256 后才交给系统安装器；不上传任何账本数据")
                             } else {
-                                "🔒 更新日志内置在本机，离线也能查看"
+                                tr("🔒 更新日志内置在本机，离线也能查看")
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant,
@@ -325,7 +327,7 @@ fun UpdatePromptDialog(
                                             color = scheme.onPrimary,
                                         )
                                         Spacer(Modifier.width(8.dp))
-                                        Text("下载中 ${(state.progress * 100).toInt()}%")
+                                        Text(tr("下载中 ${(state.progress * 100).toInt()}%"))
                                     }
                                     is InstallState.Installing -> {
                                         CircularProgressIndicator(
@@ -334,11 +336,11 @@ fun UpdatePromptDialog(
                                             color = scheme.onPrimary,
                                         )
                                         Spacer(Modifier.width(8.dp))
-                                        Text("正在调起系统安装器…")
+                                        Text(tr("正在调起系统安装器…"))
                                     }
                                     else -> {
                                         val sizeText = UpdateClient.formatSize(remote?.apkSize ?: 0L)
-                                        Text(if (sizeText.isEmpty()) "⬇️ 下载并安装 v${entry.versionName}" else "⬇️ 下载并安装 v${entry.versionName}（$sizeText）")
+                                        Text(if (sizeText.isEmpty()) tr("⬇️ 下载并安装 v${entry.versionName}") else tr("⬇️ 下载并安装 v${entry.versionName}（$sizeText）"))
                                     }
                                 }
                             }
@@ -347,13 +349,13 @@ fun UpdatePromptDialog(
                                 onClick = onDismiss,
                                 enabled = !isInstallBusy(state),
                                 modifier = Modifier.fillMaxWidth(),
-                            ) { Text("稍后再说") }
+                            ) { Text(tr("稍后再说")) }
                         } else {
                             Spacer(Modifier.height(12.dp))
                             Button(
                                 onClick = onConfirm,
                                 modifier = Modifier.fillMaxWidth().height(48.dp),
-                            ) { Text(if (autoMode) "开始使用" else "知道了") }
+                            ) { Text(if (autoMode) tr("开始使用") else tr("知道了")) }
                         }
                     }
                 }
@@ -430,15 +432,15 @@ fun UpdateCheckCard() {
             res.onSuccess { r ->
                 remote = r
                 if (r.versionCode > code) {
-                    resultText = "🆕 发现新版本 v${r.versionName}（当前 v$name）"
+                    resultText = tr("🆕 发现新版本 v${r.versionName}（当前 v$name）")
                     resultError = false
                 } else {
-                    resultText = "✅ 已是最新版本 v$name（versionCode $code）"
+                    resultText = tr("✅ 已是最新版本 v$name（versionCode $code）")
                     resultError = false
                 }
             }.onFailure { t ->
                 resultError = true
-                resultText = "⚠️ 暂时连接不上 GitHub 更新源（${t.message ?: "网络不可用"}），可稍后重试；也可以离线查看本次更新"
+                resultText = tr("⚠️ 暂时连接不上 GitHub 更新源（${t.message ?: tr("网络不可用")}），可稍后重试；也可以离线查看本次更新")
             }
         }
     }
@@ -446,12 +448,12 @@ fun UpdateCheckCard() {
     SectionCard {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("检测更新", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                Text(tr("检测更新"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(4.dp))
-                Text("当前版本 v$name（versionCode $code）", style = MaterialTheme.typography.bodyMedium)
+                Text(tr("当前版本 v$name（versionCode $code）"), style = MaterialTheme.typography.bodyMedium)
                 Spacer(Modifier.height(3.dp))
                 Text(
-                    "联网检测只访问 GitHub 更新源（${UpdateClient.REPO_OWNER}/${UpdateClient.REPO_NAME}），下载 APK 后先校验 SHA-256 再交给系统安装器；账本数据绝不上传，离线时自动降级为本地提示。",
+                    tr("联网检测只访问 GitHub 更新源（${UpdateClient.REPO_OWNER}/${UpdateClient.REPO_NAME}），下载 APK 后先校验 SHA-256 再交给系统安装器；账本数据绝不上传，离线时自动降级为本地提示。"),
                     style = MaterialTheme.typography.bodySmall,
                     color = scheme.onSurfaceVariant,
                 )
@@ -461,9 +463,9 @@ fun UpdateCheckCard() {
                 if (checking) {
                     CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
                     Spacer(Modifier.width(6.dp))
-                    Text("检测中")
+                    Text(tr("检测中"))
                 } else {
-                    Text("🔍 检查更新")
+                    Text(tr("🔍 检查更新"))
                 }
             }
         }
@@ -484,13 +486,13 @@ fun UpdateCheckCard() {
         if (r != null && r.versionCode > code) {
             Spacer(Modifier.height(8.dp))
             Button(onClick = { showRemote = true }, modifier = Modifier.fillMaxWidth()) {
-                Text("⬇️ 查看更新并安装 v${r.versionName}")
+                Text(tr("⬇️ 查看更新并安装 v${r.versionName}"))
             }
         }
         Spacer(Modifier.height(2.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(2.dp), verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = { showCurrent = true }) { Text("查看本次更新") }
-            TextButton(onClick = { showHistory = true }) { Text("更新历史（${Changelog.entries.size} 个版本）") }
+            TextButton(onClick = { showCurrent = true }) { Text(tr("查看本次更新")) }
+            TextButton(onClick = { showHistory = true }) { Text(tr("更新历史（${Changelog.entries.size} 个版本）")) }
         }
     }
 
@@ -547,14 +549,14 @@ fun UpdateHistoryDialog(
                 Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 14.dp, bottom = 14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("更新历史", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(tr("更新历史"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                             Text(
-                                "从 v1.0 到 v${Changelog.latest.versionName} 的每一步",
+                                tr("从 v1.0 到 v${Changelog.latest.versionName} 的每一步"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = scheme.onSurfaceVariant,
                             )
                         }
-                        TextButton(onClick = onDismiss) { Text("关闭") }
+                        TextButton(onClick = onDismiss) { Text(tr("关闭")) }
                     }
                     Spacer(Modifier.height(4.dp))
                     Column(
@@ -586,7 +588,7 @@ fun UpdateHistoryDialog(
                                             shape = RoundedCornerShape(50),
                                         ) {
                                             Text(
-                                                "当前版本",
+                                                tr("当前版本"),
                                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
@@ -598,12 +600,12 @@ fun UpdateHistoryDialog(
                                     Text(e.date, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
                                 }
                                 Spacer(Modifier.height(5.dp))
-                                Text(e.title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                Text(tr(e.title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                                 Spacer(Modifier.height(4.dp))
                                 e.points.forEach { p ->
                                     Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
                                         Text("· ", style = MaterialTheme.typography.bodySmall, color = scheme.primary, fontWeight = FontWeight.Bold)
-                                        Text(p, style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                        Text(tr(p), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
                                     }
                                 }
                             }
