@@ -1,5 +1,7 @@
 package com.zhaoyao.lightledger.ui
 
+import com.zhaoyao.lightledger.i18n.tr
+
 import android.media.AudioManager
 import android.media.ToneGenerator
 import androidx.compose.animation.core.Animatable
@@ -221,8 +223,8 @@ private fun ReceiptPaperContent(
     Column(Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 26.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("轻 记", fontFamily = mono, fontWeight = FontWeight.Black, fontSize = 23.sp, color = ink)
-                Text("LIGHT LEDGER · 每日小票", fontFamily = mono, fontSize = 9.sp, color = sub, letterSpacing = 1.sp)
+                Text(tr("轻 记"), fontFamily = mono, fontWeight = FontWeight.Black, fontSize = 23.sp, color = ink)
+                Text(tr("LIGHT LEDGER · 每日小票"), fontFamily = mono, fontSize = 9.sp, color = sub, letterSpacing = 1.sp)
             }
             Column(horizontalAlignment = Alignment.End) {
                 Text(
@@ -246,8 +248,8 @@ private fun ReceiptPaperContent(
             ) {
                 Text("∅", fontFamily = mono, fontSize = 34.sp, color = sub.copy(alpha = 0.5f))
                 Spacer(Modifier.height(6.dp))
-                Text("今天还没有记账", fontFamily = mono, fontSize = 13.sp, color = ink, fontWeight = FontWeight.Bold)
-                Text("空白小票，等你来记第一笔", fontFamily = mono, fontSize = 10.sp, color = sub)
+                Text(tr("今天还没有记账"), fontFamily = mono, fontSize = 13.sp, color = ink, fontWeight = FontWeight.Bold)
+                Text(tr("空白小票，等你来记第一笔"), fontFamily = mono, fontSize = 10.sp, color = sub)
             }
         } else {
             rows.forEachIndexed { idx, (rec, cat) ->
@@ -267,7 +269,7 @@ private fun ReceiptPaperContent(
                     Text(cat?.emoji ?: "📦", fontSize = 16.sp, modifier = Modifier.width(26.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            listOf(cat?.name ?: "未分类", rec.merchant, rec.note)
+                            listOf(tr(cat?.name ?: "未分类"), rec.merchant, rec.note)
                                 .filter { it.isNotBlank() }
                                 .distinct()
                                 .joinToString(" · "),
@@ -294,19 +296,19 @@ private fun ReceiptPaperContent(
         DashedDivider(sub.copy(alpha = 0.5f))
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("共 ${day.records.size} 笔 · 合计支出", fontFamily = mono, fontSize = 12.sp, color = sub, modifier = Modifier.weight(1f))
+            Text(tr("共 ${day.records.size} 笔 · 合计支出"), fontFamily = mono, fontSize = 12.sp, color = sub, modifier = Modifier.weight(1f))
             Text(centsToYuan(exp), fontFamily = mono, fontSize = 17.sp, fontWeight = FontWeight.Black, color = ink)
         }
         if (inc > 0) {
             Spacer(Modifier.height(2.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("收入合计", fontFamily = mono, fontSize = 12.sp, color = sub, modifier = Modifier.weight(1f))
+                Text(tr("收入合计"), fontFamily = mono, fontSize = 12.sp, color = sub, modifier = Modifier.weight(1f))
                 Text("+${centsToYuan(inc)}", fontFamily = mono, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
             }
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            "· 每一笔，都算数 ·",
+            tr("· 每一笔，都算数 ·"),
             fontFamily = mono,
             fontSize = 11.sp,
             color = accent,
@@ -356,16 +358,18 @@ fun ReceiptDialog(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "🧾 每日小票",
+                        tr("🧾 每日小票"),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = onDismiss) { Text("关闭") }
+                    TextButton(onClick = onDismiss) { Text(tr("关闭")) }
                 }
                 val curDay = days[pagerState.currentPage.coerceIn(0, pageCount - 1)]
                 Text(
-                    "${if (curDay.date == LocalDate.now()) "今天" else curDay.date.toString()} · 第 ${pagerState.currentPage + 1} / $pageCount 张 · 左右滑动切换日期",
+                    (if (curDay.date == LocalDate.now()) tr("今天") else curDay.date.toString()) +
+                        " · " + tr("第 ${pagerState.currentPage + 1} / $pageCount 张") +
+                        " · " + tr("左右滑动切换日期"),
                     style = MaterialTheme.typography.labelMedium,
                     color = scheme.onSurfaceVariant,
                 )
@@ -396,7 +400,7 @@ fun ReceiptDialog(
                 }
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    "每一笔都算数 · 数据只存在本机",
+                    tr("每一笔都算数 · 数据只存在本机"),
                     style = MaterialTheme.typography.labelSmall,
                     color = scheme.onSurfaceVariant,
                 )
@@ -432,15 +436,15 @@ fun ReceiptTeaserCard(
         Text("🧾", fontSize = 24.sp)
         Spacer(Modifier.width(10.dp))
         Column(Modifier.weight(1f)) {
-            Text("今日小票", fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ink)
+            Text(tr("今日小票"), fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ink)
             Text(
-                if (count == 0) "今天还没记账 · 点开打印一张空白小票"
-                else "今天 $count 笔 · 支出 ${if (hidden) "¥••••" else centsToYuan(exp)}",
+                if (count == 0) tr("今天还没记账 · 点开打印一张空白小票")
+                else tr("今天 $count 笔 · 支出 ${if (hidden) "¥••••" else centsToYuan(exp)}"),
                 fontFamily = FontFamily.Monospace,
                 fontSize = 11.sp,
                 color = sub,
             )
         }
-        Text("打印 →", fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD9480F))
+        Text(tr("打印 →"), fontFamily = FontFamily.Monospace, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = Color(0xFFD9480F))
     }
 }

@@ -5,8 +5,8 @@
 <h1 align="center">轻记 LightLedger</h1>
 
 <p align="center">
-  <b>隐私优先 · 本地记账 · 离线可用</b><br/>
-  A privacy-first, local-first personal finance app for Android, built with Kotlin & Jetpack Compose.
+  <b>隐私优先 · 本地记账 · 离线可用 · 7 种语言</b><br/>
+  A privacy-first, local-first personal finance app for Android, built with Kotlin &amp; Jetpack Compose.
 </p>
 
 ---
@@ -22,6 +22,7 @@
 - **日历与每日小票**：月历热力着色、热敏打印小票动效、小票时光机
 - **一键导入账单**：导入微信 / 支付宝 / 京东 / 淘宝等导出的账单文件（csv / xlsx / zip）
 - **自动记账（可选）**：支持通知监听识别付款结果 + 无障碍只读扫描微信 / 支付宝账单（仅点击白名单位置，内置模拟演练页）
+- **7 种语言切换**：简体中文 / 繁體中文 / English / 한국어 / 日本語 / Русский / Français，我的 → 语言里一点即切、立即生效；界面文案、分类与模板名、日期星期、更新弹窗与更新历史全部本地化；语言选择只存本机 SharedPreferences，不联网、不上传任何数据
 - **检测更新**：启动时自动检查 GitHub 最新版本，发现新版自动弹窗；支持应用内下载 APK 并校验 SHA-256 后交给系统安装器；安装新版后首次打开自动弹出更新说明
 - **隐私与安全**：默认不联网（仅更新时访问本仓库更新源）；无账号、无第三方 SDK；禁云备份；防截屏 / 防录屏 / 防悬浮窗遮挡；敏感字段用 Android Keystore AES-256-GCM 加密；无应用锁，打开即用
 
@@ -29,9 +30,16 @@
 
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
-- v1.10 APK：[`releases/light-ledger-v1.10.apk`](releases/light-ledger-v1.10.apk)
+- v1.11 APK：[`releases/light-ledger-v1.11.apk`](releases/light-ledger-v1.11.apk)
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
+
+### 安装到红米 K70E
+
+1. 把 `轻记-v1.11-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.11-调试版.apk`。
+2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
+3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
+4. 想让应用显示其他语言：**我的 → 语言**，选择后立即生效，下次启动自动记住。
 
 ### 权限说明
 
@@ -66,6 +74,7 @@
 - **Calendar & daily receipt**: heat-mapped month view, thermal receipt printing animation, receipt time machine
 - **One-tap bill import**: import bills exported from WeChat / Alipay / JD / Taobao (`csv` / `xlsx` / `zip`)
 - **Optional auto bookkeeping**: notification listener for payment results and a read-only AccessibilityService that scans WeChat / Alipay bills (whitelisted taps only, with a built-in mock page for practice)
+- **7 languages**: Simplified Chinese, Traditional Chinese, English, 한국어, 日本語, Русский, Français — switch in Me → Language and it applies instantly; UI strings, category & template names, dates/weekdays, update dialogs and changelog are all localised. The choice is stored only in local SharedPreferences; no network, no upload
 - **Update checker**: checks GitHub on launch and pops up when a new version is available; downloads the APK in-app, verifies SHA-256, then hands it to the system installer. After installing a new version, the changelog pops up on first launch
 - **Privacy & security**: offline by default (network is used only for update checks); no account, no third-party SDK, no cloud backup; FLAG_SECURE screenshot / screen-recording protection and overlay blocking; sensitive fields encrypted with Android Keystore AES-256-GCM; no app lock
 
@@ -73,9 +82,15 @@
 
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
-- v1.10 APK: [`releases/light-ledger-v1.10.apk`](releases/light-ledger-v1.10.apk)
+- v1.11 APK: [`releases/light-ledger-v1.11.apk`](releases/light-ledger-v1.11.apk)
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
+
+### Install on Redmi K70E
+
+1. Copy `轻记-v1.11-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.11-调试版.apk` with USB debugging enabled.
+2. Upgrading over an older build with the same signature keeps all ledger data.
+3. To change the display language: **Me → Language**, tap a language and it applies immediately; the choice persists across restarts.
 
 ### Build
 

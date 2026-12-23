@@ -1,5 +1,7 @@
 package com.zhaoyao.lightledger.ui
 
+import com.zhaoyao.lightledger.i18n.tr
+
 import android.content.Context
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -156,10 +158,10 @@ fun AppRoot(
     }
 
     val tabs = listOf(
-        TabItem("明细", Icons.Default.ReceiptLong),
-        TabItem("统计", Icons.Default.PieChart),
-        TabItem("日历", Icons.Default.DateRange),
-        TabItem("我的", Icons.Default.Person),
+        TabItem(tr("明细"), Icons.Default.ReceiptLong),
+        TabItem(tr("统计"), Icons.Default.PieChart),
+        TabItem(tr("日历"), Icons.Default.DateRange),
+        TabItem(tr("我的"), Icons.Default.Person),
     )
 
     CompositionLocalProvider(LocalHideAmounts provides hideAmounts) {
@@ -202,7 +204,7 @@ fun AppRoot(
                     ExtendedFloatingActionButton(
                         onClick = { openAdd(System.currentTimeMillis()) },
                         icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                        text = { Text("记一笔") },
+                        text = { Text(tr("记一笔")) },
                     )
                 }
             },
@@ -233,8 +235,8 @@ fun AppRoot(
                                 val cat = categories.firstOrNull { it.id == rec.categoryId }
                                 scope.launch {
                                     val result = snackbarHostState.showSnackbar(
-                                        message = "已删除 · ${cat?.emoji ?: "📦"} ${cat?.name ?: "未分类"} ${if (hideAmounts) "¥••••" else centsToYuan(rec.amountCents)}",
-                                        actionLabel = "撤销",
+                                        message = tr("已删除 · ${cat?.emoji ?: "📦"} ${tr(cat?.name ?: "未分类")} ${if (hideAmounts) "¥••••" else centsToYuan(rec.amountCents)}"),
+                                        actionLabel = tr("撤销"),
                                         duration = SnackbarDuration.Short,
                                     )
                                     if (result == SnackbarResult.ActionPerformed) {
@@ -291,11 +293,11 @@ fun AppRoot(
                 if (isNew) {
                     confetti.launch()
                     val cat = categories.firstOrNull { it.id == rec.categoryId }
-                    val msg = "已记一笔 · ${cat?.emoji ?: "📦"} ${cat?.name ?: "未分类"} ${if (hideAmounts) "¥••••" else centsToYuan(rec.amountCents)}"
+                    val msg = tr("已记一笔 · ${cat?.emoji ?: "📦"} ${tr(cat?.name ?: "未分类")} ${if (hideAmounts) "¥••••" else centsToYuan(rec.amountCents)}")
                     scope.launch {
                         val result = snackbarHostState.showSnackbar(
                             message = msg,
-                            actionLabel = "撤销",
+                            actionLabel = tr("撤销"),
                             duration = SnackbarDuration.Short,
                         )
                         if (result == SnackbarResult.ActionPerformed) {
@@ -311,7 +313,7 @@ fun AppRoot(
                         }
                     }
                 } else {
-                    scope.launch { snackbarHostState.showSnackbar("已更新") }
+                    scope.launch { snackbarHostState.showSnackbar(tr("已更新")) }
                 }
             },
             onDelete = { rec ->
