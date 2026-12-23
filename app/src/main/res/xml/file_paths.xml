@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- getExternalFilesDir(DIRECTORY_DOWNLOADS)/updates/ -->
+    <external-files-path name="updates" path="Download/updates/" />
+    <!-- 兜底：filesDir/updates/ -->
+    <files-path name="updates_internal" path="updates/" />
+</paths>

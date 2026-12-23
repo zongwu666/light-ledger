@@ -1,0 +1,221 @@
+package com.zhaoyao.lightledger
+
+import android.Manifest
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.OpenableColumns
+import android.view.View
+import android.view.WindowManager
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.zhaoyao.lightledger.data.TYPE_EXPENSE
+import com.zhaoyao.lightledger.ui.AppRoot
+import com.zhaoyao.lightledger.ui.LedgerViewModel
+import com.zhaoyao.lightledger.ui.theme.LightLedgerTheme
+import com.zhaoyao.lightledger.util.Notifier
+import com.zhaoyao.lightledger.util.QuickAddPrefill
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : ComponentActivity() {
+
+    private val vm: LedgerViewModel by viewModels()
+
+    /** 防截屏 / 防录屏 / 防悬浮窗遮挡 / 禁止其他非读屏无障碍读取界面 */
+    private fun applyWindowSecurity(enabled: Boolean) {
+        try {
+            if (enabled) {
+                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            } else {
+                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        } catch (_: Throwable) {
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!enabled)
+        } catch (_: Throwable) {
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) window.setHideOverlayWindows(enabled)
+        } catch (_: Throwable) {
+        }
+        try {
+            window.decorView.filterTouchesWhenObscured = enabled
+        } catch (_: Throwable) {
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                window.decorView.setAccessibilityDataSensitive(
+                    if (enabled) View.ACCESSIBILITY_DATA_SENSITIVE_YES else View.ACCESSIBILITY_DATA_SENSITIVE_AUTO
+                )
+            }
+        } catch (_: Throwable) {
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        // 默认开启防截屏保护（v1.7）；用户可在「我的 → 隐私与安全中心」里关掉
+        applyWindowSecurity(getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("secure_screen", true))
+        Notifier.ensureChannel(this)
+        // v1.8：应用锁已按用户要求移除——顺手清掉旧版本留下的 PIN 摘要 / 锁定状态，打开即用
+        try {
+            getSharedPreferences("security", Context.MODE_PRIVATE).edit().clear().apply()
+        } catch (_: Throwable) {
+        }
+        handleIncoming(intent)
+
+        setContent {
+            val prefs = remember { getSharedPreferences("settings", Context.MODE_PRIVATE) }
+            var themeMode by remember { mutableIntStateOf(prefs.getInt("theme_mode", 0)) }
+            var dynamicColor by remember { mutableStateOf(prefs.getBoolean("dynamic_color", true)) }
+            var secureScreen by remember { mutableStateOf(prefs.getBoolean("secure_screen", true)) }
+            val dark = when (themeMode) {
+                1 -> false
+                2 -> true
+                else -> isSystemInDarkTheme()
+            }
+
+            LaunchedEffect(secureScreen) { applyWindowSecurity(secureScreen) }
+
+            val permissionLauncher = rememberLauncherForActivityResult(
+                ActivityResultContracts.RequestPermission()
+            ) { }
+            LaunchedEffect(Unit) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.POST_NOTIFICATIONS) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                }
+            }
+
+            LightLedgerTheme(darkTheme = dark, dynamicColor = dynamicColor) {
+                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                    AppRoot(
+                        vm = vm,
+                        themeMode = themeMode,
+                        dynamicColor = dynamicColor,
+                        onThemeModeChange = {
+                            themeMode = it
+                            prefs.edit().putInt("theme_mode", it).apply()
+                        },
+                        onDynamicColorChange = {
+                            dynamicColor = it
+                            prefs.edit().putBoolean("dynamic_color", it).apply()
+                        },
+                        secureScreen = secureScreen,
+                        onSecureScreenChange = { checked ->
+                            secureScreen = checked
+                            prefs.edit().putBoolean("secure_screen", checked).apply()
+                        },
+                    )
+                }
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncoming(intent)
+    }
+
+    /** 支持从文件管理 / 微信 / 支付宝里「用其他应用打开」或「分享」账单文件，直接导入轻记 */
+    private fun handleIncoming(intent: Intent?) {
+        if (intent == null) return
+
+        // 付款提醒通知 / 悬浮确认卡点「记一笔」：校验随机令牌，防止其他 App 伪造预填内容
+        if (intent.action == ACTION_QUICK_ADD) {
+            val token = intent.getStringExtra(EXTRA_TOKEN)
+            if (token == null || token != Notifier.quickToken(this)) return
+            val amount = intent.getLongExtra(EXTRA_AMOUNT_CENTS, 0L)
+            if (amount <= 0L) return
+            vm.proposeQuickAdd(
+                QuickAddPrefill(
+                    amountCents = amount,
+                    categoryId = intent.getLongExtra(EXTRA_CATEGORY_ID, -1L),
+                    note = intent.getStringExtra(EXTRA_NOTE) ?: "",
+                    merchant = intent.getStringExtra(EXTRA_MERCHANT) ?: "",
+                    timeMillis = intent.getLongExtra(EXTRA_TIME_MILLIS, System.currentTimeMillis()),
+                    source = intent.getStringExtra(EXTRA_SOURCE) ?: "notify",
+                    extId = intent.getStringExtra(EXTRA_EXT_ID) ?: "",
+                    type = intent.getIntExtra(EXTRA_TYPE, TYPE_EXPENSE),
+                )
+            )
+            Notifier.cancelPayPrompt(this)
+            return
+        }
+
+        val uri: Uri = when (intent.action) {
+            Intent.ACTION_VIEW -> intent.data
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            else -> null
+        } ?: return
+
+        lifecycleScope.launch {
+            val (name, bytes) = withContext(Dispatchers.IO) {
+                try {
+                    var n = "账单文件"
+                    contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                        if (c.moveToFirst()) n = c.getString(0) ?: n
+                    }
+                    val b = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                    n to b
+                } catch (_: Exception) {
+                    "账单文件" to ByteArray(0)
+                }
+            }
+            if (bytes.isEmpty()) {
+                Toast.makeText(this@MainActivity, "读取账单文件失败", Toast.LENGTH_SHORT).show()
+            } else {
+                vm.importBill(name, bytes) { msg ->
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val ACTION_QUICK_ADD = "com.zhaoyao.lightledger.action.QUICK_ADD"
+        const val EXTRA_TOKEN = "quick_token"
+        const val EXTRA_AMOUNT_CENTS = "quick_amount_cents"
+        const val EXTRA_CATEGORY_ID = "quick_category_id"
+        const val EXTRA_NOTE = "quick_note"
+        const val EXTRA_MERCHANT = "quick_merchant"
+        const val EXTRA_TIME_MILLIS = "quick_time_millis"
+        const val EXTRA_SOURCE = "quick_source"
+        const val EXTRA_EXT_ID = "quick_ext_id"
+        const val EXTRA_TYPE = "quick_type"
+    }
+}
