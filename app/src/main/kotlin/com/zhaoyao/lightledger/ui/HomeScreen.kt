@@ -531,7 +531,7 @@ private fun MonthPage(
                         }
                     }
                 }
-                // 每条明细：首次出现错峰上滑淡入；右滑露出删除按钮，点按钮才删除（底部可撤销）
+                // 每条明细：首次出现错峰上滑淡入；左滑露出右侧删除按钮，点按钮才删除（底部可撤销）
                 itemsIndexed(list, key = { _, rec -> "$monthKey-${rec.id}" }) { idx, rec ->
                     val enter = remember { Animatable(0f) }
                     LaunchedEffect(rec.id) {
@@ -560,9 +560,17 @@ private fun MonthPage(
 }
 
 /**
- * v1.19：往右滑一下只露出左侧的红色「删除」按钮，不会直接删除；
+ * v1.21：手指向左滑一下，卡片跟着向左移，右侧露出红色「删除」按钮，不会直接删除；
  * 必须再点一下这个按钮才会真正删除（删除后底部仍可撤销）。
  */
+/** v1.21：向左拖为负，卡片可移动范围 [-revealPx, 0]，右侧露出删除按钮。 */
+internal fun swipeDeleteDragOffset(current: Float, delta: Float, revealPx: Float): Float =
+    (current + delta).coerceIn(-revealPx, 0f)
+
+/** 向左滑过 42% 或快速左滑（velocity 为负）时展开，否则收回。 */
+internal fun swipeDeleteShouldOpen(offsetX: Float, velocity: Float, revealPx: Float): Boolean =
+    offsetX < -revealPx * 0.42f || velocity < -650f
+
 @Composable
 private fun SwipeToDeleteRecord(
     rec: TxRecord,
@@ -579,11 +587,11 @@ private fun SwipeToDeleteRecord(
     val snapSpec = spring<Float>(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
 
     LaunchedEffect(expanded, revealPx) {
-        offsetX.animateTo(if (expanded) revealPx else 0f, snapSpec)
+        offsetX.animateTo(if (expanded) -revealPx else 0f, snapSpec)
     }
     val dragState = rememberDraggableState { delta ->
         scope.launch {
-            offsetX.snapTo((offsetX.value + delta).coerceIn(0f, revealPx))
+            offsetX.snapTo(swipeDeleteDragOffset(offsetX.value, delta, revealPx))
         }
     }
 
@@ -593,8 +601,12 @@ private fun SwipeToDeleteRecord(
             .clip(RoundedCornerShape(14.dp))
             .background(scheme.errorContainer),
     ) {
-        // 左侧露出的删除按钮：只有它被点击才会删除
-        Row(Modifier.matchParentSize(), verticalAlignment = Alignment.CenterVertically) {
+        // 右侧露出的删除按钮：只有它被点击才会删除
+        Row(
+            Modifier.matchParentSize(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.End,
+        ) {
             Box(
                 Modifier
                     .fillMaxHeight()
@@ -618,7 +630,7 @@ private fun SwipeToDeleteRecord(
                 }
             }
         }
-        // 明细本体：向右拖动露出按钮，点击删除按钮以外的区域只会收起
+        // 明细本体：手指向左滑时卡片左移露出右侧按钮，点击删除按钮以外的区域只会收起
         Box(
             Modifier
                 .fillMaxWidth()
@@ -628,11 +640,12 @@ private fun SwipeToDeleteRecord(
                     state = dragState,
                     orientation = Orientation.Horizontal,
                     onDragStopped = { velocity ->
-                        val open = offsetX.value > revealPx * 0.42f || velocity > 650f
+                        // 向左滑 delta/velocity 为负：滑过阈值或快速左滑才展开；向右滑收回
+                        val open = swipeDeleteShouldOpen(offsetX.value, velocity, revealPx)
                         if (open != expanded) {
                             expanded = open
                         } else {
-                            scope.launch { offsetX.animateTo(if (open) revealPx else 0f, snapSpec) }
+                            scope.launch { offsetX.animateTo(if (open) -revealPx else 0f, snapSpec) }
                         }
                     },
                 ),

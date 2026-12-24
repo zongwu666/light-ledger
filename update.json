@@ -1,21 +1,21 @@
 {
-  "versionCode": 21,
-  "versionName": "1.20",
+  "versionCode": 22,
+  "versionName": "1.21",
   "date": "2026-12-24",
-  "title": "修复更新提示弹窗按钮被顶出屏幕、无法滑动 + 付款识别状态更明确",
+  "title": "修正删除手势：向左滑露出右侧红色「删除」按钮",
   "points": [
-    "修复新版本更新提示弹窗点不到「下载并安装」按钮：更新说明太长时按钮被顶出屏幕且页面不能滑动；现在弹窗限制最大高度，正文区域可以上下滑动，底部「下载并安装」和「稍后再说」按钮固定在滚动区外，始终可见可点",
-    "修复付款识别状态误导：无障碍服务没开启时现在用红色明确提示「无障碍服务未开启：通知使用权开着也读不到支付成功页」，并引导到下方「打开无障碍设置」开启「轻记 · 下载并导入账单」；不再把只有通知使用权误显示成等待无障碍连接",
-    "保留 v1.19 全部修复：恢复正常截图、右滑露出删除按钮再点才删、连续撤销不重复、微信付款识别节流与离线 OCR 兜底、覆盖更新保留全部旧数据并在安装前自动备份到「下载/轻记备份」"
+    "删除滑动手势方向改为手指向左滑：明细卡片跟着向左移开，右侧露出红色「删除」按钮；不会直接删除，必须再点一下「删除」按钮才真正删除（删除后仍可撤销）",
+    "向右滑或点击明细其他区域只会把删除按钮收起，避免误触删除",
+    "保留 v1.20 更新弹窗可滚动、底部按钮固定与无障碍未开启红色提示等全部改动；覆盖安装保留全部旧账单和设置"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.21/light-ledger-v1.21.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.21/light-ledger-v1.21.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.21/light-ledger-v1.21.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.21/light-ledger-v1.21.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.21/light-ledger-v1.21.apk"
   ],
-  "apkSize": 35581592,
-  "sha256": "ea84d0f37c3d32ec180428b5bd4190c809e32b21204c08c5939877fafd4d5bce",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.20"
+  "apkSize": 36272471,
+  "sha256": "b1add6dd817f4164c0b6c33b71b822e514ef22f120db63e462ebc873f3d652ae",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.21"
 }
