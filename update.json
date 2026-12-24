@@ -1,26 +1,21 @@
 {
-  "versionCode": 20,
-  "versionName": "1.19",
+  "versionCode": 21,
+  "versionName": "1.20",
   "date": "2026-12-24",
-  "title": "修复截图 / 右滑删除按钮 / 连续撤销重复账单 + 微信付款识别修复 + 覆盖更新保留全部旧数据",
+  "title": "修复更新提示弹窗按钮被顶出屏幕、无法滑动 + 付款识别状态更明确",
   "points": [
-    "修复无法截图：移除 FLAG_SECURE 等截屏限制，首页和账单页现在可以正常截图、录屏，最近任务也恢复显示预览",
-    "首页明细删除改成两步：往右滑一下只露出左侧红色「删除」按钮，不会自动删除；必须再点一下按钮才真正删除，删除后仍可撤销",
-    "修复连续点「撤销」出现多条重复账单：删除落库后才显示撤销提示，恢复沿用原记录 id 并幂等去重，连点多次也只恢复一条；新增后的撤销只绑定当时那条",
-    "修复自动记账通知撤销重复与覆盖：原子删除并记录撤销墓碑，支付成功页或通知重复触发不会把同一笔加回来；通知编号范围扩大，不再每 500 条互相覆盖",
-    "修复微信付款后不自动记账、无提示：旧逻辑在支付成功页持续内容变化时不断重置解析计时器，导致识别永不执行；现改为节流执行，并补充事件文字与离线 OCR 兜底（仅支付结果 / 钱包 / 支付 / WebView / 小程序页面，不读聊天列表，图片不落盘不上传），新版微信只有「查看账单详情」按钮也能识别",
-    "修复其他潜在问题：连续快速记多笔时撤销绑定到各自记录、删除与恢复异步顺序、通知 PendingIntent 覆盖风险",
-    "更新保留数据：v1.19 沿用同一包名、签名和数据库版本，未改表结构；直接覆盖安装即可保留全部已有账单、分类、模板、预算和设置，请勿先卸载旧版。安装前会自动导出当前账本到「下载/轻记备份」，万一异常可从备份恢复"
+    "修复新版本更新提示弹窗点不到「下载并安装」按钮：更新说明太长时按钮被顶出屏幕且页面不能滑动；现在弹窗限制最大高度，正文区域可以上下滑动，底部「下载并安装」和「稍后再说」按钮固定在滚动区外，始终可见可点",
+    "修复付款识别状态误导：无障碍服务没开启时现在用红色明确提示「无障碍服务未开启：通知使用权开着也读不到支付成功页」，并引导到下方「打开无障碍设置」开启「轻记 · 下载并导入账单」；不再把只有通知使用权误显示成等待无障碍连接",
+    "保留 v1.19 全部修复：恢复正常截图、右滑露出删除按钮再点才删、连续撤销不重复、微信付款识别节流与离线 OCR 兜底、覆盖更新保留全部旧数据并在安装前自动备份到「下载/轻记备份」"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.19/light-ledger-v1.19.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk",
   "apkMirrorUrls": [
-    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.19.apk",
-    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.19.apk",
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.19/light-ledger-v1.19.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.19/light-ledger-v1.19.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.19/light-ledger-v1.19.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk"
   ],
-  "apkSize": 36270828,
-  "sha256": "a1e2eac9eb57a35175204368542cf6c2e6e46616dbcad2602f06820ee1978684",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.19"
+  "apkSize": 35581592,
+  "sha256": "ea84d0f37c3d32ec180428b5bd4190c809e32b21204c08c5939877fafd4d5bce",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.20"
 }
