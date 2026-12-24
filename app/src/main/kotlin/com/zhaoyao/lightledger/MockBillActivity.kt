@@ -1,14 +1,13 @@
 package com.zhaoyao.lightledger
 
 import android.app.Activity
-import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -17,10 +16,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.MaterialTheme
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -28,6 +28,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -42,9 +44,11 @@ import com.zhaoyao.lightledger.ui.theme.LightLedgerTheme
 import kotlinx.coroutines.delay
 
 /**
- * 内置演练页：一个仿微信账单流程的「假」界面（我 → 服务 → 钱包 → 账单），
- * 仅用于让用户/测试在不打开真实微信、支付宝的情况下，亲眼看「自动扫描」到底会点哪些文字、怎么翻页。
- * 它不联网、不含任何真实账户信息，扫描结果写入后会被立即清理（source = "mock"）。
+ * 内置演练页（v1.14）：模拟真实的使用场景 —— 微信一开始故意停在「聊天界面」，
+ * 轻记无障碍服务必须先用系统返回键回到微信首页（绝不点聊天内容），再依次点
+ * 「我 → 服务 → 钱包 → 账单 → 常见问题 → 下载账单」，最后停在下载页，
+ * 由用户在演练页点「模拟下载账单文件」生成一份演练账单，轻记自动解析、试写入并清理。
+ * 本页不联网、不含任何真实账户信息，演练结果在写入后会立即清理（source = "mock"）。
  */
 class MockBillActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -58,46 +62,39 @@ class MockBillActivity : ComponentActivity() {
     }
 }
 
-private data class MockBillRow(val title: String, val note: String, val amount: String, val time: String)
-
-private val MOCK_ROWS = listOf(
-    MockBillRow("美团外卖", "美团外卖-黄焖鸡米饭", "-¥28.50", "12:05"),
-    MockBillRow("蜜雪冰城", "扫码付款-学校店", "-¥8.00", "11:32"),
-    MockBillRow("滴滴出行", "快车-订单已完成", "-¥18.60", "10:14"),
-    MockBillRow("工资", "代发工资-12月", "+¥5,000.00", "09:00"),
-    MockBillRow("瑞幸咖啡", "生椰拿铁", "-¥15.90", "昨天 15:20"),
-    MockBillRow("淘宝", "确认收货-日用百货", "-¥79.00", "昨天 12:08"),
-    MockBillRow("中国移动", "话费充值", "-¥50.00", "12月21日 20:15"),
-    MockBillRow("京东", "退货退款-已全额退款", "+¥69.00", "12月21日 18:40"),
-    MockBillRow("永辉超市", "扫码付款", "-¥63.20", "12月21日 17:02"),
-    MockBillRow("西安地铁", "乘车码", "-¥4.00", "12月20日 08:12"),
-    MockBillRow("生活缴费", "电费", "-¥128.00", "12月19日 21:30"),
-    MockBillRow("闲鱼", "卖出闲置", "+¥120.00", "12月19日 14:11"),
-    MockBillRow("拼多多", "待付款订单", "-¥199.00", "12月18日 22:00"),
-    MockBillRow("肯德基", "餐厅", "-¥42.00", "12月18日 12:20"),
-    MockBillRow("麦当劳", "早餐", "-¥23.50", "12月18日 07:45"),
-    MockBillRow("哈啰单车", "骑行", "-¥1.50", "12月17日 18:05"),
-    MockBillRow("星巴克", "拿铁", "-¥33.00", "12月17日 15:40"),
-    MockBillRow("兰州拉面", "午餐", "-¥16.00", "12月17日 12:10"),
-    MockBillRow("中国联通", "流量包", "-¥30.00", "12月16日 21:22"),
-    MockBillRow("当当", "图书", "-¥58.80", "12月16日 19:05"),
-    MockBillRow("电影票", "万达影城", "-¥45.00", "12月15日 20:30"),
-    MockBillRow("水果店", "生鲜水果", "-¥27.60", "12月15日 17:48"),
-    MockBillRow("滴滴出行", "快车-订单已完成", "-¥22.30", "12月15日 08:40"),
-    MockBillRow("美团外卖", "美团外卖-麻辣烫", "-¥31.00", "12月14日 12:35"),
-    MockBillRow("工资", "代发工资-11月", "+¥4,800.00", "12月10日 09:00"),
-    MockBillRow("房租", "12月房租", "-¥900.00", "12月05日 10:00"),
-)
+private fun mockBillCsv(): ByteArray {
+    val csv = """
+轻记演练账单（模拟微信支付，非真实数据）
+微信昵称：[演练账号]
+导出时间：[2026-12-24]
+----------------------轻记演练账单明细------------------------
+交易时间,交易类型,交易对方,商品,收/支,金额(元),支付方式,当前状态,交易单号,商户单号,备注
+2026-12-23 12:05:00,商户消费,美团外卖,黄焖鸡米饭,支出,28.50,零钱,支付成功,MOCK0001,M0001,/
+2026-12-23 11:32:00,商户消费,蜜雪冰城,扫码付款-学校店,支出,8.00,零钱,支付成功,MOCK0002,M0002,/
+2026-12-23 10:14:00,商户消费,滴滴出行,快车-订单已完成,支出,18.60,零钱,支付成功,MOCK0003,M0003,/
+2026-12-22 15:20:00,商户消费,瑞幸咖啡,生椰拿铁,支出,15.90,零钱,支付成功,MOCK0004,M0004,/
+2026-12-22 12:08:00,商户消费,淘宝,确认收货-日用百货,支出,79.00,零钱,支付成功,MOCK0005,M0005,/
+2026-12-21 18:40:00,转账,张三,退款,收入,69.00,零钱,已存入零钱,MOCK0006,M0006,/
+2026-12-21 09:00:00,零钱提现,工商银行,零钱提现,不计收支,100.00,零钱,提现成功,MOCK0007,M0007,/
+2026-12-20 17:02:00,商户消费,永辉超市,扫码付款,支出,63.20,零钱,已全额退款,MOCK0008,M0008,/
+""".trimIndent()
+    return csv.toByteArray(Charsets.UTF_8)
+}
 
 @Composable
 private fun MockBillApp() {
     val ctx = LocalContext.current
-    var page by rememberSaveable { mutableIntStateOf(0) }
+    // -1 = 初始故意停在聊天页；0 首页；1 我；2 服务；3 钱包；4 账单；5 常见问题；6 下载账单
+    var page by rememberSaveable { mutableIntStateOf(-1) }
+    var submitted by remember { mutableStateOf(false) }
     val st by AutoBillAccessibilityService.state.collectAsState()
 
-    // 扫描一结束（完成 / 停止 / 超时）自动关闭演练页，把用户交还给轻记
-    LaunchedEffect(st.running) {
-        if (!st.running) {
+    // 服务把方向键「返回」发过来时：聊天页 → 微信首页（这就是真实场景里从聊天页安全脱困的关键）
+    BackHandler(enabled = page != 0) { page = 0 }
+
+    // 流程一结束（完成 / 停止 / 超时）自动关闭演练页，把用户交还给轻记
+    LaunchedEffect(st.running, submitted) {
+        if (!st.running && submitted) {
             delay(250)
             (ctx as? Activity)?.finish()
         }
@@ -105,11 +102,10 @@ private fun MockBillApp() {
 
     Surface(Modifier.fillMaxSize(), color = Color(0xFFF3F3F3)) {
         Column(Modifier.fillMaxSize()) {
-            // 顶部醒目提示：这是演练页
             Surface(color = Color(0xFFFFF3CD)) {
                 Text(
                     "🧪 模拟演练页 · 不是真实微信 · 无任何真实账户信息\n" +
-                        "观察它只点「我 → 服务 → 钱包 → 账单」和上下滑动，不会点支付 / 设置类按钮",
+                        "初始故意停在「聊天页」：轻记会先按返回回到首页，再点「我 → 服务 → 钱包 → 账单 → 常见问题 → 下载账单」，点最下方「模拟下载账单文件」即可自动导入。",
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
                     fontSize = 12.sp,
                     color = Color(0xFF7A5A00),
@@ -117,12 +113,48 @@ private fun MockBillApp() {
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 when (page) {
+                    -1 -> MockChatPage(onBack = { page = 0 })
                     0 -> MockWeChatHome(onMe = { page = 1 })
                     1 -> MockMePage(onService = { page = 2 })
                     2 -> MockServicePage(onWallet = { page = 3 })
                     3 -> MockWalletPage(onBill = { page = 4 })
-                    else -> MockBillPage()
+                    4 -> MockBillHubPage(onFaq = { page = 5 })
+                    5 -> MockFaqPage(onDownload = { page = 6 })
+                    else -> MockDownloadPage(submitted = submitted, onMockDownload = {
+                        submitted = true
+                        AutoBillAccessibilityService.submitMockBill(mockBillCsv())
+                    })
                 }
+            }
+        }
+    }
+}
+
+/** 模拟微信聊天界面：故意没有任何底部标签栏（和服务判断「是否首页」的条件相反） */
+@Composable
+private fun MockChatPage(onBack: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(Color(0xFFEDEDED))) {
+        Row(Modifier.fillMaxWidth().background(Color(0xFFF7F7F7)).padding(horizontal = 12.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("‹", modifier = Modifier.clickable { onBack() }.padding(end = 10.dp), fontSize = 26.sp, color = Color(0xFF1A1A1A))
+            Text("老妈", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1A1A))
+        }
+        Column(Modifier.weight(1f).fillMaxWidth().padding(12.dp)) {
+            Surface(shape = RoundedCornerShape(8.dp), color = Color.White) {
+                Text("晚上回来吃饭吗", modifier = Modifier.padding(10.dp), fontSize = 15.sp, color = Color(0xFF1A1A1A))
+            }
+            Spacer(Modifier.height(10.dp))
+            Surface(shape = RoundedCornerShape(8.dp), color = Color(0xFF95EC69)) {
+                Text("我：好，我这边在忙", modifier = Modifier.padding(10.dp), fontSize = 15.sp, color = Color(0xFF1A1A1A))
+            }
+            Spacer(Modifier.height(10.dp))
+            Surface(shape = RoundedCornerShape(8.dp), color = Color.White) {
+                Text("我：等下给你转账 200", modifier = Modifier.padding(10.dp), fontSize = 15.sp, color = Color(0xFF1A1A1A))
+            }
+            Spacer(Modifier.weight(1f))
+            Text("—— 这里没有底部标签栏；轻记不会点任何聊天文字 / 头像 / 输入框，只会按返回回到首页 ——",
+                modifier = Modifier.fillMaxWidth().padding(8.dp), fontSize = 12.sp, color = Color(0xFF888888))
+            Surface(shape = RoundedCornerShape(8.dp), color = Color.White) {
+                Text("输入框（轻记绝不输入）", modifier = Modifier.fillMaxWidth().padding(10.dp), fontSize = 14.sp, color = Color(0xFFAAAAAA))
             }
         }
     }
@@ -232,38 +264,58 @@ private fun MockWalletPage(onBill: () -> Unit) {
 }
 
 @Composable
-private fun MockBillPage() {
-    Column(Modifier.fillMaxSize().background(Color(0xFFF3F3F3))) {
-        Text("账单", modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1A1A))
-        // 顶部汇总行（含两个金额）：解析器应识别为汇总行并跳过
-        Surface(color = Color.White) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("支出", fontSize = 14.sp, color = Color(0xFF666666))
-                Text("¥480.70", modifier = Modifier.padding(start = 8.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1A1A))
-                Spacer(Modifier.weight(1f))
-                Text("收入", fontSize = 14.sp, color = Color(0xFF666666))
-                Text("¥5,120.00", modifier = Modifier.padding(start = 8.dp), fontSize = 17.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1A1A))
+private fun MockBillHubPage(onFaq: () -> Unit) {
+    MockPage(
+        title = "账单",
+        rows = listOf(
+            "全部账单" to null,
+            "筛选" to null,
+            "常见问题" to onFaq,
+            "统计" to null,
+        ),
+    )
+}
+
+@Composable
+private fun MockFaqPage(onDownload: () -> Unit) {
+    MockPage(
+        title = "常见问题",
+        rows = listOf(
+            "下载账单" to onDownload,
+            "账单常见问题" to null,
+            "如何申请转账电子凭证" to null,
+        ),
+    )
+}
+
+@Composable
+private fun MockDownloadPage(submitted: Boolean, onMockDownload: () -> Unit) {
+    Column(Modifier.fillMaxSize().background(Color(0xFFF3F3F3)).verticalScroll(rememberScrollState()).padding(16.dp)) {
+        Text("下载账单（模拟）", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1A1A))
+        Spacer(Modifier.height(10.dp))
+        Surface(shape = RoundedCornerShape(10.dp), color = Color.White) {
+            Column(Modifier.fillMaxWidth().padding(14.dp)) {
+                Text(
+                    "真实微信 / 支付宝走到这里后，轻记就不再自动操作了：\n" +
+                        "·「用于个人对账」的账单需要你选时间范围、填写邮箱，并在微信/支付宝里完成身份验证；\n" +
+                        "· 官方发到邮箱的是带密码的压缩包，密码在微信支付 / 支付宝通知里，需要你自己解压；\n" +
+                        "· 这些验证、密码、邮箱步骤轻记一律不碰、不输入、不读取。\n\n" +
+                        "你把解压出来的 csv / xlsx 放进已授权的「轻记账单」文件夹，轻记就会自动发现、解析、自动分类并去重导入。\n\n" +
+                        "演练时点下面的按钮，相当于「下载 + 解压完成」：轻记会自动解析这份演练账单并校验导入。",
+                    fontSize = 13.sp, color = Color(0xFF444444), lineHeight = 20.sp,
+                )
             }
         }
-        Row(Modifier.fillMaxWidth().background(Color(0xFFF7F7F7)).padding(horizontal = 16.dp, vertical = 8.dp)) {
-            Text("全部账单", fontSize = 13.sp, color = Color(0xFF07C160), fontWeight = FontWeight.Bold)
-            Spacer(Modifier.weight(1f))
-            Text("筛选", fontSize = 13.sp, color = Color(0xFF666666))
+        Spacer(Modifier.height(14.dp))
+        Button(
+            onClick = onMockDownload,
+            enabled = !submitted,
+            modifier = Modifier.fillMaxWidth(),
+            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF07C160)),
+        ) {
+            Text(if (submitted) "已生成演练账单，等待轻记导入…" else "模拟下载账单文件（生成演练账单）", fontSize = 15.sp, color = Color.White)
         }
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().background(Color.White)) {
-            items(MOCK_ROWS) { r ->
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(r.title, fontSize = 16.sp, color = Color(0xFF1A1A1A), fontWeight = FontWeight.Medium)
-                        Text(r.note, modifier = Modifier.padding(top = 3.dp), fontSize = 12.sp, color = Color(0xFF999999))
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text(r.amount, fontSize = 16.sp, color = Color(0xFF1A1A1A), fontWeight = FontWeight.Medium)
-                        Text(r.time, modifier = Modifier.padding(top = 3.dp), fontSize = 12.sp, color = Color(0xFF999999))
-                    }
-                }
-                Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(0.5.dp).background(Color(0xFFEEEEEE)))
-            }
-        }
+        Spacer(Modifier.height(8.dp))
+        Text("仅生成演练数据，不会联网、不会写入你的真实账本（校验后自动清理）。", fontSize = 12.sp, color = Color(0xFF888888))
     }
 }

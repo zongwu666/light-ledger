@@ -54,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -133,6 +134,10 @@ fun ProfileScreen(
     val records by vm.records.collectAsState()
     var showScanConfirm by remember { mutableStateOf(false) }
     var showA11yGuide by remember { mutableStateOf(false) }
+    var scanSourceChoice by remember { mutableStateOf("wechat") }
+    var pendingFolderFlowSource by remember { mutableStateOf<String?>(null) }
+    var pendingStartSource by remember { mutableStateOf<String?>(null) }
+    var billFolderAuthorized by remember { mutableStateOf(!prefs.getString("bill_tree_uri", null).isNullOrBlank()) }
     // 进程被杀或重启后，仍显示上一次扫描结果（从本地 pref 读取）
     val persistedScanMsg = prefs.getString("last_scan_message", "") ?: ""
     val shownScanMsg = scanState.message.ifBlank { persistedScanMsg }
@@ -192,12 +197,33 @@ fun ProfileScreen(
         }
     }
 
+    // 专给「下载并导入」用的账单文件夹授权：只存授权、不立刻批量导入旧文件；授权完自动继续刚才的流程
+    val folderAuthPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri != null) {
+            try {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } catch (_: Exception) {
+            }
+            prefs.edit().putString("bill_tree_uri", uri.toString()).commit()
+            billFolderAuthorized = true
+            val src = pendingFolderFlowSource
+            pendingFolderFlowSource = null
+            if (src != null) {
+                pendingStartSource = src
+            } else {
+                resultMsg = tr("账单文件夹已授权：以后把下载解压出的账单文件放进这个文件夹，轻记就能自动发现并导入。")
+            }
+        } else {
+            pendingFolderFlowSource = null
+        }
+    }
+
     // 只负责“跳到系统无障碍列表 / 应用信息”，开关由用户在系统页面里自己打开——轻记绝不替你改任何设置
     fun openA11ySettings() {
         try {
             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         } catch (_: Exception) {
-            resultMsg = tr("这台手机找不到无障碍设置页，请手动到：设置 → 更多设置 → 无障碍 → 无障碍功能，找到「轻记 · 自动扫描账单」并打开。")
+            resultMsg = tr("这台手机找不到无障碍设置页，请手动到：设置 → 更多设置 → 无障碍 → 无障碍功能，找到「轻记 · 下载并导入账单」并打开。")
         }
     }
 
@@ -213,11 +239,12 @@ fun ProfileScreen(
 
     fun copyScanDiagnostic() {
         val txt = buildString {
-            appendLine("轻记自动扫描诊断")
+            appendLine("轻记下载并导入诊断")
             appendLine("时间：${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())}")
             appendLine("系统：Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）/ ${Build.MANUFACTURER} ${Build.MODEL} / ${Build.DISPLAY}")
             appendLine("无障碍开关：${if (a11yOn) "已开启" else "未开启"}（isServiceEnabled=${AutoBillAccessibilityService.isServiceEnabled(context)}）")
-            appendLine("扫描状态：running=${scanState.running} stage=${scanState.stage} imported=${scanState.imported} skipped=${scanState.skipped}")
+            appendLine("账单文件夹：${if (billFolderAuthorized) "已授权" else "未授权"}")
+            appendLine("流程状态：running=${scanState.running} stage=${scanState.stage} imported=${scanState.imported} skipped=${scanState.skipped}")
             appendLine("结果：${shownScanMsg.ifBlank { "（无）" }}")
             if (scanState.actions.isNotEmpty()) {
                 appendLine("操作记录：")
@@ -233,7 +260,7 @@ fun ProfileScreen(
         }
     }
 
-    fun beginAutoScan(mock: Boolean) {
+    fun beginAutoScan(mock: Boolean, source: String = "wechat") {
         showScanConfirm = false
         if (!AutoBillAccessibilityService.isServiceEnabled(context)) {
             a11yOn = false
@@ -241,7 +268,18 @@ fun ProfileScreen(
             return
         }
         a11yOn = true
-        // 关键：在轻记还是前台时，直接由 Activity 打开第一个目标 App。
+        // 真实流程需要先授权账单文件夹：没授权就弹系统文件夹选择器，选完自动继续
+        if (!mock && prefs.getString("bill_tree_uri", null).isNullOrBlank()) {
+            pendingFolderFlowSource = source
+            try {
+                folderAuthPicker.launch(null)
+            } catch (_: Exception) {
+                pendingFolderFlowSource = null
+                resultMsg = tr("打不开系统文件夹选择器，请到下方「账单文件导入与备份（备用）」里先授权文件夹，再回来重试。")
+            }
+            return
+        }
+        // 关键：在轻记还是前台时，直接由 Activity 打开目标 App。
         // 澎湃 OS 会拦截后台服务拉起其他 App（后台弹出界面），这样就不会出现「点了没反应」。
         var prelaunch: String? = null
         try {
@@ -249,22 +287,32 @@ fun ProfileScreen(
                 context.startActivity(Intent(context, MockBillActivity::class.java))
                 prelaunch = AutoBillAccessibilityService.MOCK_PACKAGE
             } else {
-                val pkg = AutoBillAccessibilityService.firstTargetPackage(context)
+                val pkg = AutoBillAccessibilityService.targetPackageFor(context, source)
                 if (pkg != null) {
                     val li = context.packageManager.getLaunchIntentForPackage(pkg)
                     if (li != null) {
                         context.startActivity(li)
                         prelaunch = pkg
                     }
+                } else {
+                    val label = if (source == "alipay") "支付宝" else "微信"
+                    resultMsg = tr("没有检测到$label，请先安装并登录后再试。")
+                    return
                 }
             }
         } catch (_: Exception) {
             prelaunch = null
         }
-        if (!AutoBillAccessibilityService.requestScan(context, mock, prelaunch)) {
+        if (!AutoBillAccessibilityService.requestScan(context, mock, prelaunch, if (mock) null else source)) {
             a11yOn = AutoBillAccessibilityService.isServiceEnabled(context)
             showA11yGuide = true
         }
+    }
+
+    LaunchedEffect(pendingStartSource) {
+        val s = pendingStartSource ?: return@LaunchedEffect
+        pendingStartSource = null
+        beginAutoScan(mock = false, source = s)
     }
 
     val backupCreate = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
@@ -390,14 +438,14 @@ fun ProfileScreen(
             }
         }
 
-        // 自动扫描账单（无障碍 · 只读导航）
+// 无障碍下载并导入账单（v1.14：替换旧的逐屏读取，不再卡在聊天页）
         SectionCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text(tr("自动扫描账单（无障碍）"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(tr("无障碍下载并导入账单"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        tr("开启无障碍后，轻记自动打开微信 / 支付宝的账单页，往下翻并读取流水，自动分类、去重后记进账本。"),
+                        tr("开启无障碍后，轻记自动打开微信 / 支付宝：若停在聊天页会先按「返回」回到首页（绝不点聊天内容），再依次点「我 → 服务 → 钱包 → 账单」到达账单下载页。身份验证、邮箱、解压由你自己完成；把下载的账单文件放进已授权文件夹后，轻记自动发现并导入，自动分类去重。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -421,12 +469,13 @@ fun ProfileScreen(
                 shape = RoundedCornerShape(12.dp),
             ) {
                 Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(tr("🛡 只读账单，四条硬规矩"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                    Text(tr("🛡 下载并导入，五条硬规矩"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     Text(
-                        tr("① 只点「我 / 我的 / 服务 / 钱包 / 账单」这几个导航文字；\n") +
-                            tr("② 绝不点支付、转账、确认、开通、设置、收款码 / 付款码等任何按钮，不输入一个字；\n") +
-                            tr("③ 不改系统或微信 / 支付宝的任何设置；\n") +
-                            tr("④ 随时能停：通知栏和这里都能一键停止，最多扫 16 屏、2 分半自动结束。"),
+                        tr("① 启动时若停在聊天页，只按系统「返回」回首页（最多 5 次），绝不点聊天文字 / 头像 / 输入框；\n") +
+                            tr("② 只点「我 / 我的 / 服务 / 钱包 / 账单 / 常见问题 / 下载账单」这几个导航文字；\n") +
+                            tr("③ 绝不点支付、转账、确认、密码、验证码、开通、设置等按钮，不输入一个字；\n") +
+                            tr("④ 到下载页后只监听你授权文件夹里的新账单文件，解析入库、自动分类去重；\n") +
+                            tr("⑤ 随时能停：通知栏和这里都能一键停止，15 分钟没等到文件自动结束。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -444,7 +493,7 @@ fun ProfileScreen(
             }
             if (!a11yOn) {
                 Text(
-                    tr("点「去开启」只会跳到系统的无障碍列表，由你自己打开「轻记 · 自动扫描账单」；轻记不会替你改任何开关。"),
+                    tr("点「去开启」只会跳到系统的无障碍列表，由你自己打开「轻记 · 下载并导入账单」；轻记不会替你改任何开关。"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -452,12 +501,30 @@ fun ProfileScreen(
                     Text(tr("开关是灰色的 / 打不开？点我看澎湃 OS 开启步骤"))
                 }
             }
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (billFolderAuthorized) tr("✅ 已授权账单文件夹") else tr("⚠️ 还没授权账单文件夹"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (billFolderAuthorized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedButton(onClick = {
+                    pendingFolderFlowSource = null
+                    folderAuthPicker.launch(null)
+                }) { Text(if (billFolderAuthorized) tr("更换文件夹") else tr("去授权")) }
+            }
+            Text(
+                tr("建议在手机「下载」里新建「轻记账单」文件夹并授权给它；轻记只读取这个文件夹里你放进去的账单文件。"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Spacer(Modifier.height(8.dp))
             if (scanState.running) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    scanState.stage.ifBlank { tr("扫描中…") },
+                    scanState.stage.ifBlank { tr("下载并导入中…") },
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -473,21 +540,34 @@ fun ProfileScreen(
                     onClick = { AutoBillAccessibilityService.requestStop() },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) { Text(tr("停止扫描")) }
+                ) { Text(tr("停止")) }
             } else {
                 Button(
                     onClick = {
-                        if (a11yOn) showScanConfirm = true else showA11yGuide = true
+                        if (a11yOn) {
+                            scanSourceChoice = "wechat"
+                            showScanConfirm = true
+                        } else showA11yGuide = true
                     },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text(tr("开始自动扫描微信 + 支付宝账单")) }
+                ) { Text(tr("微信：一键下载并导入账单")) }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = {
+                        if (a11yOn) {
+                            scanSourceChoice = "alipay"
+                            showScanConfirm = true
+                        } else showA11yGuide = true
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(tr("支付宝：一键下载并导入账单")) }
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(
                     onClick = { if (a11yOn) beginAutoScan(mock = true) else showA11yGuide = true },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text(tr("🧪 先演练：用内置模拟账单页试一遍")) }
+                ) { Text(tr("🧪 先演练：从模拟聊天页回首页并下载账单")) }
                 Text(
-                    tr("演练只打开轻记自带的模拟账单页，不碰真实微信 / 支付宝；会真实走一遍点击、翻页、解析、去重和写入，校验后自动清掉演练数据，不会污染你的账本。"),
+                    tr("演练只打开轻记自带的模拟页（先故意停在聊天页），验证能自动按返回回到首页、走到账单下载页、生成演练账单文件并自动解析导入，校验后自动清掉演练记录，不会污染真实账本。"),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
@@ -499,7 +579,7 @@ fun ProfileScreen(
                     shape = RoundedCornerShape(12.dp),
                 ) {
                     Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(tr("上次扫描结果"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Text(tr("上次导入结果"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                         Text(shownScanMsg, style = MaterialTheme.typography.bodySmall)
                         if (scanState.actions.isNotEmpty()) {
                             Spacer(Modifier.height(2.dp))
@@ -555,7 +635,7 @@ fun ProfileScreen(
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        tr("⚠️ 需要先在系统无障碍列表里开启「轻记 · 自动扫描账单」"),
+                        tr("⚠️ 需要先在系统无障碍列表里开启「轻记 · 下载并导入账单」"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.error,
                         modifier = Modifier.weight(1f),
@@ -613,7 +693,7 @@ fun ProfileScreen(
                     Text(tr("识别状态"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                     Text(
                         when {
-                            !a11yOn -> tr("⚪ 还没开启无障碍服务：先在系统无障碍列表里打开「轻记 · 自动扫描账单」")
+                            !a11yOn -> tr("⚪ 还没开启无障碍服务：先在系统无障碍列表里打开「轻记 · 下载并导入账单」")
                             !payWatchEnabled -> tr("⚪ 已暂停：打开总开关后恢复只读识别")
                             payState.listening -> tr("🟢 正在监听：付完款看到支付成功页或账单详情页就会弹确认卡")
                             else -> tr("🟡 开关已开，等待系统连接无障碍服务…")
@@ -883,11 +963,12 @@ fun ProfileScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        tr("1. 打开「无障碍」：设置 → 更多设置 → 无障碍 → 无障碍功能，找到「轻记 · 自动扫描账单」并打开。\n") +
+                        tr("1. 打开「无障碍」：设置 → 更多设置 → 无障碍 → 无障碍功能，找到「轻记 · 下载并导入账单」并打开。\n") +
                             tr("2. 列表里没有 / 开关是灰色 / 打开又自动弹回：这是 Android 13+ 对侧载安装 App 的「受限设置」保护，不是轻记故障。点下面「打开应用信息」→ 右上角 ⋮（或「更多」）→ 允许受限设置，再回来打开无障碍。\n") +
-                            tr("3. 回到轻记「我的」页，看到「✅ 无障碍服务已开启」后再点「开始自动扫描」。\n") +
+                            tr("3. 回到轻记「我的」页，看到「✅ 无障碍服务已开启」后再点「微信 / 支付宝：一键下载并导入账单」。\n") +
                             tr("4. 若系统弹「轻记将查看屏幕内容」之类提示，选允许 / 继续。\n") +
-                            tr("5. 若微信 / 支付宝能打开但没被自动操作，可在 应用信息 → 权限 里允许轻记「后台弹出界面」（可选）。"),
+                            tr("5. 若微信 / 支付宝能打开但没被自动操作，可在 应用信息 → 权限 里允许轻记「后台弹出界面」（可选）。\n") +
+                            tr("6. 轻记只负责把页面安全带到账单下载页并自动导入你放进授权文件夹的账单文件；邮箱、身份验证、解压密码由你自己在微信/支付宝里完成，轻记不碰、不输入、不读取。"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
@@ -910,26 +991,26 @@ fun ProfileScreen(
     if (showScanConfirm) {
         AlertDialog(
             onDismissRequest = { showScanConfirm = false },
-            title = { Text(tr("开始自动扫描？")) },
+            title = { Text(tr("开始下载并导入？")) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(tr("接下来轻记会："), fontWeight = FontWeight.SemiBold)
                     Text(
-                        tr("1. 打开微信 → 依次点「我 → 服务 → 钱包 → 账单」；\n") +
-                            tr("2. 打开支付宝 → 依次点「我的 → 账单」；\n") +
-                            tr("3. 上下滑动账单列表，读取屏幕上的商户、金额、时间；\n") +
-                            tr("4. 自动分类、去重后写入账本，然后切回轻记。"),
+                        tr("1. 打开微信 / 支付宝：若停在聊天页，只用系统「返回」回到首页（最多 5 次，绝不点聊天内容）；\n") +
+                            tr("2. 只点白名单导航：微信「我 → 服务 → 钱包 → 账单」，支付宝「我的 → 账单」，并尝试进入「常见问题 / 下载账单」；\n") +
+                            tr("3. 到了下载账单页后停下，由你自己完成时间范围、邮箱、身份验证；官方邮件里的加密压缩包由你自己解压；\n") +
+                            tr("4. 把解压出的 csv / xlsx / zip 放进已授权文件夹，轻记自动发现新文件 → 解析 → 自动分类、去重 → 写入账本。"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
-                        tr("不会做的：不点任何支付 / 转账 / 确认 / 开通 / 设置按钮，不输入文字，不改任何设置，不碰收款码 / 付款码。中途可在通知栏点「停止扫描」。"),
+                        tr("不会做的：不读取聊天内容、不逐屏扫描、不输入任何文字、不点支付 / 转账 / 确认 / 密码 / 验证码 / 设置等按钮，不改任何设置，不碰邮箱。中途可在通知栏或这里点「停止」。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
             },
-            confirmButton = { Button(onClick = { beginAutoScan(mock = false) }) { Text(tr("我了解，开始")) } },
+            confirmButton = { Button(onClick = { beginAutoScan(mock = false, source = scanSourceChoice) }) { Text(tr("我了解，开始")) } },
             dismissButton = { TextButton(onClick = { showScanConfirm = false }) { Text(tr("取消")) } },
         )
     }
