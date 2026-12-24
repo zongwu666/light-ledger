@@ -2,19 +2,28 @@ package com.zhaoyao.lightledger.data
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.sqlite.SQLiteDatabase
+import android.util.Log
 import com.zhaoyao.lightledger.util.AutoCategory
+import com.zhaoyao.lightledger.util.BackupCodec
 import com.zhaoyao.lightledger.util.CryptoBox
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class LedgerRepository(context: Context) {
 
     private val appContext = context.applicationContext
     private val db = AppDb(appContext)
     private val settingsPrefs = appContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val backupsDir = File(appContext.filesDir, "backups")
 
     private val _records = MutableStateFlow<List<TxRecord>>(emptyList())
     val records: StateFlow<List<TxRecord>> = _records.asStateFlow()
@@ -28,13 +37,50 @@ class LedgerRepository(context: Context) {
     private val _budgets = MutableStateFlow<Map<String, Long>>(emptyMap())
     val budgets: StateFlow<Map<String, Long>> = _budgets.asStateFlow()
 
+    /** 首次加载 / 旧版加密迁移是否完成（v1.17：全部放到后台线程，主线程零阻塞） */
+    private val _ready = MutableStateFlow(false)
+    val ready: StateFlow<Boolean> = _ready.asStateFlow()
+
+    /** 旧版 enc1 → enc2 迁移进度 0~100；不在迁移时为 null */
+    private val _migrationProgress = MutableStateFlow<Int?>(null)
+    val migrationProgress: StateFlow<Int?> = _migrationProgress.asStateFlow()
+
+    private val initLatch = CountDownLatch(1)
+
     init {
-        migrateSensitiveFields()
-        reload()
+        Thread({
+            try {
+                runCatching { migrateSensitiveFields() }
+                if (CryptoBox.canUseEnvelope()) {
+                    runCatching {
+                        migrateLegacyFields { p -> _migrationProgress.value = p }
+                    }.onFailure { Log.w("LedgerRepository", "旧版加密迁移失败，稍后重试：${it.javaClass.simpleName}") }
+                }
+                reloadInternal()
+            } catch (t: Throwable) {
+                Log.w("LedgerRepository", "后台加载失败：${t.javaClass.simpleName}")
+                runCatching { reloadInternal() }
+            } finally {
+                _migrationProgress.value = null
+                _ready.value = true
+                initLatch.countDown()
+            }
+        }, "lightledger-init").start()
+    }
+
+    /** 后台线程等待初始化/迁移完成；不要在 UI 主线程调用 */
+    fun awaitReady() {
+        if (initLatch.count > 0 && Thread.currentThread().name != "main") {
+            try {
+                initLatch.await(90, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
     }
 
     /**
-     * v1.7 字段级加密迁移：把 v1.6 及以前以明文存储的 note / merchant / 模板备注一次性加密成 enc1: 密文。
+     * v1.7 字段级加密迁移：把 v1.6 及以前以明文存储的 note / merchant / 模板备注一次性加密。
      * 只有 Keystore 真正可用（探针产出密文）时才执行并落标记；否则保持明文，下次启动再试。
      */
     private fun migrateSensitiveFields() {
@@ -48,7 +94,7 @@ class LedgerRepository(context: Context) {
             }
             for ((id, note, merchant) in tx) {
                 if (note.isEmpty() && merchant.isEmpty()) continue
-                if (note.startsWith(CryptoBox.PREFIX) && merchant.startsWith(CryptoBox.PREFIX)) continue
+                if (CryptoBox.isEncrypted(note) && CryptoBox.isEncrypted(merchant)) continue
                 val v = ContentValues().apply {
                     put("note", CryptoBox.encrypt(note))
                     put("merchant", CryptoBox.encrypt(merchant))
@@ -60,12 +106,88 @@ class LedgerRepository(context: Context) {
                 while (c.moveToNext()) tpl.add(c.getLong(0) to (c.getString(1) ?: ""))
             }
             for ((id, note) in tpl) {
-                if (note.isEmpty() || note.startsWith(CryptoBox.PREFIX)) continue
+                if (note.isEmpty() || CryptoBox.isEncrypted(note)) continue
                 d.update("templates", ContentValues().apply { put("note", CryptoBox.encrypt(note)) }, "id=?", arrayOf(id.toString()))
             }
             settingsPrefs.edit().putBoolean("field_enc_migrated_v1", true).apply()
         } catch (_: Exception) {
             // 迁移失败不影响使用，下次启动重试
+        }
+    }
+
+    /**
+     * v1.17：把 legacy enc1（逐字段 Keystore 调用，非常慢）迁移成 enc2 信封加密。
+     * 分批提交，任何一批失败/进程被杀都不会损坏数据；下次启动继续迁移剩下的。
+     */
+    private fun migrateLegacyFields(onProgress: (Int) -> Unit) {
+        val d = db.writableDatabase
+        val txRows = ArrayList<Triple<Long, String, String>>()
+        d.rawQuery(
+            "SELECT id,note,merchant FROM transactions WHERE note LIKE 'enc1:%' OR merchant LIKE 'enc1:%'",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) txRows.add(Triple(c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: ""))
+        }
+        val tplRows = ArrayList<Pair<Long, String>>()
+        d.rawQuery("SELECT id,note FROM templates WHERE note LIKE 'enc1:%'", null).use { c ->
+            while (c.moveToNext()) tplRows.add(c.getLong(0) to (c.getString(1) ?: ""))
+        }
+        val total = txRows.size + tplRows.size
+        if (total == 0) return
+        onProgress(0)
+        var done = 0
+        val pool = Executors.newFixedThreadPool(4)
+        try {
+            val chunkSize = 96
+            var i = 0
+            while (i < txRows.size) {
+                val chunk = txRows.subList(i, minOf(i + chunkSize, txRows.size))
+                val tasks = chunk.map { (id, note, merchant) ->
+                    Callable {
+                        Triple(id, CryptoBox.reencryptLegacy(note), CryptoBox.reencryptLegacy(merchant))
+                    }
+                }
+                val updates = pool.invokeAll(tasks).map { it.get() }
+                d.beginTransaction()
+                try {
+                    for ((id, newNote, newMerchant) in updates) {
+                        val old = chunk.first { it.first == id }
+                        if (newNote == old.second && newMerchant == old.third) continue
+                        val v = ContentValues().apply {
+                            put("note", newNote)
+                            put("merchant", newMerchant)
+                        }
+                        d.update("transactions", v, "id=?", arrayOf(id.toString()))
+                    }
+                    d.setTransactionSuccessful()
+                } finally {
+                    d.endTransaction()
+                }
+                done += chunk.size
+                onProgress((done * 100 / total).coerceIn(1, 99))
+                i += chunkSize
+            }
+            i = 0
+            while (i < tplRows.size) {
+                val chunk = tplRows.subList(i, minOf(i + chunkSize, tplRows.size))
+                for ((id, note) in chunk) {
+                    val newNote = CryptoBox.reencryptLegacy(note)
+                    if (newNote != note) {
+                        d.update(
+                            "templates",
+                            ContentValues().apply { put("note", newNote) },
+                            "id=?",
+                            arrayOf(id.toString()),
+                        )
+                    }
+                }
+                done += chunk.size
+                onProgress((done * 100 / total).coerceIn(1, 99))
+                i += chunkSize
+            }
+            onProgress(100)
+        } finally {
+            pool.shutdownNow()
         }
     }
 
@@ -76,7 +198,7 @@ class LedgerRepository(context: Context) {
         }
 
     /** 自动识别选分类：优先用你以前给这个商户改过的分类（商户记忆），其次关键词猜，最后「其他」 */
-    fun categoryForAuto(merchant: String, note: String, type: Int): com.zhaoyao.lightledger.data.Category? {
+    fun categoryForAuto(merchant: String, note: String, type: Int): Category? {
         val cats = _categories.value
         rememberedCategoryId(merchant, type)?.let { id ->
             cats.firstOrNull { it.id == id && it.type == type }?.let { return it }
@@ -112,25 +234,45 @@ class LedgerRepository(context: Context) {
 
     /** 记下「这个商户 → 这个分类」，下次自动识别同商户时直接预选 */
     private fun rememberMerchant(merchant: String, type: Int, categoryId: Long) {
-        if (categoryId <= 0) return
         val key = merchantKey(merchant, type) ?: return
+        if (categoryId <= 0) return
+        mergeMerchantMemory(linkedMapOf(key to categoryId))
+    }
+
+    /** 批量写入商户记忆：只读写一次 SharedPreferences，避免几千笔导入时 O(n²) 卡顿 */
+    private fun mergeMerchantMemory(adds: Map<String, Long>) {
+        if (adds.isEmpty()) return
         try {
             val map = readMerchantMap()
-            if (map.optLong(key, -1L) == categoryId) return
-            map.put(key, categoryId)
+            var lastKey: String? = null
+            for ((k, v) in adds) {
+                if (v <= 0) continue
+                map.remove(k)
+                map.put(k, v)
+                lastKey = k
+            }
             if (map.length() > 200) {
                 val keys = map.keys()
-                while (map.length() > 200 && keys.hasNext()) {
+                val toRemove = ArrayList<String>()
+                while (keys.hasNext()) {
                     val k = keys.next()
-                    if (k != key) map.remove(k)
+                    if (toRemove.size >= map.length() - 200) break
+                    if (k != lastKey) toRemove.add(k)
                 }
+                for (k in toRemove) map.remove(k)
             }
             settingsPrefs.edit().putString("merchant_cat_map", map.toString()).apply()
         } catch (_: Exception) {
         }
     }
 
+    @Synchronized
     fun reload() {
+        awaitReady()
+        reloadInternal()
+    }
+
+    private fun reloadInternal() {
         val d = db.readableDatabase
         _categories.value = d.rawQuery(
             "SELECT id,name,emoji,type,sort_order,builtin FROM categories ORDER BY type, sort_order, id", null
@@ -177,29 +319,37 @@ class LedgerRepository(context: Context) {
         }
     }
 
+    @Synchronized
     fun addRecord(record: TxRecord): Long {
+        awaitReady()
         val id = db.writableDatabase.insert("transactions", null, recordValues(record))
         if (id > 0) rememberMerchant(record.merchant, record.type, record.categoryId)
-        reload()
+        reloadInternal()
         return id
     }
 
+    @Synchronized
     fun updateRecord(record: TxRecord) {
+        awaitReady()
         db.writableDatabase.update("transactions", recordValues(record), "id=?", arrayOf(record.id.toString()))
         rememberMerchant(record.merchant, record.type, record.categoryId)
-        reload()
+        reloadInternal()
     }
 
+    @Synchronized
     fun deleteRecord(id: Long) {
+        awaitReady()
         db.writableDatabase.delete("transactions", "id=?", arrayOf(id.toString()))
-        reload()
+        reloadInternal()
     }
 
     /** 按来源删除（内置演练页校验写入链路后，清掉 source="mock" 的演练数据，避免污染真实账本） */
+    @Synchronized
     fun deleteBySource(source: String): Int {
+        awaitReady()
         val n = db.writableDatabase.delete("transactions", "source=?", arrayOf(source))
         if (n > 0) {
-            reload()
+            reloadInternal()
             pruneMerchantMemory()
         }
         return n
@@ -224,7 +374,9 @@ class LedgerRepository(context: Context) {
         }
     }
 
+    @Synchronized
     fun addCategory(name: String, emoji: String, type: Int): Long {
+        awaitReady()
         val d = db.writableDatabase
         val maxOrder = d.rawQuery("SELECT IFNULL(MAX(sort_order),0) FROM categories WHERE type=?", arrayOf(type.toString())).use { c ->
             if (c.moveToFirst()) c.getInt(0) else 0
@@ -236,30 +388,50 @@ class LedgerRepository(context: Context) {
             put("sort_order", maxOrder + 1)
             put("builtin", 0)
         })
-        reload()
+        reloadInternal()
         return id
     }
 
+    @Synchronized
     fun renameCategory(id: Long, name: String) {
+        awaitReady()
         db.writableDatabase.update("categories", ContentValues().apply { put("name", name.trim()) }, "id=?", arrayOf(id.toString()))
-        reload()
+        reloadInternal()
     }
 
+    @Synchronized
     fun deleteCategory(id: Long) {
+        awaitReady()
         val category = _categories.value.firstOrNull { it.id == id } ?: return
         val fallback: Long = _categories.value
             .firstOrNull { it.type == category.type && it.name == "其他" && it.id != id }?.id
-            ?: addCategory("其他", if (category.type == TYPE_INCOME) "✨" else "📦", category.type)
+            ?: addCategoryInternal("其他", if (category.type == TYPE_INCOME) "✨" else "📦", category.type)
         if (fallback != id) {
             val values = ContentValues().apply { put("category_id", fallback) }
             db.writableDatabase.update("transactions", values, "category_id=?", arrayOf(id.toString()))
             db.writableDatabase.update("templates", values, "category_id=?", arrayOf(id.toString()))
         }
         db.writableDatabase.delete("categories", "id=?", arrayOf(id.toString()))
-        reload()
+        reloadInternal()
     }
 
+    private fun addCategoryInternal(name: String, emoji: String, type: Int): Long {
+        val d = db.writableDatabase
+        val maxOrder = d.rawQuery("SELECT IFNULL(MAX(sort_order),0) FROM categories WHERE type=?", arrayOf(type.toString())).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+        return d.insert("categories", null, ContentValues().apply {
+            put("name", name.trim())
+            put("emoji", emoji.ifBlank { if (type == TYPE_INCOME) "✨" else "📦" })
+            put("type", type)
+            put("sort_order", maxOrder + 1)
+            put("builtin", 0)
+        })
+    }
+
+    @Synchronized
     fun addTemplate(name: String, type: Int, amountCents: Long, categoryId: Long, note: String): Long {
+        awaitReady()
         val id = db.writableDatabase.insert("templates", null, ContentValues().apply {
             put("name", name.trim())
             put("type", type)
@@ -267,31 +439,42 @@ class LedgerRepository(context: Context) {
             put("category_id", categoryId)
             put("note", CryptoBox.encrypt(note))
         })
-        reload()
+        reloadInternal()
         return id
     }
 
+    @Synchronized
     fun deleteTemplate(id: Long) {
+        awaitReady()
         db.writableDatabase.delete("templates", "id=?", arrayOf(id.toString()))
-        reload()
+        reloadInternal()
     }
 
+    @Synchronized
     fun setBudget(month: String, amountCents: Long) {
+        awaitReady()
         if (amountCents <= 0) {
             db.writableDatabase.delete("budgets", "month=?", arrayOf(month))
         } else {
             db.writableDatabase.insertWithOnConflict("budgets", null, ContentValues().apply {
                 put("month", month)
                 put("amount_cents", amountCents)
-            }, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+            }, SQLiteDatabase.CONFLICT_REPLACE)
         }
-        reload()
+        reloadInternal()
     }
 
     /** 批量导入（账单文件/备份恢复），返回 Pair(成功写入, 跳过重复) */
+    @Synchronized
     fun addRecordsBulk(incoming: List<TxRecord>): Pair<Int, Int> {
+        awaitReady()
+        return addRecordsBulkInternal(incoming)
+    }
+
+    private fun addRecordsBulkInternal(incoming: List<TxRecord>): Pair<Int, Int> {
         val existingExt = _records.value.map { it.extId }.filter { it.isNotBlank() }.toHashSet()
         val existingKeys = _records.value.map { Triple(it.timeMillis, it.amountCents, it.type) }.toHashSet()
+        val merchantAdds = LinkedHashMap<String, Long>()
         val d = db.writableDatabase
         var inserted = 0
         var skipped = 0
@@ -306,7 +489,11 @@ class LedgerRepository(context: Context) {
                     continue
                 }
                 d.insert("transactions", null, recordValues(r))
-                rememberMerchant(r.merchant, r.type, r.categoryId)
+                if (r.categoryId > 0) {
+                    merchantKey(r.merchant, r.type)?.let { k ->
+                        if (!merchantAdds.containsKey(k)) merchantAdds[k] = r.categoryId
+                    }
+                }
                 if (r.extId.isNotBlank()) existingExt.add(r.extId)
                 existingKeys.add(Triple(r.timeMillis, r.amountCents, r.type))
                 inserted++
@@ -315,14 +502,23 @@ class LedgerRepository(context: Context) {
         } finally {
             d.endTransaction()
         }
-        reload()
+        mergeMerchantMemory(merchantAdds)
+        reloadInternal()
         return inserted to skipped
     }
 
-    fun exportJson(): String {
+    /** 导出备份（v2）：分类带 id/name 对齐、流水/模板带分类名，跨手机恢复不会错位；可选密码加密 */
+    @Synchronized
+    fun exportJson(password: String = ""): String {
+        awaitReady()
+        return BackupCodec.protect(buildPlainBackupJson(), password)
+    }
+
+    private fun buildPlainBackupJson(): String {
+        val catName = _categories.value.associate { it.id to it.name }
         val root = JSONObject()
         root.put("app", "lightledger")
-        root.put("version", 1)
+        root.put("version", 2)
         root.put("exportedAt", System.currentTimeMillis())
         root.put("categories", JSONArray().apply {
             for (c in _categories.value) put(JSONObject().apply {
@@ -333,12 +529,14 @@ class LedgerRepository(context: Context) {
         root.put("templates", JSONArray().apply {
             for (t in _templates.value) put(JSONObject().apply {
                 put("name", t.name); put("type", t.type); put("amountCents", t.amountCents)
-                put("categoryId", t.categoryId); put("note", t.note)
+                put("categoryId", t.categoryId); put("categoryName", catName[t.categoryId] ?: "")
+                put("note", t.note)
             })
         })
         root.put("transactions", JSONArray().apply {
             for (r in _records.value) put(JSONObject().apply {
                 put("type", r.type); put("amountCents", r.amountCents); put("categoryId", r.categoryId)
+                put("categoryName", catName[r.categoryId] ?: "")
                 put("note", r.note); put("merchant", r.merchant); put("timeMillis", r.timeMillis)
                 put("source", r.source); put("extId", r.extId)
             })
@@ -347,63 +545,125 @@ class LedgerRepository(context: Context) {
         return root.toString(2)
     }
 
-    /** 恢复备份，返回 Pair(恢复的流水数, 跳过的重复数) */
-    fun importJson(text: String): Pair<Int, Int> {
-        val root = JSONObject(text)
-        val d = db.writableDatabase
+    /**
+     * 恢复备份（自动合并、去重、跨手机分类对齐），返回 Pair(恢复的流水数, 跳过的重复数)。
+     * 支持明文备份、密码加密备份、以及 v1 旧格式备份。
+     */
+    @Synchronized
+    fun importJson(text: String, password: String = ""): Pair<Int, Int> {
+        awaitReady()
+        val plain = BackupCodec.unprotect(text, password)
+        val root = try {
+            JSONObject(plain)
+        } catch (_: Exception) {
+            throw IllegalArgumentException("bad backup json")
+        }
+        if (root.optString("app") != "lightledger") throw IllegalArgumentException("not a lightledger backup")
 
-        // 分类：按 名称+类型 对齐，缺的补上
-        val catIdByName = HashMap<String, Long>()
-        for (c in _categories.value) catIdByName["${c.type}:${c.name}"] = c.id
+        // 恢复前先在本机私有目录留一份快照，万一合并错了还能找回（最多保留 3 份）
+        runCatching { writeLocalSnapshot("恢复前自动备份") }
+
+        val d = db.writableDatabase
+        val catIdByKey = HashMap<String, Long>()
+        for (c in _categories.value) catIdByKey["${c.type}:${c.name}"] = c.id
+
+        // 分类：按 名称+类型 对齐，缺的补上；同时记录旧 id → 本机 id 的映射
+        val oldIdMap = HashMap<Long, Long>()
         val catArray = root.optJSONArray("categories") ?: JSONArray()
         for (i in 0 until catArray.length()) {
-            val o = catArray.getJSONObject(i)
-            val key = "${o.optInt("type")}:${o.optString("name")}"
-            if (!catIdByName.containsKey(key)) {
-                val id = d.insert("categories", null, ContentValues().apply {
-                    put("name", o.optString("name")); put("emoji", o.optString("emoji", "📦"))
-                    put("type", o.optInt("type")); put("sort_order", o.optInt("sortOrder", 99)); put("builtin", 1)
-                })
-                catIdByName[key] = id
+            val o = catArray.optJSONObject(i) ?: continue
+            val type = o.optInt("type")
+            val name = o.optString("name").trim()
+            if (name.isEmpty()) continue
+            val key = "$type:$name"
+            var localId = catIdByKey[key]
+            if (localId == null) {
+                localId = addCategoryInternal(name, o.optString("emoji", if (type == TYPE_INCOME) "✨" else "📦"), type)
+                catIdByKey[key] = localId
             }
+            val oldId = o.optLong("id", -1L)
+            if (oldId > 0) oldIdMap[oldId] = localId
+        }
+        fun fallbackCat(type: Int): Long =
+            catIdByKey["$type:其他"]
+                ?: _categories.value.firstOrNull { it.type == type }?.id
+                ?: catIdByKey.values.firstOrNull()
+                ?: 0L
+
+        fun resolveCat(oldId: Long, type: Int, name: String): Long {
+            if (name.isNotBlank()) catIdByKey["$type:$name"]?.let { return it }
+            if (oldId > 0) oldIdMap[oldId]?.let { return it }
+            return fallbackCat(type)
         }
 
-        // 模板
+        // 模板：按「名称+类型+金额+分类」去重，避免多次恢复/合并重复出现
+        val existingTpl = _templates.value.map { "${it.name}|${it.type}|${it.amountCents}|${it.categoryId}" }.toHashSet()
         val tplArray = root.optJSONArray("templates") ?: JSONArray()
         for (i in 0 until tplArray.length()) {
-            val o = tplArray.getJSONObject(i)
+            val o = tplArray.optJSONObject(i) ?: continue
+            val name = o.optString("name").trim()
+            if (name.isEmpty()) continue
+            val type = o.optInt("type")
+            val amount = o.optLong("amountCents")
+            val cat = resolveCat(o.optLong("categoryId"), type, o.optString("categoryName"))
+            val sig = "$name|$type|$amount|$cat"
+            if (sig in existingTpl) continue
+            existingTpl.add(sig)
             d.insert("templates", null, ContentValues().apply {
-                put("name", o.optString("name")); put("type", o.optInt("type"))
-                put("amount_cents", o.optLong("amountCents")); put("category_id", o.optLong("categoryId"))
+                put("name", name); put("type", type)
+                put("amount_cents", amount); put("category_id", cat)
                 put("note", CryptoBox.encrypt(o.optString("note")))
             })
         }
 
-        // 预算
+        // 预算：按月份覆盖
         val budgetObj = root.optJSONObject("budgets")
         if (budgetObj != null) {
             for (key in budgetObj.keys()) {
                 d.insertWithOnConflict("budgets", null, ContentValues().apply {
                     put("month", key); put("amount_cents", budgetObj.optLong(key))
-                }, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
+                }, SQLiteDatabase.CONFLICT_REPLACE)
             }
         }
 
-        // 流水（复用去重逻辑）
+        // 流水
         val txArray = root.optJSONArray("transactions") ?: JSONArray()
-        val incoming = ArrayList<TxRecord>()
+        val incoming = ArrayList<TxRecord>(txArray.length())
         for (i in 0 until txArray.length()) {
-            val o = txArray.getJSONObject(i)
+            val o = txArray.optJSONObject(i) ?: continue
+            val type = o.optInt("type")
             incoming.add(
                 TxRecord(
-                    type = o.optInt("type"), amountCents = o.optLong("amountCents"),
-                    categoryId = o.optLong("categoryId"), note = o.optString("note"),
-                    merchant = o.optString("merchant"), timeMillis = o.optLong("timeMillis"),
-                    source = o.optString("source", "manual"), extId = o.optString("extId"),
+                    type = type,
+                    amountCents = o.optLong("amountCents"),
+                    categoryId = resolveCat(o.optLong("categoryId"), type, o.optString("categoryName")),
+                    note = o.optString("note"),
+                    merchant = o.optString("merchant"),
+                    timeMillis = o.optLong("timeMillis"),
+                    source = o.optString("source", "manual"),
+                    extId = o.optString("extId"),
                 )
             )
         }
-        return addRecordsBulk(incoming)
+        if (incoming.isEmpty()) {
+            reloadInternal()
+            return 0 to 0
+        }
+        return addRecordsBulkInternal(incoming)
+    }
+
+    /** 在 App 私有目录（禁止系统云备份 / 换机迁移）写一份自动快照，供恢复前兜底 */
+    private fun writeLocalSnapshot(prefix: String) {
+        try {
+            backupsDir.mkdirs()
+            val file = File(backupsDir, "$prefix-${System.currentTimeMillis()}.json")
+            file.writeText(buildPlainBackupJson())
+            val old = backupsDir.listFiles { f -> f.isFile && f.name.startsWith(prefix) && f.name.endsWith(".json") }
+                ?.sortedByDescending { it.lastModified() }
+                ?: return
+            old.drop(3).forEach { runCatching { it.delete() } }
+        } catch (_: Exception) {
+        }
     }
 
     private fun recordValues(r: TxRecord) = ContentValues().apply {

@@ -43,6 +43,7 @@ import com.zhaoyao.lightledger.data.TxRecord
 import com.zhaoyao.lightledger.data.Category
 import com.zhaoyao.lightledger.data.LedgerRepository
 import com.zhaoyao.lightledger.util.AutoCategory
+import com.zhaoyao.lightledger.util.BillAutoDiscovery
 import com.zhaoyao.lightledger.util.BillCandidate
 import com.zhaoyao.lightledger.util.BillImporter
 import com.zhaoyao.lightledger.util.BillScanner
@@ -69,7 +70,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.File
 import java.time.LocalDate
 import java.time.ZoneId
 import kotlin.coroutines.resume
@@ -152,6 +155,16 @@ class AutoBillAccessibilityService : AccessibilityService() {
         /** 必须出现的底部标签文字（例如微信的「我」、支付宝的「我的」） */
         val mainTabMust: List<String> = emptyList(),
         val isMock: Boolean = false,
+    )
+
+    /** 等待中的新账单文件：可能来自已授权文件夹（saf）或手机下载目录（disk） */
+    private data class WatchedBill(
+        val origin: String,
+        val name: String,
+        val lastModified: Long,
+        val sig: String,
+        val docUri: Uri? = null,
+        val file: File? = null,
     )
 
     override fun onServiceConnected() {
@@ -1067,15 +1080,31 @@ class AutoBillAccessibilityService : AccessibilityService() {
     private suspend fun runScanFlow(mock: Boolean, prelaunchPkg: String?, targetSource: String?): String {
         val app = applicationContext as? LightLedgerApp ?: return "找不到轻记应用上下文，无法导入（没有写入任何数据）。"
         val repo = app.repository
-        val cats: List<Category> = repo.categories.value
+        // v1.17：首次升级可能正在后台迁移旧加密数据，这里在 IO 线程等它完成，绝不阻塞主线程
+        val cats: List<Category> = withContext(Dispatchers.IO) {
+            repo.awaitReady()
+            repo.categories.value
+        }
         actions.clear()
-        addAction("开始「下载并导入账单」（v1.16：本机离线 OCR 导航 + 自动选近一年日期，不读聊天/账单列表）")
+        addAction("开始「下载并导入账单」（v1.17：本机离线 OCR 导航 + 自动选近一年日期 + 自动识别下载目录里的新账单）")
 
-        // 先记录已授权文件夹里现有的账单文件，稍后只处理授权之后“新出现/新修改”的文件
+        // 先记录已授权文件夹 / 下载目录里现有的账单文件，稍后只处理开始之后“新出现/新修改”的文件
         val treeUri = prefs.getString("bill_tree_uri", null)?.let { runCatching { Uri.parse(it) }.getOrNull() }
-        val baseline = if (mock) emptySet() else treeUri?.let { u ->
-            runCatching { BillScanner.listCandidates(this, u).map { sigOf(it) }.toSet() }.getOrDefault(emptySet())
-        } ?: emptySet()
+        val diskMode = !mock && runCatching { BillAutoDiscovery.hasAccess(this) }.getOrDefault(false)
+        val baseline: Set<String> = if (mock) emptySet() else {
+            val safBase = treeUri?.let { u ->
+                runCatching {
+                    withContext(Dispatchers.IO) { BillScanner.listCandidates(this@AutoBillAccessibilityService, u) }
+                        .map { c -> "saf:${sigOf(c)}" }.toSet()
+                }.getOrDefault(emptySet())
+            } ?: emptySet()
+            val diskBase = if (diskMode) {
+                withContext(Dispatchers.IO) {
+                    runCatching { BillAutoDiscovery.baselineSignatures().map { "disk:$it" }.toSet() }.getOrDefault(emptySet())
+                }
+            } else emptySet()
+            safBase + diskBase
+        }
 
         val target: ScanTarget = when {
             mock -> MOCK_TARGET
@@ -1968,7 +1997,6 @@ class AutoBillAccessibilityService : AccessibilityService() {
         notes: ArrayList<String>,
         landed: Boolean = false,
     ): String {
-        val seed = StringBuilder()
         if (mock) {
             _state.value = _state.value.copy(stage = "演练：请点模拟页里的「模拟下载账单文件」")
             postScanNotification("演练：请点模拟页里的「模拟下载账单文件」")
@@ -1980,7 +2008,9 @@ class AutoBillAccessibilityService : AccessibilityService() {
                     Log.d("LightLedgerFlow", "picked mock bytes=${b.size}")
                     mockBillBytes = null
                     _state.value = _state.value.copy(stage = "正在解析演练账单并校验导入…")
-                    val parsed = runCatching { BillImporter.parse("轻记演练账单.csv", b, cats) }.getOrElse { e ->
+                    val parsed = try {
+                        withContext(Dispatchers.IO) { BillImporter.parse("轻记演练账单.csv", b, cats) }
+                    } catch (e: Exception) {
                         Log.d("LightLedgerFlow", "mock parse error: ${e.message}")
                         return "演练账单解析失败：${e.message ?: e.javaClass.simpleName}。没有写入任何数据。"
                     }
@@ -1988,8 +2018,11 @@ class AutoBillAccessibilityService : AccessibilityService() {
                     if (parsed.records.isEmpty()) {
                         return "演练账单里没有识别到记录（跳过 ${parsed.skipped} 条）。"
                     }
-                    val (ins, sk) = repo.addRecordsBulk(parsed.records)
-                    val cleaned = cleanupMockRecords()
+                    val (pair, cleaned) = withContext(Dispatchers.IO) {
+                        val p = repo.addRecordsBulk(parsed.records)
+                        p to cleanupMockRecords()
+                    }
+                    val (ins, sk) = pair
                     _state.value = _state.value.copy(imported = ins, skipped = sk)
                     notes.add("演练导入：识别 ${parsed.records.size} 笔，试写入新增 $ins 笔，重复跳过 $sk 笔；校验后清理演练记录 $cleaned 笔")
                     val sb = StringBuilder("演练完成：已从模拟聊天页自动按返回回到首页，点「我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账」到达演练下载页，自动解析演练账单：可导入 ${parsed.records.size} 笔（跳过 ${parsed.skipped} 条），试写入新增 $ins 笔、重复跳过 $sk 笔，校验后已清理 $cleaned 笔演练记录，不会写入你的真实账本。")
@@ -2002,22 +2035,22 @@ class AutoBillAccessibilityService : AccessibilityService() {
             return "演练等超时（60 秒内没点「模拟下载账单文件」），没有写入任何数据。"
         }
 
-        // ---- 真实流程：监听已授权文件夹里的新账单文件 ----
-        if (treeUri == null) {
-            return "还没有授权账单文件夹：请回到轻记「我的 → 账单」授权一个文件夹（建议在「下载」里新建「轻记账单」），再重试。\n当前已安全停在${target.label}页，没有做其他操作。"
+        // ---- 真实流程：同时监听已授权文件夹 +（已授权时）手机下载/文档目录里的新账单文件 ----
+        val diskAccess = runCatching { BillAutoDiscovery.hasAccess(this) }.getOrDefault(false)
+        if (treeUri == null && !diskAccess) {
+            return "还没有开启自动识别下载账单：请回到轻记「我的 → 账单自动导入」里点「开启自动识别」，在系统设置里允许轻记读取下载目录（只扫账单文件），或先授权一个账单文件夹，再重试。\n当前已安全停在${target.label}页，没有做其他操作。"
         }
+        val diskBase = baseline.asSequence().filter { it.startsWith("disk:") }.map { it.removePrefix("disk:") }.toSet()
         val started = SystemClock.uptimeMillis()
         var lastStageAt = 0L
         var pendingSig: String? = null
-        var pendingFile: BillCandidate? = null
-        val zone = ZoneId.systemDefault()
-        val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
         val rangeHint = if (notes.any { it.contains("自定义时间") && it.contains("去年今天") }) {
             "；账单时间已设为近一年（结束=今天，开始=去年今天），请自己点「下一步」并完成身份验证/下载"
         } else ""
+        val watchHint = if (diskAccess) "下载到手机「下载」里的账单会自动识别并导入，不用手动移动" else "解压后的 csv/xlsx/zip 放进已授权文件夹即可自动导入"
         _state.value = _state.value.copy(
-            stage = if (landed) "等待新账单文件… 请完成下载/身份验证$rangeHint；解压后放进已授权文件夹" else "等待新账单文件…"
+            stage = if (landed) "等待新账单文件… 请完成下载/身份验证$rangeHint；$watchHint" else "等待新账单文件…"
         )
         while (SystemClock.uptimeMillis() - started < WATCH_TIMEOUT_MS) {
             if (stopRequested) return "已手动停止（没有做任何多余操作）"
@@ -2025,56 +2058,90 @@ class AutoBillAccessibilityService : AccessibilityService() {
             if (now - lastStageAt > 4000) {
                 lastStageAt = now
                 val remain = ((WATCH_TIMEOUT_MS - (now - started)) / 60000L).coerceAtLeast(0)
-                val s = "等待新账单文件…（剩余约 $remain 分钟）请在${target.label}完成下载/身份验证$rangeHint；解压后的 csv/xlsx/zip 放进已授权文件夹即可自动导入"
+                val s = "等待新账单文件…（剩余约 $remain 分钟）请在${target.label}完成下载/身份验证$rangeHint；$watchHint"
                 _state.value = _state.value.copy(stage = s)
                 postScanNotification(s)
             }
-            val candidates = runCatching { BillScanner.listCandidates(this, treeUri) }.getOrDefault(emptyList())
-            val fresh = candidates.filter { c -> sigOf(c) !in baseline && c.lastModified >= flowStartWall - 180_000L }
+            val fresh = ArrayList<WatchedBill>()
+            if (treeUri != null) {
+                val safCandidates = withContext(Dispatchers.IO) {
+                    runCatching { BillScanner.listCandidates(this@AutoBillAccessibilityService, treeUri) }.getOrDefault(emptyList())
+                }
+                for (c in safCandidates) {
+                    val s = "saf:${sigOf(c)}"
+                    if (s !in baseline && c.lastModified >= flowStartWall - 180_000L) {
+                        fresh.add(WatchedBill("saf", c.name, c.lastModified, s, docUri = c.docUri))
+                    }
+                }
+            }
+            if (diskAccess) {
+                val diskCandidates = withContext(Dispatchers.IO) {
+                    runCatching { BillAutoDiscovery.listNew(flowStartWall, diskBase) }.getOrDefault(emptyList())
+                }
+                for (d in diskCandidates) {
+                    val s = "disk:${d.sig}"
+                    if (s !in baseline) {
+                        fresh.add(WatchedBill("disk", d.name, d.lastModified, s, file = d.file))
+                    }
+                }
+            }
             if (fresh.isEmpty()) {
                 pendingSig = null
-                pendingFile = null
-                delay(1800)
+                delay(1500)
                 continue
             }
             val cand = fresh.maxByOrNull { it.lastModified } ?: continue
-            val sig = sigOf(cand)
+            val sig = cand.sig
             if (pendingSig != sig) {
                 // 第一次看到它：等 1.6 秒确认文件写完了（大小/时间不再变）再读
                 pendingSig = sig
-                pendingFile = cand
                 delay(1600)
                 continue
             }
-            // 稳定了 → 读取并解析
+            // 稳定了 → 在 IO 线程读取、解析、加密入库，主线程绝不干重活
             _state.value = _state.value.copy(stage = "发现新文件「${cand.name}」，正在解析并导入…")
             postScanNotification("发现新文件「${cand.name}」，正在解析并导入…")
-            val bytes = BillScanner.readBytes(this, cand.docUri)
+            val bytes = withContext(Dispatchers.IO) {
+                if (cand.origin == "disk") cand.file?.let { BillAutoDiscovery.readBytes(it) }
+                else cand.docUri?.let { BillScanner.readBytes(this@AutoBillAccessibilityService, it) }
+            }
             if (bytes == null || bytes.isEmpty()) {
-                notes.add("新文件「${cand.name}」暂时读不到内容，稍后重试或请重新放一次文件")
+                notes.add("新文件「${cand.name}」暂时读不到内容，稍后自动重试")
                 delay(1500)
                 pendingSig = null
                 continue
             }
             val parsed = try {
-                BillImporter.parse(cand.name, bytes, cats)
+                withContext(Dispatchers.IO) {
+                    BillImporter.parse(cand.name, bytes, repo.categories.value.ifEmpty { cats })
+                }
             } catch (e: Exception) {
-                val msg = "发现账单文件「${cand.name}」但无法导入：${e.message ?: e.javaClass.simpleName}。如果是带密码的压缩包，请先解压出 csv/xlsx 再放进来；旧版 xls 请在 Excel/WPS 里另存为 xlsx。"
+                val msg = "发现账单文件「${cand.name}」但无法导入：${e.message ?: e.javaClass.simpleName}。如果是带密码的压缩包，请先解压出 csv/xlsx；旧版 xls 请在 Excel/WPS 里另存为 xlsx。"
                 addAction("文件「${cand.name}」解析失败，已安全跳过")
                 return msg
             }
             if (parsed.records.isEmpty()) {
-                return "发现账单文件「${cand.name}」但没有识别到收支记录（跳过 ${parsed.skipped} 条）。若文件经过修改或不是微信/支付宝/京东账单导出文件，请用下方「导入账单文件（备用）」查看支持的格式。"
+                return "发现账单文件「${cand.name}」但没有识别到收支记录（跳过 ${parsed.skipped} 条）。若文件经过修改或不是微信/支付宝/京东账单导出文件，请到「我的 → 导入设置与安全规则」查看支持的格式。"
             }
-            val (ins, sk) = repo.addRecordsBulk(parsed.records)
+            val (ins, sk, archived) = withContext(Dispatchers.IO) {
+                val counts = repo.addRecordsBulk(parsed.records)
+                val archiveNote = if (cand.origin == "disk") {
+                    runCatching {
+                        BillAutoDiscovery.archive(this@AutoBillAccessibilityService, treeUri, cand.file, cand.name, bytes)
+                    }.getOrNull()
+                } else null
+                Triple(counts.first, counts.second, archiveNote)
+            }
             _state.value = _state.value.copy(imported = ins, skipped = sk)
             val source = parsed.label
-            val sb = StringBuilder("已自动导入：从「${cand.name}」（$source）可导入 ${parsed.records.size} 笔（跳过 ${parsed.skipped} 条），新增 $ins 笔，重复跳过 $sk 笔，已自动分类去重。")
+            val from = if (cand.origin == "disk") "手机下载目录" else "已授权文件夹"
+            val sb = StringBuilder("已自动导入：从${from}发现「${cand.name}」（$source），可导入 ${parsed.records.size} 笔（跳过 ${parsed.skipped} 条），新增 $ins 笔，重复跳过 $sk 笔，已自动分类去重。")
+            if (!archived.isNullOrBlank()) sb.append("\n· $archived")
             if (notes.isNotEmpty()) sb.append("\n· ").append(notes.joinToString("\n· "))
             sb.append("\n回到「明细」就能看到新记的账。")
             return sb.toString()
         }
-        return "本次等待已到 15 分钟上限，自动结束（没有再做任何点击）。如果之后下载好了账单文件，可以到下方点「导入账单文件（备用）」。"
+        return "本次等待已到 15 分钟上限，自动结束（没有再做任何点击）。如果之后下载好了账单文件，可以重新点「微信 / 支付宝：一键下载并导入账单」，或到「我的 → 导入设置与安全规则」里手动导入。"
     }
 
     /** 把目标 App 调到前台；prelaunch 时说明界面刚拉起过它，只需确认是否在前台 + 必要时再拉一次 */

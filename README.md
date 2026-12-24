@@ -22,6 +22,10 @@
 - **日历与每日小票**：月历热力着色、热敏打印小票动效、小票时光机
 - **一键导入账单**：导入微信 / 支付宝 / 京东 / 淘宝等导出的账单文件（csv / xlsx / zip）
 - **一键下载并导入账单（v1.16）**：修复微信新版屏蔽无障碍节点后跳转失败的问题——微信页面改用**本机离线 OCR**（ML Kit 中文离线识别，图片只在内存处理、不保存不上传）识别文字，按白名单逐页导航：微信「我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账 → 自定义时间」；支付宝仍走「我的 → 账单 → 右上角更多 → 开具交易流水证明 → 用于个人对账」。到达时间页后**自动把结束日期设为当天、开始日期设为去年今天（正好一年）**并点「确定」，每次都按当天日期重新计算、可反复使用；停在「下一步」之前，不点邮箱 / 身份验证 / 密码 / 验证码 / 付款 / 转账，不修改任何系统设置。若停在聊天页只按系统返回键回首页；后续身份验证与解压由你自己完成，把拿到的 csv / xlsx / zip 放进已授权文件夹，轻记自动发现新文件、解析分类去重并导入。APK 仅保留 arm64-v8a，体积约 34 MB（此前约 62 MB）
+- **导出与备份 / 跨手机共用账本（v1.17）**：我的 → 导出与备份，把全部流水、分类、模板、预算打包成一个 JSON，可保存到文件或直接分享给另一台手机；另一台手机用轻记打开或点「从备份恢复」即可合并：流水去重、分类按名称对齐、模板不重复、预算按月覆盖，恢复前本机自动留快照。支持可选密码加密（PBKDF2-SHA256 12 万次 + AES-256-GCM，至少 4 位）
+- **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
+- **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
+- **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
 - **7 种语言切换**：简体中文 / 繁體中文 / English / 한국어 / 日本語 / Русский / Français，我的 → 语言里一点即切、立即生效；界面文案、分类与模板名、日期星期、更新弹窗与更新历史全部本地化；语言选择只存本机 SharedPreferences，不联网、不上传任何数据
 - **更新下载提速**：检测更新并发请求全部更新源取最先响应者；下载前并发测速 GitHub 直连 / jsDelivr / 加速镜像，支持分段时 6 线程并行下载（实测约 5 倍），失败或过慢自动切源
 - **检测更新**：启动时自动检查 GitHub 最新版本，发现新版自动弹窗；支持应用内下载 APK 并校验 SHA-256 后交给系统安装器；安装新版后首次打开自动弹出更新说明
@@ -32,16 +36,16 @@
 
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
-- v1.16 APK：[`releases/light-ledger-v1.16.apk`](releases/light-ledger-v1.16.apk)
+- v1.17 APK：[`releases/light-ledger-v1.17.apk`](releases/light-ledger-v1.17.apk)
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.16-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.16-调试版.apk`。
+1. 把 `轻记-v1.17-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.16-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
-4. 想让应用显示其他语言：**我的 → 语言**，选择后立即生效，下次启动自动记住。
+4. 想让应用显示其他语言：**我的 → 外观与语言**，选择后立即生效，下次启动自动记住。
 
 ### 权限说明
 
@@ -52,6 +56,7 @@
 | `POST_NOTIFICATIONS` | 付款后记账提醒通知 | 可选 |
 | `HIDE_OVERLAY_WINDOWS` | 防悬浮窗遮挡 / 防点按劫持 | 可选（默认开启） |
 | 无障碍服务 | 导航到微信 / 支付宝账单下载页（仅白名单位置；不会输入密码 / 验证码 / 支付） | 完全可选 |
+| `MANAGE_EXTERNAL_STORAGE`（所有文件访问权限） | 下载账单时只扫描「下载 / 文档」里文件名匹配账单关键词的 csv / xlsx / zip，并复制到「轻记账单」；不读相册 / 聊天记录 / 其他应用私有目录，可随时收回 | 仅自动识别下载账单时需要 |
 | 通知使用权 | 识别付款成功通知，弹「记一笔 / 不记」 | 完全可选 |
 
 ### 从源码构建
@@ -76,6 +81,10 @@
 - **Calendar & daily receipt**: heat-mapped month view, thermal receipt printing animation, receipt time machine
 - **One-tap bill import**: import bills exported from WeChat / Alipay / JD / Taobao (`csv` / `xlsx` / `zip`)
 - **One-tap bill download & import (v1.16)**: fixes navigation failing after newer WeChat versions started blocking accessibility node trees — WeChat pages are now read with **on-device offline OCR** (ML Kit Chinese, screenshots processed in memory only, never saved or uploaded), and navigation follows whitelisted labels page by page: Me → Services → Wallet → Bills → top-right More → Download Bills → For personal reconciliation → Custom time. Alipay keeps the Me → Bills → top-right More → Issue transaction statement → For personal reconciliation path. On the date page it **automatically sets end = today and start = the same day last year (exactly one year)** and taps Confirm, recalculating from today on every run so it can be used repeatedly; it stops before Next and never taps email / identity verification / password / verification code / payment / transfer, nor changes any system setting. If it lands on a chat screen it only presses system Back to reach the home tab. Identity verification and unzipping are done by you; drop the downloaded csv / xlsx / zip into the authorised folder and LightLedger auto-detects, parses, categorises, dedupes and imports them. The APK ships arm64-v8a only and is about 34 MB (previously about 62 MB)
+- **Export & backup / share one ledger across phones (v1.17)**: Me → Export & backup packs every record, category, template and budget into one JSON you can save to a file or share straight to another phone. On the other phone, open it with LightLedger or tap Restore from backup to merge: duplicate records are skipped, categories matched by name, templates deduplicated and budgets overwritten by month, with a local snapshot saved before restoring. Optional password encryption (PBKDF2-SHA256 120k iterations + AES-256-GCM, min 4 chars)
+- **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
+- **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
+- **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
 - **7 languages**: Simplified Chinese, Traditional Chinese, English, 한국어, 日本語, Русский, Français — switch in Me → Language and it applies instantly; UI strings, category & template names, dates/weekdays, update dialogs and changelog are all localised. The choice is stored only in local SharedPreferences; no network, no upload
 - **Update checker**: checks GitHub on launch and pops up when a new version is available; downloads the APK in-app, verifies SHA-256, then hands it to the system installer. After installing a new version, the changelog pops up on first launch
 - **Privacy & security**: offline by default (network is used only for update checks); no account, no third-party SDK, no cloud backup; FLAG_SECURE screenshot / screen-recording protection and overlay blocking; sensitive fields encrypted with Android Keystore AES-256-GCM; no app lock
@@ -84,15 +93,15 @@
 
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
-- v1.16 APK: [`releases/light-ledger-v1.16.apk`](releases/light-ledger-v1.16.apk)
+- v1.17 APK: [`releases/light-ledger-v1.17.apk`](releases/light-ledger-v1.17.apk)
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.16-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.16-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.17-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.16-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
-3. To change the display language: **Me → Language**, tap a language and it applies immediately; the choice persists across restarts.
+3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.
 
 ### Build
 
