@@ -21,6 +21,19 @@ data class ChangelogEntry(
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionCode = 17,
+            versionName = "1.16",
+            date = "2026-12-24",
+            title = "微信 OCR 视觉导航 + 自动选近一年账单时间",
+            points = listOf(
+                "修复微信 8.0.81 屏蔽无障碍节点导致跳转失败：改用本机离线 OCR 识别页面文字，完成 我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账 白名单导航",
+                "自动进入「自定义时间」并把结束日期设为当天、开始日期设为去年今天（正好一年）；每次运行都按当天日期重新计算，可反复使用",
+                "OCR 与截图全部在手机本地完成（ML Kit 离线中文识别），图片只在内存处理，不保存、不上传，不读聊天内容",
+                "安全边界不变：停手在「下一步」之前，不点邮箱 / 身份验证 / 密码 / 验证码 / 付款 / 转账，不修改系统设置；只点日期弹窗和「用于个人对账」等白名单文字",
+                "APK 只保留 arm64-v8a 架构，安装包从约 62 MB 降到约 34 MB，更新下载更快",
+            ),
+        ),
+        ChangelogEntry(
             versionCode = 16,
             versionName = "1.15",
             date = "2026-12-24",

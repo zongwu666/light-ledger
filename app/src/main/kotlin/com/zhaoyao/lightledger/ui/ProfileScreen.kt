@@ -464,6 +464,12 @@ fun ProfileScreen(
                 }
             }
             Spacer(Modifier.height(8.dp))
+            Text(
+                tr("v1.16：微信新版会屏蔽无障碍节点，改用本机离线 OCR 认页面文字并逐页点白名单；自动把账单时间设为「自定义时间」：结束=当天、开始=去年今天（正好一年），每次按当天重新计算；截图只在内存识别，不保存、不上传。"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.primary,
+            )
+            Spacer(Modifier.height(6.dp))
             Surface(
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(12.dp),
