@@ -20,6 +20,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -185,14 +186,15 @@ fun UpdatePromptDialog(
         onDismissRequest = { if (!isInstallBusy(installState)) onDismiss() },
         properties = DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(
-            Modifier.fillMaxSize().padding(horizontal = 18.dp),
+        BoxWithConstraints(
+            Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 16.dp),
             contentAlignment = Alignment.Center,
         ) {
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 420.dp)
+                    .heightIn(max = maxHeight)
                     .graphicsLayer {
                         val v = enter.value
                         alpha = v.coerceIn(0f, 1f)
@@ -206,11 +208,11 @@ fun UpdatePromptDialog(
                 tonalElevation = 1.dp,
             ) {
                 Column(Modifier.fillMaxWidth()) {
-                    // 顶部极光渐变头图
+                    // 顶部极光渐变头图（v1.20 略压高度，把空间让给正文和始终可见的更新按钮）
                     Box(
                         Modifier
                             .fillMaxWidth()
-                            .height(164.dp)
+                            .height(136.dp)
                             .background(
                                 Brush.linearGradient(
                                     listOf(scheme.primary, scheme.tertiary, scheme.secondary)
@@ -235,7 +237,7 @@ fun UpdatePromptDialog(
                             }
                         }
                         Column(
-                            Modifier.align(Alignment.BottomStart).padding(start = 20.dp, end = 20.dp, bottom = 18.dp),
+                            Modifier.align(Alignment.BottomStart).padding(start = 20.dp, end = 20.dp, bottom = 16.dp),
                         ) {
                             Surface(
                                 color = Color.White.copy(alpha = 0.20f),
@@ -253,7 +255,7 @@ fun UpdatePromptDialog(
                                     fontWeight = FontWeight.SemiBold,
                                 )
                             }
-                            Spacer(Modifier.height(10.dp))
+                            Spacer(Modifier.height(8.dp))
                             Row(verticalAlignment = Alignment.Bottom) {
                                 Text(
                                     "v${entry.versionName}",
@@ -274,7 +276,15 @@ fun UpdatePromptDialog(
                         }
                     }
 
-                    Column(Modifier.padding(horizontal = 20.dp).padding(top = 16.dp, bottom = 18.dp)) {
+                    // v1.20：正文区域可滚动，但底部安装按钮固定在滚动区外，永远不会被长更新说明顶出屏幕
+                    Column(
+                        Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 20.dp)
+                            .padding(top = 14.dp, bottom = 10.dp),
+                    ) {
                         Text(tr(entry.title), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
                         Spacer(Modifier.height(4.dp))
                         Text(
@@ -307,9 +317,16 @@ fun UpdatePromptDialog(
                             style = MaterialTheme.typography.labelSmall,
                             color = scheme.onSurfaceVariant,
                         )
+                    }
 
+                    // 固定底栏：更新按钮和「稍后再说」始终可见、可点
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp)
+                            .padding(bottom = 12.dp),
+                    ) {
                         if (canDownload) {
-                            Spacer(Modifier.height(12.dp))
                             val state = installState
                             if (state is InstallState.Downloading) {
                                 LinearProgressIndicator(
@@ -362,7 +379,6 @@ fun UpdatePromptDialog(
                                 tr("覆盖安装，不会清除已有账单、分类和设置；请直接安装，不要先卸载旧版。"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = scheme.onSurfaceVariant,
-                                modifier = Modifier.padding(bottom = 4.dp),
                             )
                             TextButton(
                                 onClick = onDismiss,
@@ -370,7 +386,7 @@ fun UpdatePromptDialog(
                                 modifier = Modifier.fillMaxWidth(),
                             ) { Text(tr("稍后再说")) }
                         } else {
-                            Spacer(Modifier.height(12.dp))
+                            Spacer(Modifier.height(4.dp))
                             Button(
                                 onClick = onConfirm,
                                 modifier = Modifier.fillMaxWidth().height(48.dp),

@@ -951,10 +951,10 @@ fun ProfileScreen(
                             Text(
                                 when {
                                     !payWatchEnabled -> tr("⚪ 已暂停：打开总开关后恢复识别")
-                                    autoRecord && listenerOn && payState.listening -> tr("🟢 自动记账中：支付成功页 / 支付通知 / 账单详情页都会直接入账，可在通知栏撤销")
+                                    autoRecord && payState.listening -> tr("🟢 自动记账中：支付成功页 / 支付通知 / 账单详情页都会直接入账，可在通知栏撤销")
+                                    autoRecord && !a11yOn -> tr("🔴 无障碍服务未开启：通知使用权开着也读不到支付成功页；请点下方「打开无障碍设置」，开启「轻记 · 下载并导入账单」")
                                     autoRecord && listenerOn -> tr("🟡 通知使用权已开，等待系统连接无障碍服务…（如一直不生效请到系统设置重新开关一次通知使用权）")
                                     autoRecord && !listenerOn && a11yOn -> tr("🟡 无障碍已开，但通知使用权未开：微信新版可能屏蔽无障碍节点，建议同时开启通知使用权作为备用")
-                                    autoRecord -> tr("⚪ 还没开启无障碍服务或通知使用权，暂时无法自动记账")
                                     !a11yOn -> tr("⚪ 还没开启无障碍服务")
                                     payState.listening -> tr("🟢 正在监听：付完款会弹确认卡，点「记一笔」才会入库")
                                     else -> tr("🟡 开关已开，等待系统连接无障碍服务…")
