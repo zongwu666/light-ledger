@@ -86,11 +86,11 @@
             </intent-filter>
         </service>
 
-        <!-- 无障碍自动扫描账单：只读导航（详见 res/xml/auto_bill_config.xml 与服务的注释） -->
+        <!-- 无障碍下载并导入账单（v1.14：不再逐屏读取；详见 res/xml/auto_bill_config.xml 与服务的注释） -->
         <service
             android:name=".service.AutoBillAccessibilityService"
             android:exported="true"
-            android:label="轻记 · 自动扫描账单"
+            android:label="轻记 · 下载并导入账单"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
             <intent-filter>
                 <action android:name="android.accessibilityservice.AccessibilityService" />
@@ -130,7 +130,7 @@
             android:name=".MockBillActivity"
             android:excludeFromRecents="true"
             android:exported="false"
-            android:label="账单扫描演练（模拟页）"
+            android:label="账单下载演练（模拟页）"
             android:theme="@style/Theme.LightLedger" />
 
         <receiver

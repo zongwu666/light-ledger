@@ -1,23 +1,24 @@
 {
-  "versionCode": 14,
-  "versionName": "1.13",
-  "date": "2026-12-23",
-  "title": "更新下载提速（多源测速 + 6 线程分段）",
+  "versionCode": 15,
+  "versionName": "1.14",
+  "date": "2026-12-24",
+  "title": "无障碍下载并导入账单（不再卡微信聊天页）",
   "points": [
-    "检测更新改为同时请求所有更新源，谁先返回用谁，不再被慢源卡住",
-    "下载前自动并发测速 GitHub 直连 / jsDelivr / 加速镜像，只从最快的源下载",
-    "支持分段时自动 6 线程并行下载，实测比单连接快约 5 倍；过慢自动切源",
-    "新增多个加速镜像并在安装前照旧校验大小与 SHA-256，不改任何隐私边界"
+    "删掉旧的逐屏读取账单代码，不再在微信聊天界面停留或乱点，卡住问题从根上解决",
+    "新流程：无障碍只走白名单「我 → 服务 → 钱包 → 账单 → 常见问题 → 下载账单」；发现停在聊天页只按系统返回键（最多 5 次）回首页，回不去就安全停止并提示",
+    "到达下载页后立即停手：邮箱、身份验证、支付密码、解压密码都由你自己完成，轻记不碰",
+    "把拿到的 csv / xlsx / zip 放进已授权文件夹，自动发现新账单文件、解析分类、去重导入（最长等 15 分钟，可随时停止）",
+    "演练页升级为从「模拟聊天页」起步，完整验证返回键脱困 → 白名单导航 → 下载页 → 自动解析试写 → 清理演练记录"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.14/light-ledger-v1.14.apk",
   "apkMirrorUrls": [
-    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.13.apk",
-    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.13.apk",
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk"
+    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.14.apk",
+    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.14.apk",
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.14/light-ledger-v1.14.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.14/light-ledger-v1.14.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.14/light-ledger-v1.14.apk"
   ],
-  "apkSize": 20263577,
-  "sha256": "443d53acc43a65e6a7241e59f73b36f910264d2406ecbd088bcde13601c07c5c",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.13"
+  "apkSize": 20365931,
+  "sha256": "008d9db08a5a977b0b849848c61d0a7428627d48b201b55331cf1b6366b8d7bc",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.14"
 }
