@@ -24,7 +24,8 @@ data class BillParseResult(
  *  - 微信支付账单（csv / xlsx / zip）
  *  - 支付宝账单（csv / xlsx / zip）
  *  - 京东钱包账单（csv / xlsx，表头和支付宝类似）
- *  - 淘宝 / 天猫 / 京东 / 拼多多 电脑端「导出订单」（xlsx / csv，一行一个订单）
+ *  - 淘宝 / 天猫 / 京东 / 拼多多 订单导出（xlsx / csv，一行一个订单）
+ *  - 轻记 v1.18 自动合并后的「轻记合并账单.csv」（可反复再次导入 / 再合并）
  */
 object BillImporter {
 
@@ -61,7 +62,7 @@ object BillImporter {
         val useOrder = orderHeaderIdx >= 0 && (payHeaderIdx < 0 || orderHeaderIdx < payHeaderIdx)
         val headerIdx = if (useOrder) orderHeaderIdx else payHeaderIdx
         if (headerIdx < 0) {
-            throw IllegalArgumentException("没找到账单表头，请确认是微信 / 支付宝 / 京东账单或淘宝等订单导出文件")
+            throw IllegalArgumentException("没找到账单表头，请确认是微信 / 支付宝 / 京东 / 拼多多 / 淘宝账单或订单导出文件")
         }
         val header = rows[headerIdx].map { normalizeHeader(it) }.toList()
         val preamble = (rows.take(headerIdx).flatten() + fileName).joinToString(" ")
@@ -73,8 +74,8 @@ object BillImporter {
 
         val catId = HashMap<String, Long>()
         for (c in categories) catId["${c.type}:${c.name}"] = c.id
-        fun resolve(type: Int, textForRule: String, fallbackName: String): Long {
-            var name = AutoCategory.categoryNameFor(textForRule, type)
+        fun resolve(type: Int, merchant: String, detail: String, fallbackName: String): Long {
+            var name = AutoCategory.categoryNameForMerchant(merchant, detail, type)
             if (name == "其他" && fallbackName != "其他" && catId.containsKey("$type:$fallbackName")) name = fallbackName
             return catId["$type:$name"] ?: catId["$type:其他"] ?: categories.firstOrNull { it.type == type }?.id ?: 0L
         }
@@ -82,7 +83,7 @@ object BillImporter {
         return if (useOrder) {
             parseOrderExport(rows, headerIdx, preamble, fileName, col, ::resolve)
         } else {
-            parsePaymentBill(rows, headerIdx, header, preamble, col, ::resolve)
+            parsePaymentBill(rows, headerIdx, header, preamble, col, ::resolve, categories)
         }
     }
 
@@ -94,7 +95,8 @@ object BillImporter {
         header: List<String>,
         preamble: String,
         col: (List<String>) -> Int,
-        resolve: (Int, String, String) -> Long,
+        resolve: (Int, String, String, String) -> Long,
+        categories: List<Category>,
     ): BillParseResult {
         val iTime = col(listOf("交易时间", "交易日期", "付款时间", "时间"))
         val iDir = col(listOf("收/支", "收支"))
@@ -103,20 +105,27 @@ object BillImporter {
         val iGoods = col(listOf("商品说明", "商品", "交易说明", "商品名称", "交易备注"))
         val iStatus = col(listOf("当前状态", "交易状态", "状态"))
         val iExt = col(listOf("交易单号", "交易订单号", "交易流水号", "订单号", "流水号", "商户单号"))
+        val iPlatform = col(listOf("平台"))
+        val iCategory = col(listOf("分类"))
 
         val sig = header.joinToString("|")
         val lowPre = preamble.lowercase()
+        val mergedMode = header.any { it == "平台" } && header.any { it == "分类" }
         val source = when {
+            mergedMode -> "merged"
             preamble.contains("轻记演练") -> "mock"
             preamble.contains("微信") || lowPre.contains("wechat") || lowPre.contains("weixin") || sig.contains("商户单号") -> "wechat"
             preamble.contains("京东") || lowPre.contains("jd") -> "jd"
+            preamble.contains("拼多多") || lowPre.contains("pdd") || lowPre.contains("pinduoduo") -> "pdd"
             preamble.contains("支付宝") || sig.contains("交易订单号") || sig.contains("对方账号") || sig.contains("收/付款方式") -> "alipay"
             else -> "alipay"
         }
         val label = when (source) {
+            "merged" -> "轻记合并账单"
             "mock" -> "演练账单"
             "wechat" -> "微信支付账单"
             "jd" -> "京东账单"
+            "pdd" -> "拼多多账单"
             else -> "支付宝账单"
         }
 
@@ -148,16 +157,24 @@ object BillImporter {
             val note = if (goods.isNotBlank() && goods != "/") goods else ""
             val rawExt = cell(iExt)
             val extId = uniqueExt(rawExt, seenExt)
+            val rowSource = if (mergedMode) sourceFromPlatformLabel(cell(iPlatform)) else source
+            val storedCat = if (mergedMode) cell(iCategory) else ""
+            val categoryId = if (storedCat.isNotBlank()) {
+                categories.firstOrNull { it.type == type && it.name == storedCat }?.id
+                    ?: resolve(type, merchant, goods, storedCat)
+            } else {
+                resolve(type, merchant, goods, "其他")
+            }
 
             records.add(
                 TxRecord(
                     type = type,
                     amountCents = amount,
-                    categoryId = resolve(type, "$merchant $goods".trim(), "其他"),
+                    categoryId = categoryId,
                     note = note,
                     merchant = merchant,
                     timeMillis = timeMillis,
-                    source = source,
+                    source = rowSource,
                     extId = extId,
                 )
             )
@@ -173,7 +190,7 @@ object BillImporter {
         preamble: String,
         fileName: String,
         col: (List<String>) -> Int,
-        resolve: (Int, String, String) -> Long,
+        resolve: (Int, String, String, String) -> Long,
     ): BillParseResult {
         val iTime = col(listOf("订单提交时间", "下单时间", "订单创建时间", "创建时间", "下单日期", "订单时间", "成交时间", "付款时间", "时间"))
         val iAmount = col(listOf("实付金额", "实付款", "实付", "订单实付金额", "订单金额", "应付金额", "商品金额", "金额"))
@@ -229,7 +246,7 @@ object BillImporter {
                 TxRecord(
                     type = TYPE_EXPENSE,
                     amountCents = amount,
-                    categoryId = resolve(TYPE_EXPENSE, "$shop $goods".trim(), "购物"),
+                    categoryId = resolve(TYPE_EXPENSE, shop, goods, "购物"),
                     note = goods.ifBlank { shop },
                     merchant = shop,
                     timeMillis = timeMillis,
@@ -242,6 +259,16 @@ object BillImporter {
     }
 
     // ------------------------------------------------------------------ 表头识别
+
+    private fun sourceFromPlatformLabel(label: String): String = when {
+        label.contains("微信") || label.contains("wechat", true) -> "wechat"
+        label.contains("支付宝") || label.contains("alipay", true) -> "alipay"
+        label.contains("天猫") || label.contains("tmall", true) -> "tmall"
+        label.contains("淘宝") || label.contains("taobao", true) -> "taobao"
+        label.contains("拼多多") || label.contains("pdd", true) -> "pdd"
+        label.contains("京东") || label.contains("jd", true) -> "jdorder"
+        else -> "merged"
+    }
 
     private fun normalizeHeader(s: String): String =
         clean(s).replace("（", "(").replace("）", ")").replace(" ", "")

@@ -41,6 +41,8 @@ import com.zhaoyao.lightledger.ui.theme.LightLedgerTheme
 import com.zhaoyao.lightledger.util.BackupCodec
 import com.zhaoyao.lightledger.util.Notifier
 import com.zhaoyao.lightledger.util.QuickAddPrefill
+import com.zhaoyao.lightledger.service.AutoBillAccessibilityService
+import com.zhaoyao.lightledger.service.PayNotificationListener
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -79,6 +81,11 @@ class MainActivity : ComponentActivity() {
             }
         } catch (_: Throwable) {
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        PayNotificationListener.requestRebindIfNeeded(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {

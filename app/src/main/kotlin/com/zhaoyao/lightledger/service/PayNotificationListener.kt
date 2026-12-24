@@ -1,22 +1,35 @@
 package com.zhaoyao.lightledger.service
 
 import android.app.Notification
+import android.content.ComponentName
+import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import androidx.core.app.NotificationManagerCompat
 import com.zhaoyao.lightledger.LightLedgerApp
 import com.zhaoyao.lightledger.data.TYPE_EXPENSE
-import com.zhaoyao.lightledger.util.AutoCategory
+import com.zhaoyao.lightledger.util.AutoRecorder
 import com.zhaoyao.lightledger.util.Notifier
 import com.zhaoyao.lightledger.util.QuickAddPrefill
 import com.zhaoyao.lightledger.util.parseYuanToCents
 
 /**
  * 监听微信 / 支付宝 / 淘宝 / 京东 / 拼多多 / 美团 等 App 的「支付成功」类通知。
- * 不会偷偷记账：只弹出提醒（带「记一笔 / 不记」按钮），用户点「记一笔」并保存后才入库。
- * 原始通知内容只在内存里解析，不落盘、不打印日志、不联网（本 App 没有 INTERNET 权限）。
+ * v1.18：在检测到付款完成通知后直接自动写入账本（可在通知栏点「撤销」）。
+ * 原始通知内容只在内存里解析，不落盘、不打印日志；本 App 没有上传账本的网络行为。
  */
 class PayNotificationListener : NotificationListenerService() {
+
+    override fun onListenerConnected() {
+        super.onListenerConnected()
+        connected = true
+    }
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        connected = false
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         if (sbn == null) return
@@ -42,25 +55,14 @@ class PayNotificationListener : NotificationListenerService() {
 
         val amount = extractAmount(combined) ?: return
 
-        // 同一笔付款可能被支付 App 和购物 App 各推一次：60 秒内同金额只提醒一次
+        // 同一笔付款可能被支付 App 和购物 App 各推一次：60 秒内同金额只记一次
         val now = System.currentTimeMillis()
         val lastTime = prefs.getLong("last_notify_time", 0L)
         val lastAmount = prefs.getLong("last_notify_amount", -1L)
         if (now - lastTime < 60_000 && lastAmount == amount) return
         prefs.edit().putLong("last_notify_time", now).putLong("last_notify_amount", amount).apply()
 
-        val repo = app.repository
-        var catName = AutoCategory.categoryNameFor("$label $combined", TYPE_EXPENSE)
-        if (catName == "其他") {
-            catName = when {
-                isShopping -> "购物"
-                label == "美团" || label == "美团外卖" || label == "饿了么" -> "餐饮"
-                else -> "其他"
-            }
-        }
-        val cat = repo.categories.value.firstOrNull { it.type == TYPE_EXPENSE && it.name == catName }
-            ?: repo.categories.value.firstOrNull { it.type == TYPE_EXPENSE }
-        val categoryId = cat?.id ?: return
+        // 商户名：购物 App 直接用平台名；微信 / 支付宝等若通知标题是商户名（不是「微信支付」「支付宝」）就用标题
         val merchant = if (isShopping) {
             label
         } else if (title.isNotBlank() && !title.contains("微信") && !title.contains("支付宝")) {
@@ -69,16 +71,36 @@ class PayNotificationListener : NotificationListenerService() {
             label
         }
 
-        val prefill = QuickAddPrefill(
-            amountCents = amount,
-            categoryId = categoryId,
-            note = combined.take(80),
-            merchant = merchant,
-            timeMillis = now,
-            source = "notify",
-            extId = "notify-${now / 1000}-$amount",
-        )
-        Notifier.showPayConfirm(applicationContext, prefill, label, catName)
+        // 数据库初始化和分类读取放到后台线程，避免通知回调阻塞主线程
+        Thread({
+            try {
+                val repo = app.repository
+                repo.awaitReady()
+                val cat = repo.categoryForAuto(merchant, combined, TYPE_EXPENSE) ?: return@Thread
+                val prefill = QuickAddPrefill(
+                    amountCents = amount,
+                    categoryId = cat.id,
+                    note = combined.take(80),
+                    merchant = merchant,
+                    timeMillis = now,
+                    source = "notify",
+                    extId = "notify-${now / 1000}-$amount",
+                )
+                // 直接自动入账（同一笔付款 90 秒内只记一次），并在通知栏提供「撤销」
+                val outcome = AutoRecorder.recordIfNew(repo, prefill, label, cat.name)
+                if (outcome.recorded) {
+                    Notifier.showAutoRecorded(
+                        context = applicationContext,
+                        recordId = outcome.recordId,
+                        amountCents = amount,
+                        merchantLabel = merchant,
+                        categoryName = outcome.categoryName,
+                        timeMillis = now,
+                    )
+                }
+            } catch (_: Throwable) {
+            }
+        }, "ll-notify-record").start()
     }
 
     private fun extractAmount(s: String): Long? {
@@ -89,6 +111,32 @@ class PayNotificationListener : NotificationListenerService() {
     }
 
     companion object {
+        @Volatile
+        var connected: Boolean = false
+            private set
+
+        /**
+         * 覆盖安装 / 系统清理后台后，通知使用权开关虽然还开着，系统有时不会马上重新绑定监听服务。
+         * 回到轻记时请求系统重新绑定一次（只涉及轻记自己的通知监听，不改任何系统开关）。
+         */
+        fun requestRebindIfNeeded(context: Context) {
+            if (connected) return
+            try {
+                val enabled = NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+                if (enabled) {
+                    requestRebind(ComponentName(context.applicationContext, PayNotificationListener::class.java))
+                }
+            } catch (_: Throwable) {
+            }
+        }
+
+        /** 通知监听使用权是否已开启（系统开关） */
+        fun isListenerEnabled(context: Context): Boolean = try {
+            NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+        } catch (_: Throwable) {
+            false
+        }
+
         private val APP_LABELS = mapOf(
             "com.tencent.mm" to "微信支付",
             "com.eg.android.AlipayGphone" to "支付宝",

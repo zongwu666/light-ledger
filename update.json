@@ -1,24 +1,27 @@
 {
-  "versionCode": 18,
-  "versionName": "1.17",
+  "versionCode": 19,
+  "versionName": "1.18",
   "date": "2026-12-24",
-  "title": "导出备份跨机共用账本 + 简洁「我的」页 + 下载自动导入 + 修复导入卡死闪退",
+  "title": "年月快跳 + 支付宝修复 + 付款即自动记账 + 五平台账单合并去重 + 店名智能分类 + 桌面小组件",
   "points": [
-    "新增「导出与备份」：全部流水、分类、模板、预算打包成一个 JSON，可保存到文件或直接分享给另一台手机；另一台手机用轻记打开或「从备份恢复」即可合并，流水去重、分类按名称对齐、模板不重复、预算按月覆盖，恢复前自动留本机快照",
-    "导出备份支持可选密码加密（PBKDF2-SHA256 12 万次 + AES-256-GCM，至少 4 位）；留空则导出普通 JSON",
-    "「我的」页面重做：只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域，其余设置全部收进二级弹窗",
-    "下载账单期间自动发现并导入：监听手机「下载 / 文档」和已授权文件夹，只匹配文件名含账单关键词的 csv / xlsx / zip（≤15MB），写稳后自动解析去重入库并复制到「下载 / 轻记账单」或授权文件夹，每次下载都能用",
-    "修复导入微信账单后卡死闪退：改用信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批迁移并显示进度，2370 笔实测迁移完整、启动与导入毫秒级"
+    "首页左右切月升级：点顶部年月打开月份选择器，可上一年 / 下一年，带底色与笔数的月份有账单，点一下直接跳到好几年前；左右滑动仍可切换",
+    "修复支付宝账单下载：优先走官方「开具交易流水证明」入口直达用途页，自动点「用于个人对账 → 申请 → 全部交易 → 自定义」，结束=当天、开始=去年今天（正好一年），每次按当天重算；到「交易流水范围」后停下，邮箱 / 身份验证 / 下一步由你完成",
+    "付款后真正自动记账：开启「付款完成后自动入账」后，支付成功页 / 支付通知 / 账单详情直接写入账本，不再只弹确认卡；同一笔 90 秒内只记一次，通知栏可撤销",
+    "自动检测到的账单在导入后直接移动到所选账单文件夹（未选择则移到「下载/轻记账单」），原位置不保留重复文件；目标已有同名同大小文件时只清理原文件",
+    "点击「自动导入并合并账单」会把下载目录与已授权文件夹里重复日期的多份 csv / xlsx / zip 解析后按交易单号 / 时间+金额去重合成一份「轻记合并账单.csv」，优先写入所选账单文件夹，写稳后再删除旧账单文件，解析失败的文件保留",
+    "账单支持五平台：微信 / 支付宝支付账单，拼多多 / 淘宝 / 京东订单导出（电脑端导出 xlsx / csv 后发到手机即可自动识别或手动选择）",
+    "店名优先智能分类：先按店名 / 商户名判断卖的是什么，再看商品说明；含「学校 / 校园 / 大学 / 学院 / 食堂」等消费统一归「餐饮」，升级时对仍为「其他」的旧支出自动重分类一次",
+    "新增桌面小组件（4×2 渐变卡片）：显示今日支出、预算剩余与「点我记一笔」快捷入口，跟随应用语言切换"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.18/light-ledger-v1.18.apk",
   "apkMirrorUrls": [
-    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.17.apk",
-    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.17.apk",
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk"
+    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.18.apk",
+    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.18.apk",
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.18/light-ledger-v1.18.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.18/light-ledger-v1.18.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.18/light-ledger-v1.18.apk"
   ],
-  "apkSize": 35466556,
-  "sha256": "f54bf8ef80c6f7dba26b21cdffebf30eed53d67c278b56c6fcf5688151a2e7cb",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.17"
+  "apkSize": 35565204,
+  "sha256": "c75912f54f97aac4a6a0d746b8834bd46ee7a82f14c645e462ac68b8730f6217",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.18"
 }

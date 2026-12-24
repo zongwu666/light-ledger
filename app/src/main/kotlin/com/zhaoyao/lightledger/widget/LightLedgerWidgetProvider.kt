@@ -12,11 +12,16 @@ import com.zhaoyao.lightledger.MainActivity
 import com.zhaoyao.lightledger.R
 import com.zhaoyao.lightledger.data.AppDb
 import com.zhaoyao.lightledger.data.TYPE_EXPENSE
+import com.zhaoyao.lightledger.i18n.AppLanguage
+import com.zhaoyao.lightledger.i18n.translate
 import com.zhaoyao.lightledger.util.centsToYuan
 import java.time.LocalDate
 import java.time.ZoneId
 
-/** 桌面小组件：显示本月支出、今日支出与预算剩余，点击打开轻记 */
+/**
+ * 桌面小组件（4×2）：本月支出、今日支出、预算剩余；点一下打开轻记记一笔。
+ * v1.18：视觉升级 + 跟随 App 语言（简中 / 繁中 / 英 / 韩 / 日 / 俄 / 法）。
+ */
 class LightLedgerWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, appWidgetManager: AppWidgetManager, appWidgetIds: IntArray) {
@@ -40,6 +45,10 @@ class LightLedgerWidgetProvider : AppWidgetProvider() {
 
         private fun buildViews(context: Context): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_lightledger)
+            val lang = AppLanguage.fromCode(
+                context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                    .getString("app_language", "zh-CN")
+            )
             val zone = ZoneId.systemDefault()
             val today = LocalDate.now(zone)
             val todayStart = today.atStartOfDay(zone).toInstant().toEpochMilli()
@@ -64,12 +73,16 @@ class LightLedgerWidgetProvider : AppWidgetProvider() {
             val budget = queryLong(db, "SELECT amount_cents FROM budgets WHERE month=?", arrayOf(monthKey))
             helper.close()
 
-            views.setTextViewText(R.id.widget_title, "轻记 · ${today.monthValue}月支出")
+            val brand = if (lang == AppLanguage.ZH_CN || lang == AppLanguage.ZH_TW) "轻记" else "LightLedger"
+            val monthPart = translate("${today.monthValue}月支出", lang)
+            views.setTextViewText(R.id.widget_title, "$brand · $monthPart")
             views.setTextViewText(R.id.widget_month, centsToYuan(monthExpense))
+            val todayText = translate("今日支出", lang)
             val sub = if (budget > 0) {
-                "今日支出 ${centsToYuan(todayExpense)} · 预算剩余 ${centsToYuan((budget - monthExpense).coerceAtLeast(0))}"
+                val left = (budget - monthExpense).coerceAtLeast(0)
+                "$todayText ${centsToYuan(todayExpense)} · ${translate("预算剩余", lang)} ${centsToYuan(left)}"
             } else {
-                "今日支出 ${centsToYuan(todayExpense)} · 点我记一笔"
+                "$todayText ${centsToYuan(todayExpense)} · ${translate("点我记一笔", lang)}"
             }
             views.setTextViewText(R.id.widget_sub, sub)
 
