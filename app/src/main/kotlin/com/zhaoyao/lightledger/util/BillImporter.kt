@@ -107,12 +107,14 @@ object BillImporter {
         val sig = header.joinToString("|")
         val lowPre = preamble.lowercase()
         val source = when {
+            preamble.contains("轻记演练") -> "mock"
             preamble.contains("微信") || lowPre.contains("wechat") || lowPre.contains("weixin") || sig.contains("商户单号") -> "wechat"
             preamble.contains("京东") || lowPre.contains("jd") -> "jd"
             preamble.contains("支付宝") || sig.contains("交易订单号") || sig.contains("对方账号") || sig.contains("收/付款方式") -> "alipay"
             else -> "alipay"
         }
         val label = when (source) {
+            "mock" -> "演练账单"
             "wechat" -> "微信支付账单"
             "jd" -> "京东账单"
             else -> "支付宝账单"

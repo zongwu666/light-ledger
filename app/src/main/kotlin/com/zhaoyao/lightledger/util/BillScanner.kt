@@ -6,7 +6,15 @@ import android.provider.DocumentsContract
 
 data class FoundBill(val name: String, val lastModified: Long, val bytes: ByteArray)
 
-/** 在用户授权的文件夹（比如「下载」）里递归找账单文件：微信/支付宝/京东账单、淘宝等订单导出 */
+/** 只含元数据（不读文件内容），供「下载并导入」轮询新账单文件用，避免反复读大文件 */
+data class BillCandidate(
+    val name: String,
+    val lastModified: Long,
+    val size: Long,
+    val docUri: Uri,
+)
+
+/** 在用户授权的文件夹（比如「下载」里的子文件夹）里递归找账单文件：微信/支付宝/京东账单、淘宝等订单导出 */
 object BillScanner {
 
     private val KEYWORDS = listOf(
@@ -19,13 +27,27 @@ object BillScanner {
     private const val MAX_FILES = 20
 
     fun findBills(context: Context, treeUri: Uri): List<FoundBill> {
-        val out = ArrayList<FoundBill>()
-        val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-        collect(context, treeUri, rootDocId, 0, out)
+        return listCandidates(context, treeUri).mapNotNull { c ->
+            val bytes = readBytes(context, c.docUri) ?: return@mapNotNull null
+            if (bytes.isEmpty()) null else FoundBill(c.name, c.lastModified, bytes)
+        }
+    }
+
+    /** 只列元数据：匹配账单文件名、大小在限制内的文件，按修改时间倒序，最多 MAX_FILES 个 */
+    fun listCandidates(context: Context, treeUri: Uri): List<BillCandidate> {
+        val out = ArrayList<BillCandidate>()
+        val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return emptyList()
+        runCatching { collectMeta(context, treeUri, rootDocId, 0, out) }
         return out.sortedByDescending { it.lastModified }.take(MAX_FILES)
     }
 
-    private fun collect(context: Context, treeUri: Uri, parentDocId: String, depth: Int, out: MutableList<FoundBill>) {
+    fun readBytes(context: Context, docUri: Uri): ByteArray? {
+        return runCatching {
+            context.contentResolver.openInputStream(docUri)?.use { it.readBytes() }
+        }.getOrNull()
+    }
+
+    private fun collectMeta(context: Context, treeUri: Uri, parentDocId: String, depth: Int, out: MutableList<BillCandidate>) {
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -43,15 +65,12 @@ object BillScanner {
                 val size = c.getLong(4)
                 if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
                     if (depth < MAX_DEPTH && !name.startsWith(".") && name != "Android" && name != "DCIM" && name != "Music" && name != "Movies") {
-                        runCatching { collect(context, treeUri, docId, depth + 1, out) }
+                        runCatching { collectMeta(context, treeUri, docId, depth + 1, out) }
                     }
                 } else {
                     if (!matches(name) || size <= 0 || size > MAX_SIZE) continue
                     val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
-                    val bytes = runCatching {
-                        context.contentResolver.openInputStream(docUri)?.use { it.readBytes() }
-                    }.getOrNull() ?: continue
-                    if (bytes.isNotEmpty()) out.add(FoundBill(name, lastMod, bytes))
+                    out.add(BillCandidate(name, lastMod, size, docUri))
                 }
             }
         }
