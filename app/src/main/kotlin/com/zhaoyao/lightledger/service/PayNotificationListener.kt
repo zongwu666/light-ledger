@@ -87,7 +87,7 @@ class PayNotificationListener : NotificationListenerService() {
                     extId = "notify-${now / 1000}-$amount",
                 )
                 // 直接自动入账（同一笔付款 90 秒内只记一次），并在通知栏提供「撤销」
-                val outcome = AutoRecorder.recordIfNew(repo, prefill, label, cat.name)
+                val outcome = AutoRecorder.recordIfNew(repo, prefill, label, cat.name, applicationContext)
                 if (outcome.recorded) {
                     Notifier.showAutoRecorded(
                         context = applicationContext,

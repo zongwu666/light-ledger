@@ -1,8 +1,10 @@
 package com.zhaoyao.lightledger.data
 
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.provider.MediaStore
 import android.os.Build
 import android.os.Environment
 import android.provider.Settings
@@ -414,6 +416,48 @@ object UpdateClient {
      * 调起系统安装器。
      * @return true 表示已打开系统安装确认界面；false 表示还没有「安装未知应用」权限，已跳转设置页。
      */
+    /**
+     * v1.19：安装更新前把当前账本自动备份到用户可见的「下载/轻记备份」。
+     * Android 10+ 走 MediaStore，不申请存储权限；旧系统或失败时退回应用专属外部目录。
+     * 返回给用户看的位置；失败返回 null，不影响更新。
+     */
+    suspend fun savePreUpdateBackup(context: Context, json: String): String? = withContext(Dispatchers.IO) {
+        val stamp = java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(java.util.Date())
+        val name = "轻记-更新前自动备份-$stamp.json"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            var uri: Uri? = null
+            try {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/json")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/轻记备份")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                        ?: throw IOException("open backup output failed")
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    return@withContext "下载/轻记备份/$name"
+                }
+            } catch (_: Throwable) {
+                try { uri?.let { context.contentResolver.delete(it, null, null) } } catch (_: Throwable) {}
+            }
+        }
+        return@withContext try {
+            val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir, "轻记备份")
+            dir.mkdirs()
+            val f = File(dir, name)
+            f.writeText(json)
+            f.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun installApk(context: Context, apk: File): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
             try {
