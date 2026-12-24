@@ -21,6 +21,17 @@ data class ChangelogEntry(
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionCode = 22,
+            versionName = "1.21",
+            date = "2026-12-24",
+            title = "修正删除手势：向左滑露出右侧红色「删除」按钮",
+            points = listOf(
+                "删除滑动手势方向改为手指向左滑：明细卡片跟着向左移开，右侧露出红色「删除」按钮；不会直接删除，必须再点一下「删除」按钮才真正删除（删除后仍可撤销）",
+                "向右滑或点击明细其他区域只会把删除按钮收起，避免误触删除",
+                "保留 v1.20 更新弹窗可滚动、底部按钮固定与无障碍未开启红色提示等全部改动；覆盖安装保留全部旧账单和设置",
+            ),
+        ),
+        ChangelogEntry(
             versionCode = 21,
             versionName = "1.20",
             date = "2026-12-24",
