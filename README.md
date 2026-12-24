@@ -26,13 +26,16 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
+- **v1.21 删除手势方向修正**：
+  - 明细列表改为**手指向左滑**，卡片向左移开、右侧露出红色「删除」按钮；不会直接删，必须再点按钮才删除（可撤销）；向右滑只收起按钮
+  - 保留 v1.20 的更新弹窗可滚动 + 底部按钮固定、无障碍未开启红色提示，覆盖安装不丢账单
 - **v1.20 更新弹窗与识别提示修复**：
   - **更新按钮永远点得到**：新版本提示弹窗限制最大高度，顶部插图略压高度，中间更新说明区域可上下滑动；底部「下载并安装 / 开始使用」与「稍后再说」固定在滚动区外，不会再被长文案顶出屏幕
   - **无障碍未开启时明确报红**：付款识别状态会直接提示「🔴 无障碍服务未开启：通知使用权开着也读不到支付成功页」，并引导到下方「打开无障碍设置」开启「轻记 · 下载并导入账单」，不再把只有通知使用权误显示成等待无障碍连接
-  - 完整保留 v1.19 的截图恢复、右滑删除按钮、撤销去重、微信付款识别与更新前自动备份
+  - 完整保留 v1.19 的截图恢复、左滑露出的删除按钮、撤销去重、微信付款识别与更新前自动备份
 - **v1.19 体验与安全修复**：
   - **恢复正常截图 / 录屏**：移除 `FLAG_SECURE` 等截屏限制，最近任务恢复显示预览；隐私弹窗中的开关改为只控制防悬浮窗遮挡 / 防点按劫持，不再拦截截图
-  - **右滑露出删除按钮**：首页明细往右滑只露出左侧红色「删除」按钮，不会直接删；必须再点按钮才删除（删除后仍可撤销），点明细其他位置只收起按钮
+  - **左滑露出右侧删除按钮**：首页明细往右滑只露出左侧红色「删除」按钮，不会直接删；必须再点按钮才删除（删除后仍可撤销），点明细其他位置只收起按钮
   - **修复连续撤销产生重复账单**：删除落库后才显示撤销提示；恢复沿用原记录 id 并幂等去重，连续点多次只恢复一条；新增后的撤销只绑定本次写入的记录；自动记账通知撤销采用原子删除 + 撤销墓碑，重复触发不会把同一笔写回
   - **修复微信付款后不自动记账**：修复支付成功页持续内容变化导致解析计时器被不断重置、识别永不执行的问题；补充事件文字与离线 OCR 兜底（仅支付 / 钱包 / WebView / 小程序页面，不读聊天列表，图片不落盘不上传），新版微信只有「查看账单详情」按钮的成功页也能识别
   - **覆盖更新保留数据**：沿用同一包名、签名与数据库版本，未修改表结构；直接覆盖安装即可保留全部已有账单、分类、模板、预算和设置，请勿先卸载旧版
@@ -53,13 +56,13 @@
 
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
-- v1.20 APK：[GitHub Release v1.20](https://github.com/zongwu666/light-ledger/releases/tag/v1.20)
+- v1.21 APK：[GitHub Release v1.21](https://github.com/zongwu666/light-ledger/releases/tag/v1.21)
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.20-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.20-调试版.apk`。
+1. 把 `轻记-v1.21-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.21-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
 4. 想让应用显示其他语言：**我的 → 外观与语言**，选择后立即生效，下次启动自动记住。
@@ -102,13 +105,16 @@
 - **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
 - **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
 - **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
+- **v1.21 swipe direction fix**:
+  - Home entries now **swipe left** to shift the card left and reveal the red Delete button on the right; nothing is deleted until you tap it (undo still available), and swiping right just closes it
+  - Keeps v1.20's scrollable update dialog with pinned bottom buttons, red warning when accessibility is off, and data-safe in-place updates
 - **v1.20 update dialog & status fix**:
   - **Update button always reachable**: the new-version dialog now caps its height, trims the header illustration, and makes the middle changelog area scrollable; the bottom “Download & install / Get started” and “Later” actions are pinned outside the scroll area so long release notes can never push them off screen
   - **Clear red warning when accessibility is off**: the payment-recognition status now explicitly says the accessibility service is off and direct you to “Open accessibility settings” below to enable “LightLedger · Download & import bills”, instead of wrongly showing “waiting for accessibility connection” when only notification access is on
   - Keeps every v1.19 fix: screenshots restored, two-step swipe-right Delete, idempotent Undo, WeChat payment detection and automatic pre-update backup
 - **v1.19 fixes & hardening**:
   - **Screenshots and screen recording restored**: removed `FLAG_SECURE` and related capture blocks; recents previews work again. The privacy switch now only controls overlay blocking / tap-jacking protection and never blocks screenshots
-  - **Swipe right to reveal Delete**: swiping a home-screen row right only reveals the red Delete button on the left; nothing is deleted until you tap that button (undo still available), and tapping elsewhere just closes it
+  - **Swipe left to reveal Delete**: swiping a home-screen row right only reveals the red Delete button on the left; nothing is deleted until you tap that button (undo still available), and tapping elsewhere just closes it
   - **Fixed duplicate bills after repeated Undo**: deletion now finishes before the undo bar appears; restoring reuses the original record id with idempotent insert so repeated taps restore only one row; add-undo is bound to the exact id just written; notification undo deletes atomically and records an undo tombstone so payment pages or notifications cannot re-add the same payment immediately
   - **Fixed WeChat payments not being auto-recorded**: continuous content changes on WeChat’s payment-success screen used to reset the parse timer forever; parsing is now throttled instead of debounced, with event-text and on-device offline OCR fallbacks (only payment / wallet / WebView / mini-program pages, never chat lists; images stay in memory). Newer WeChat success pages that only show a “View bill details” button are recognised too
   - **Update without losing data**: keeps the same package name, signing key and database version with no schema changes; installing directly over the previous version preserves all records, categories, templates, budgets and settings — do not uninstall first
@@ -127,13 +133,13 @@
 
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
-- v1.20 APK: [GitHub Release v1.20](https://github.com/zongwu666/light-ledger/releases/tag/v1.20)
+- v1.21 APK: [GitHub Release v1.21](https://github.com/zongwu666/light-ledger/releases/tag/v1.21)
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.20-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.20-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.21-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.21-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
 3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.
 
