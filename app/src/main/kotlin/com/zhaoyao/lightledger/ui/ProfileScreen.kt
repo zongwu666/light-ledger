@@ -675,7 +675,7 @@ fun ProfileScreen(
             HorizontalDivider()
             CompactRow(
                 tr("隐私与安全"),
-                if (secureScreen) tr("防截屏已开启 · 本地加密 · 无云备份") else tr("防截屏已关闭 · 本地加密 · 无云备份"),
+                tr("可正常截图 · 本地加密 · 无云备份"),
                 onClick = { showPrivacy = true },
             )
         }
@@ -953,7 +953,7 @@ fun ProfileScreen(
                                     !payWatchEnabled -> tr("⚪ 已暂停：打开总开关后恢复识别")
                                     autoRecord && listenerOn && payState.listening -> tr("🟢 自动记账中：支付成功页 / 支付通知 / 账单详情页都会直接入账，可在通知栏撤销")
                                     autoRecord && listenerOn -> tr("🟡 通知使用权已开，等待系统连接无障碍服务…（如一直不生效请到系统设置重新开关一次通知使用权）")
-                                    autoRecord && !listenerOn && a11yOn -> tr("🟡 无障碍已开，但通知使用权未开：微信 / 支付宝支付成功页仍会自动入账，通知渠道不会触发")
+                                    autoRecord && !listenerOn && a11yOn -> tr("🟡 无障碍已开，但通知使用权未开：微信新版可能屏蔽无障碍节点，建议同时开启通知使用权作为备用")
                                     autoRecord -> tr("⚪ 还没开启无障碍服务或通知使用权，暂时无法自动记账")
                                     !a11yOn -> tr("⚪ 还没开启无障碍服务")
                                     payState.listening -> tr("🟢 正在监听：付完款会弹确认卡，点「记一笔」才会入库")
@@ -968,7 +968,7 @@ fun ProfileScreen(
                     }
                     if (payState.wechatBlank) {
                         Text(
-                            tr("⚠️ 微信当前版本可能限制了第三方无障碍读取（连续读到空白页面）。这不是轻记故障，也不会去绕过：微信账单请用上面的「微信：下载并导入账单」。"),
+                            tr("⚠️ 微信当前版本屏蔽了无障碍节点：轻记会用本机离线 OCR 尝试识别支付成功页（图片只在内存处理、不保存不上传）；若仍没识别，请同时开启通知使用权，或稍后用微信账单导入。"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )
@@ -1028,9 +1028,9 @@ fun ProfileScreen(
                     Text(tr("隐私与安全"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text(tr("🛡 防截屏 / 防录屏保护"), style = MaterialTheme.typography.bodyLarge)
+                            Text(tr("🛡 防悬浮窗遮挡保护"), style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                tr("开启后：最近任务不显示账目缩略图、阻挡悬浮窗盖住轻记、Android 14+ 其他非读屏无障碍服务读不到轻记界面；读屏软件（TalkBack）不受影响，个别系统截屏提示受限属正常。默认开。"),
+                                tr("开启后：阻挡悬浮窗盖住轻记，Android 14+ 其他非读屏无障碍服务读不到轻记界面；读屏软件（TalkBack）不受影响；不限制截图和录屏，随时可以正常截图。默认开。"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )

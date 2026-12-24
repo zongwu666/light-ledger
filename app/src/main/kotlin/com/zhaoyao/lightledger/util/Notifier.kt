@@ -201,7 +201,7 @@ object Notifier {
             putExtra(AutoRecordActionReceiver.EXTRA_RECORD_ID, recordId)
         }
         val undoPi = PendingIntent.getBroadcast(
-            context, 7202 + (recordId % 500).toInt(), undoIntent,
+            context, 7202 + (recordId % 100000).toInt(), undoIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val publicVersion = NotificationCompat.Builder(context, PAY_CHANNEL_ID)
@@ -226,14 +226,14 @@ object Notifier {
             .setContentIntent(openPi)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "撤销", undoPi)
         try {
-            NotificationManagerCompat.from(context).notify(AUTO_RECORD_NOTIFICATION_BASE + (recordId % 500).toInt(), builder.build())
+            NotificationManagerCompat.from(context).notify(AUTO_RECORD_NOTIFICATION_BASE + (recordId % 100000).toInt(), builder.build())
         } catch (_: SecurityException) {
         }
     }
 
     fun cancelAutoRecorded(context: Context, recordId: Long) {
         try {
-            NotificationManagerCompat.from(context).cancel(AUTO_RECORD_NOTIFICATION_BASE + (recordId % 500).toInt())
+            NotificationManagerCompat.from(context).cancel(AUTO_RECORD_NOTIFICATION_BASE + (recordId % 100000).toInt())
         } catch (_: Exception) {
         }
     }

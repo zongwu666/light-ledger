@@ -111,7 +111,6 @@ fun AppRoot(
     val snackbarHostState = remember { SnackbarHostState() }
     val confetti = rememberConfettiState()
     val scope = rememberCoroutineScope()
-    var lastAddedId by remember { mutableStateOf<Long?>(null) }
 
     // v1.10 更新检查：
     // 1) 刚安装新版 APK 后首次打开 → 自动弹「新版本更新提示」（离线，读内置更新日志）；
@@ -252,16 +251,18 @@ fun AppRoot(
                             onToggleHide = { hideAmounts = !hideAmounts },
                             onEdit = openEdit,
                             onDelete = { rec ->
-                                vm.deleteRecord(rec.id)
                                 val cat = categories.firstOrNull { it.id == rec.categoryId }
                                 scope.launch {
+                                    // 先等删除落库，再显示撤销，避免「删除 / 恢复」异步乱序
+                                    vm.deleteRecordAndWait(rec.id)
                                     val result = snackbarHostState.showSnackbar(
                                         message = tr("已删除 · ${cat?.emoji ?: "📦"} ${tr(cat?.name ?: "未分类")} ${if (hideAmounts) "¥••••" else centsToYuan(rec.amountCents)}"),
                                         actionLabel = tr("撤销"),
                                         duration = SnackbarDuration.Short,
                                     )
                                     if (result == SnackbarResult.ActionPerformed) {
-                                        vm.addRecord(rec.copy(id = 0, extId = ""))
+                                        // 幂等恢复：沿用原 id，连点多次也只恢复一条
+                                        vm.restoreRecordAndWait(rec)
                                     }
                                 }
                             },
@@ -304,36 +305,28 @@ fun AppRoot(
             },
             onSave = { rec ->
                 val isNew = rec.id <= 0L
-                if (isNew) {
-                    vm.addRecord(rec) { id -> lastAddedId = id }
-                } else {
-                    vm.updateRecord(rec)
-                }
                 sheetOpen = false
                 prefill = null
                 if (isNew) {
-                    confetti.launch()
                     val cat = categories.firstOrNull { it.id == rec.categoryId }
                     val msg = tr("已记一笔 · ${cat?.emoji ?: "📦"} ${tr(cat?.name ?: "未分类")} ${if (hideAmounts) "¥••••" else centsToYuan(rec.amountCents)}")
                     scope.launch {
-                        val result = snackbarHostState.showSnackbar(
-                            message = msg,
-                            actionLabel = tr("撤销"),
-                            duration = SnackbarDuration.Short,
-                        )
-                        if (result == SnackbarResult.ActionPerformed) {
-                            var id = lastAddedId
-                            if (id == null) {
-                                delay(250)
-                                id = lastAddedId
-                            }
-                            id?.let {
-                                vm.deleteRecord(it)
-                                lastAddedId = null
+                        val id = vm.addRecordAndWait(rec)
+                        if (id > 0) {
+                            confetti.launch()
+                            val result = snackbarHostState.showSnackbar(
+                                message = msg,
+                                actionLabel = tr("撤销"),
+                                duration = SnackbarDuration.Short,
+                            )
+                            // 每条提示只绑定自己刚写入的那条 id，连续记多笔也不会误删
+                            if (result == SnackbarResult.ActionPerformed) {
+                                vm.deleteRecordAndWait(id)
                             }
                         }
                     }
                 } else {
+                    vm.updateRecord(rec)
                     scope.launch { snackbarHostState.showSnackbar(tr("已更新")) }
                 }
             },

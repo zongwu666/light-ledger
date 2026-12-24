@@ -51,18 +51,17 @@ class MainActivity : ComponentActivity() {
 
     private val vm: LedgerViewModel by viewModels()
 
-    /** 防截屏 / 防录屏 / 防悬浮窗遮挡 / 禁止其他非读屏无障碍读取界面 */
+    /**
+     * v1.19：允许正常截图 / 录屏（不再设置 FLAG_SECURE，最近任务也允许显示缩略图）。
+     * enabled 仅控制防悬浮窗遮挡 / 点按劫持 / 限制其他非读屏无障碍读取界面，与截图无关。
+     */
     private fun applyWindowSecurity(enabled: Boolean) {
         try {
-            if (enabled) {
-                window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            } else {
-                window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-            }
+            window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
         } catch (_: Throwable) {
         }
         try {
-            if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(!enabled)
+            if (Build.VERSION.SDK_INT >= 33) setRecentsScreenshotEnabled(true)
         } catch (_: Throwable) {
         }
         try {
@@ -85,13 +84,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        // 某些系统或覆盖安装后可能恢复窗口标记，每次回到前台都确保截图不被拦截
+        applyWindowSecurity(getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("secure_screen", true))
         PayNotificationListener.requestRebindIfNeeded(this)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        // 默认开启防截屏保护（v1.7）；用户可在「我的 → 隐私与安全中心」里关掉
+        // v1.19：截图始终允许；secure_screen 设置现在只控制防悬浮窗遮挡等隐私加固
         applyWindowSecurity(getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("secure_screen", true))
         Notifier.ensureChannel(this)
         // v1.8：应用锁已按用户要求移除——顺手清掉旧版本留下的 PIN 摘要 / 锁定状态，打开即用
