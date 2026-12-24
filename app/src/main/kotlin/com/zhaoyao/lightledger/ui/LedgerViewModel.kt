@@ -34,6 +34,8 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     val categories: StateFlow<List<Category>> = repo.categories
     val templates: StateFlow<List<Template>> = repo.templates
     val budgets: StateFlow<Map<String, Long>> = repo.budgets
+    val ready: StateFlow<Boolean> = repo.ready
+    val migrationProgress: StateFlow<Int?> = repo.migrationProgress
 
     /** 从「付款后提醒」通知点「记一笔」带进来的预填内容，AppRoot 消费后弹记账面板 */
     private val _quickPrefill = MutableStateFlow<QuickAddPrefill?>(null)
@@ -151,24 +153,32 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun exportBackup(onReady: (String) -> Unit) {
+    fun exportBackup(password: String = "", onReady: (String) -> Unit) {
         viewModelScope.launch {
-            val json = withContext(Dispatchers.IO) { repo.exportJson() }
+            val json = withContext(Dispatchers.IO) { repo.exportJson(password) }
             onReady(json)
         }
     }
 
-    fun importBackup(text: String, onDone: (String) -> Unit) {
+    fun importBackup(text: String, password: String = "", onDone: (String, Boolean) -> Unit) {
         viewModelScope.launch {
+            var ok = false
             val msg = withContext(Dispatchers.IO) {
                 try {
-                    val (inserted, dup) = repo.importJson(text)
-                    tr("恢复完成：新增 $inserted 笔流水，跳过重复 $dup 笔")
+                    val (inserted, dup) = repo.importJson(text, password)
+                    ok = true
+                    tr("恢复完成：新增 $inserted 笔流水，跳过重复 $dup 笔；分类、模板、预算已同步合并")
+                } catch (e: com.zhaoyao.lightledger.util.BackupPasswordRequired) {
+                    tr("这是加密备份，请输入备份密码后再恢复")
+                } catch (e: com.zhaoyao.lightledger.util.BackupWrongPassword) {
+                    tr("备份密码不正确，或备份文件已被改动，无法解密")
+                } catch (e: IllegalArgumentException) {
+                    tr("恢复失败：不是有效的轻记备份文件")
                 } catch (e: Exception) {
                     tr("恢复失败：备份文件格式不正确")
                 }
             }
-            onDone(msg)
+            onDone(msg, ok)
         }
     }
 

@@ -4,4 +4,6 @@
     <external-files-path name="updates" path="Download/updates/" />
     <!-- 兜底：filesDir/updates/ -->
     <files-path name="updates_internal" path="updates/" />
+    <!-- v1.17：导出/分享账本备份（cacheDir/backups/） -->
+    <cache-path name="backup_share" path="backups/" />
 </paths>

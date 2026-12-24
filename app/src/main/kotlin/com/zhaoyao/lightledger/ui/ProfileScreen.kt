@@ -4,6 +4,7 @@ import com.zhaoyao.lightledger.i18n.AppLanguage
 import com.zhaoyao.lightledger.i18n.Lang
 import com.zhaoyao.lightledger.i18n.tr
 
+import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -14,7 +15,6 @@ import android.provider.OpenableColumns
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -28,10 +28,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -60,14 +58,18 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -77,13 +79,21 @@ import com.zhaoyao.lightledger.data.Category
 import com.zhaoyao.lightledger.data.TYPE_EXPENSE
 import com.zhaoyao.lightledger.data.TYPE_INCOME
 import com.zhaoyao.lightledger.data.Template
-import com.zhaoyao.lightledger.data.TxRecord
 import com.zhaoyao.lightledger.service.AutoBillAccessibilityService
+import com.zhaoyao.lightledger.util.BackupCodec
+import com.zhaoyao.lightledger.util.BillAutoDiscovery
 import com.zhaoyao.lightledger.util.centsToPlain
 import com.zhaoyao.lightledger.util.centsToYuan
 import com.zhaoyao.lightledger.util.monthKeyOf
 import com.zhaoyao.lightledger.util.parseYuanToCents
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
 import java.time.LocalDate
+import java.util.Date
+import java.util.Locale
 
 private fun isListenerEnabled(context: Context): Boolean {
     val enabled = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
@@ -121,28 +131,44 @@ fun ProfileScreen(
     val today = LocalDate.now()
     val monthKey = remember { monthKeyOf(today) }
     val budget = budgets[monthKey] ?: 0L
+    val scope = rememberCoroutineScope()
 
     var showBudget by remember { mutableStateOf(false) }
     var showCategories by remember { mutableStateOf(false) }
     var showTemplates by remember { mutableStateOf(false) }
     var resultMsg by remember { mutableStateOf<String?>(null) }
-    var pendingExportJson by remember { mutableStateOf<String?>(null) }
     var autoRecord by remember { mutableStateOf(prefs.getBoolean("auto_record", true)) }
     var listenerOn by remember { mutableStateOf(isListenerEnabled(context)) }
     var a11yOn by remember { mutableStateOf(AutoBillAccessibilityService.isServiceEnabled(context)) }
+    var diskAccess by remember { mutableStateOf(BillAutoDiscovery.hasAccess(context)) }
     val scanState by AutoBillAccessibilityService.state.collectAsState()
     val records by vm.records.collectAsState()
     var showScanConfirm by remember { mutableStateOf(false) }
     var showA11yGuide by remember { mutableStateOf(false) }
+    var showDiskGuide by remember { mutableStateOf(false) }
+    var showImportSettings by remember { mutableStateOf(false) }
+    var showScanResult by remember { mutableStateOf(false) }
+    var showAppearance by remember { mutableStateOf(false) }
+    var showPayDialog by remember { mutableStateOf(false) }
+    var showPrivacy by remember { mutableStateOf(false) }
     var scanSourceChoice by remember { mutableStateOf("wechat") }
-    var pendingFolderFlowSource by remember { mutableStateOf<String?>(null) }
-    var pendingStartSource by remember { mutableStateOf<String?>(null) }
     var billFolderAuthorized by remember { mutableStateOf(!prefs.getString("bill_tree_uri", null).isNullOrBlank()) }
-    // 进程被杀或重启后，仍显示上一次扫描结果（从本地 pref 读取）
     val persistedScanMsg = prefs.getString("last_scan_message", "") ?: ""
     val shownScanMsg = scanState.message.ifBlank { persistedScanMsg }
 
-    // v1.7 付款后自动识别 + 隐私与安全中心
+    // 导出与备份
+    var showExportDialog by remember { mutableStateOf(false) }
+    var exportPassword by remember { mutableStateOf("") }
+    var exportPwd2 by remember { mutableStateOf("") }
+    var exportError by remember { mutableStateOf<String?>(null) }
+    var pendingExportJson by remember { mutableStateOf<String?>(null) }
+    var pendingExportName by remember { mutableStateOf("轻记备份.json") }
+    var restoreCandidate by remember { mutableStateOf<IncomingBackup?>(null) }
+    var restorePassword by remember { mutableStateOf("") }
+    var restoreError by remember { mutableStateOf<String?>(null) }
+    var restoreBusy by remember { mutableStateOf(false) }
+
+    // 付款后自动识别
     var payWatchEnabled by remember { mutableStateOf(prefs.getBoolean("pay_watch_enabled", true)) }
     var payWatchWechat by remember { mutableStateOf(prefs.getBoolean("pay_watch_wechat", true)) }
     var payWatchAlipay by remember { mutableStateOf(prefs.getBoolean("pay_watch_alipay", true)) }
@@ -154,12 +180,23 @@ fun ProfileScreen(
         AutoBillAccessibilityService.refreshWatch(context)
     }
 
+    val incomingBackup by BackupInbox.incoming.collectAsState()
+    LaunchedEffect(incomingBackup) {
+        val inc = incomingBackup ?: return@LaunchedEffect
+        restorePassword = ""
+        restoreError = null
+        restoreCandidate = inc
+        BackupInbox.consume()
+    }
+
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 listenerOn = isListenerEnabled(context)
                 a11yOn = AutoBillAccessibilityService.isServiceEnabled(context)
+                diskAccess = BillAutoDiscovery.hasAccess(context)
+                billFolderAuthorized = !prefs.getString("bill_tree_uri", null).isNullOrBlank()
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -168,13 +205,18 @@ fun ProfileScreen(
 
     val billPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            val name = queryDisplayName(context, uri)
-            val bytes = try {
-                context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
-            } catch (_: Exception) {
-                ByteArray(0)
+            scope.launch {
+                val (name, bytes) = withContext(Dispatchers.IO) {
+                    val n = queryDisplayName(context, uri)
+                    val b = try {
+                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                    } catch (_: Exception) {
+                        ByteArray(0)
+                    }
+                    n to b
+                }
+                if (bytes.isEmpty()) resultMsg = tr("读取文件失败") else vm.importBill(name, bytes) { msg -> resultMsg = msg }
             }
-            if (bytes.isEmpty()) resultMsg = tr("读取文件失败") else vm.importBill(name, bytes) { msg -> resultMsg = msg }
         }
     }
 
@@ -185,40 +227,48 @@ fun ProfileScreen(
             } catch (_: Exception) {
             }
             prefs.edit().putString("bill_tree_uri", uri.toString()).apply()
+            billFolderAuthorized = true
             vm.importBillsFromFolder(uri) { msg -> resultMsg = msg }
         }
     }
-    fun startAutoImport() {
-        val saved = prefs.getString("bill_tree_uri", null)
-        if (saved != null) {
-            vm.importBillsFromFolder(Uri.parse(saved)) { msg -> resultMsg = msg }
-        } else {
-            folderPicker.launch(null)
-        }
-    }
 
-    // 专给「下载并导入」用的账单文件夹授权：只存授权、不立刻批量导入旧文件；授权完自动继续刚才的流程
     val folderAuthPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
             try {
                 context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) {
             }
-            prefs.edit().putString("bill_tree_uri", uri.toString()).commit()
+            prefs.edit().putString("bill_tree_uri", uri.toString()).apply()
             billFolderAuthorized = true
-            val src = pendingFolderFlowSource
-            pendingFolderFlowSource = null
-            if (src != null) {
-                pendingStartSource = src
-            } else {
-                resultMsg = tr("账单文件夹已授权：以后把下载解压出的账单文件放进这个文件夹，轻记就能自动发现并导入。")
-            }
-        } else {
-            pendingFolderFlowSource = null
+            resultMsg = tr("账单文件夹已授权：轻记会把它作为备用监听目录，并优先把识别到的账单归档到这里。")
         }
     }
 
-    // 只负责“跳到系统无障碍列表 / 应用信息”，开关由用户在系统页面里自己打开——轻记绝不替你改任何设置
+    val legacyStoragePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        diskAccess = BillAutoDiscovery.hasAccess(context)
+    }
+
+    fun openAutoDiscoverySettings() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    context.startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                            Uri.parse("package:${context.packageName}"),
+                        )
+                    )
+                } catch (_: Exception) {
+                    context.startActivity(Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION))
+                }
+            } else {
+                legacyStoragePermission.launch(Manifest.permission.READ_EXTERNAL_STORAGE)
+            }
+        } catch (_: Exception) {
+            resultMsg = tr("这台手机打不开该权限页，请手动到：设置 → 应用设置 → 应用管理 → 轻记 → 权限 → 文件和媒体 / 所有文件访问权限，允许轻记读取下载目录。")
+        }
+    }
+
     fun openA11ySettings() {
         try {
             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
@@ -240,9 +290,10 @@ fun ProfileScreen(
     fun copyScanDiagnostic() {
         val txt = buildString {
             appendLine("轻记下载并导入诊断")
-            appendLine("时间：${java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US).format(java.util.Date())}")
+            appendLine("时间：${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}")
             appendLine("系统：Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）/ ${Build.MANUFACTURER} ${Build.MODEL} / ${Build.DISPLAY}")
             appendLine("无障碍开关：${if (a11yOn) "已开启" else "未开启"}（isServiceEnabled=${AutoBillAccessibilityService.isServiceEnabled(context)}）")
+            appendLine("下载目录自动识别：${if (diskAccess) "已开启" else "未开启"}")
             appendLine("账单文件夹：${if (billFolderAuthorized) "已授权" else "未授权"}")
             appendLine("流程状态：running=${scanState.running} stage=${scanState.stage} imported=${scanState.imported} skipped=${scanState.skipped}")
             appendLine("结果：${shownScanMsg.ifBlank { "（无）" }}")
@@ -260,6 +311,15 @@ fun ProfileScreen(
         }
     }
 
+    fun startAutoImport() {
+        val saved = prefs.getString("bill_tree_uri", null)
+        if (saved != null) {
+            vm.importBillsFromFolder(Uri.parse(saved)) { msg -> resultMsg = msg }
+        } else {
+            folderPicker.launch(null)
+        }
+    }
+
     fun beginAutoScan(mock: Boolean, source: String = "wechat") {
         showScanConfirm = false
         if (!AutoBillAccessibilityService.isServiceEnabled(context)) {
@@ -268,19 +328,11 @@ fun ProfileScreen(
             return
         }
         a11yOn = true
-        // 真实流程需要先授权账单文件夹：没授权就弹系统文件夹选择器，选完自动继续
-        if (!mock && prefs.getString("bill_tree_uri", null).isNullOrBlank()) {
-            pendingFolderFlowSource = source
-            try {
-                folderAuthPicker.launch(null)
-            } catch (_: Exception) {
-                pendingFolderFlowSource = null
-                resultMsg = tr("打不开系统文件夹选择器，请到下方「账单文件导入与备份（备用）」里先授权文件夹，再回来重试。")
-            }
+        // 真实流程：下载目录自动识别 或 已授权账单文件夹，满足任意一个就能自动导入；都没有就先引导开启
+        if (!mock && !BillAutoDiscovery.hasAccess(context) && prefs.getString("bill_tree_uri", null).isNullOrBlank()) {
+            showDiskGuide = true
             return
         }
-        // 关键：在轻记还是前台时，直接由 Activity 打开目标 App。
-        // 澎湃 OS 会拦截后台服务拉起其他 App（后台弹出界面），这样就不会出现「点了没反应」。
         var prelaunch: String? = null
         try {
             if (mock) {
@@ -296,7 +348,7 @@ fun ProfileScreen(
                     }
                 } else {
                     val label = if (source == "alipay") "支付宝" else "微信"
-                    resultMsg = tr("没有检测到$label，请先安装并登录后再试。")
+                    resultMsg = tr("没有检测到%s，请先安装并登录后再试。").replace("%s", label)
                     return
                 }
             }
@@ -309,34 +361,124 @@ fun ProfileScreen(
         }
     }
 
-    LaunchedEffect(pendingStartSource) {
-        val s = pendingStartSource ?: return@LaunchedEffect
-        pendingStartSource = null
-        beginAutoScan(mock = false, source = s)
-    }
-
     val backupCreate = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri: Uri? ->
         val json = pendingExportJson
+        val name = pendingExportName
+        pendingExportJson = null
         if (uri != null && json != null) {
-            try {
-                context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) }
-                resultMsg = tr("备份已导出成功")
-            } catch (e: Exception) {
-                resultMsg = tr("导出失败：${e.message ?: tr("无法写入文件")}")
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) } }.isSuccess
+                }
+                resultMsg = if (ok) tr("备份已导出成功：%s").replace("%s", name) else tr("导出失败：无法写入文件")
             }
         }
-        pendingExportJson = null
+    }
+
+    fun shareBackup(json: String, name: String) {
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(context.cacheDir, "backups").apply { mkdirs() }
+                    val f = File(dir, name)
+                    f.writeText(json)
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                }.getOrNull()
+            }
+            if (uri == null) {
+                resultMsg = tr("分享失败：无法创建备份文件")
+                return@launch
+            }
+            try {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "application/json"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, name)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(send, tr("分享账本备份")))
+            } catch (e: Exception) {
+                resultMsg = tr("分享失败：${e.message ?: tr("没有可用的分享应用")}")
+            }
+        }
+    }
+
+    fun startExport(share: Boolean) {
+        val pwd = exportPassword
+        val err = when {
+            pwd.isNotEmpty() && pwd.length < 4 -> tr("备份密码至少 4 位")
+            pwd != exportPwd2 -> tr("两次输入的密码不一致")
+            else -> null
+        }
+        if (err != null) {
+            exportError = err
+            return
+        }
+        val name = "轻记备份-${SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())}.json"
+        showExportDialog = false
+        vm.exportBackup(pwd) { json ->
+            if (share) {
+                shareBackup(json, name)
+            } else {
+                pendingExportJson = json
+                pendingExportName = name
+                backupCreate.launch(name)
+            }
+        }
     }
 
     val backupOpen = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            val text = try {
-                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() } ?: ""
-            } catch (_: Exception) {
-                ""
+            scope.launch {
+                val (name, text) = withContext(Dispatchers.IO) {
+                    val n = queryDisplayName(context, uri)
+                    val t = try {
+                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                    } catch (_: Exception) {
+                        ""
+                    }
+                    n to t
+                }
+                if (text.isBlank()) {
+                    resultMsg = tr("读取备份文件失败")
+                } else if (!BackupCodec.looksLikeBackup(text)) {
+                    resultMsg = tr("这不是轻记的备份文件（需要「导出备份」生成的 .json 文件）")
+                } else {
+                    restorePassword = ""
+                    restoreError = null
+                    restoreCandidate = IncomingBackup(name, text)
+                }
             }
-            if (text.isBlank()) resultMsg = tr("读取备份文件失败") else vm.importBackup(text) { msg -> resultMsg = msg }
         }
+    }
+
+    fun doRestore(cand: IncomingBackup, pwd: String) {
+        restoreBusy = true
+        restoreError = null
+        vm.importBackup(cand.text, pwd) { msg, ok ->
+            restoreBusy = false
+            if (ok) {
+                restoreCandidate = null
+                restorePassword = ""
+                restoreError = null
+                resultMsg = msg
+            } else {
+                restoreError = msg
+                if (cand.text.isNotBlank() && !BackupCodec.isEncrypted(cand.text)) resultMsg = msg
+            }
+        }
+    }
+
+    val themeText = when (themeMode) {
+        1 -> tr("浅色")
+        2 -> tr("深色")
+        else -> tr("跟随系统")
+    }
+    val payStatusText = when {
+        !a11yOn -> tr("未开无障碍")
+        !payWatchEnabled -> tr("已暂停")
+        payState.listening -> tr("监听中")
+        else -> tr("等待连接")
     }
 
     Column(
@@ -347,14 +489,17 @@ fun ProfileScreen(
             .padding(top = 8.dp, bottom = 100.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(tr("我的"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text(tr("我的"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("${tr("轻记")} v$appVersionName", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
 
-        // 预算
+        // 1. 本月预算（紧凑）
         SectionCard {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(tr("本月预算"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(2.dp))
                     Text(
                         if (budget > 0) centsToYuan(budget) else tr("还没设置"),
                         style = MaterialTheme.typography.bodyMedium,
@@ -365,182 +510,75 @@ fun ProfileScreen(
             }
         }
 
-        // 效率工具
+        // 2. 导出与备份（v1.17 新：跨手机共用账本）
         SectionCard {
-            Text(tr("效率工具"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(tr("导出与备份"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(tr("🧩 分类管理"), modifier = Modifier.weight(1f))
-                TextButton(onClick = { showCategories = true }) { Text(tr("管理")) }
-            }
-            HorizontalDivider()
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(tr("⚡ 常用模板"), modifier = Modifier.weight(1f))
-                TextButton(onClick = { showTemplates = true }) { Text(tr("管理")) }
-            }
-            HorizontalDivider()
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(tr("📱 桌面小组件"))
-                    Text(
-                        tr("长按桌面空白处 → 小部件 → 轻记"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
-        // 自动记账
-        SectionCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(tr("付款后提醒记账"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        tr("检测到微信 / 支付宝 / 淘宝 / 京东 / 拼多多 / 美团等付款成功，弹出通知（澎湃岛 / 悬浮横幅）让你选「记一笔」或「不记」。点「记一笔」才会保存，不点不会偷偷记；锁屏只显示脱敏文案，不显示金额和商户"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(
-                    checked = autoRecord,
-                    onCheckedChange = { checked ->
-                        autoRecord = checked
-                        prefs.edit().putBoolean("auto_record", checked).apply()
-                    },
-                )
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (listenerOn) tr("✅ 通知使用权已开启") else tr("⚠️ 还没开启通知使用权"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (listenerOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
-                    modifier = Modifier.weight(1f),
-                )
-                OutlinedButton(onClick = {
-                    try {
-                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
-                    } catch (_: Exception) {
-                        resultMsg = tr("这台手机找不到通知使用权设置，请到 设置 → 通知 → 通知使用权 里手动打开「轻记」")
-                    }
-                }) { Text(if (listenerOn) tr("查看") else tr("去开启")) }
-            }
-        }
-
-// 无障碍下载并导入账单（v1.15：多窗口 + 锚点校验 + 手势兜底，走真实「右上角更多」路径）
-        SectionCard {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(tr("无障碍下载并导入账单"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        tr("开启无障碍后，轻记自动打开微信 / 支付宝：若停在聊天页会先按「返回」回到首页（绝不点聊天内容），再按白名单逐页导航（微信：我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账；支付宝：我的 → 账单 → 右上角更多 → 开具交易流水证明 → 用于个人对账）。每一步都校验页面锚点，点不动时用手势兜底，遇到身份验证 / 邮箱 / 密码 / 申请按钮立即停手；后续由你自己完成，轻记只监听已授权文件夹里的新账单文件并自动解析、分类去重、导入。"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = if (a11yOn) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
-                ) {
-                    Text(
-                        if (a11yOn) tr("已开启") else tr("未开启"),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (a11yOn) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
             Text(
-                tr("v1.16：微信新版会屏蔽无障碍节点，改用本机离线 OCR 认页面文字并逐页点白名单；自动把账单时间设为「自定义时间」：结束=当天、开始=去年今天（正好一年），每次按当天重新计算；截图只在内存识别，不保存、不上传。"),
+                tr("把全部流水、分类、模板和预算打包成一个备份文件；发到另一台手机后用轻记打开即可合并，自动去重、分类对齐。可选密码加密。"),
                 style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Spacer(Modifier.height(6.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(tr("🛡 下载并导入，五条硬规矩"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        tr("① 启动时若停在聊天页，只按系统「返回」回首页（最多 5 次），绝不点聊天文字 / 头像 / 输入框；\n") +
-                            tr("② 只点白名单导航：我 / 我的 / 服务 / 钱包 / 账单 / 更多 / 下载账单 / 常见问题 / 开具交易流水证明 / 用于个人对账；每一步核对页面锚点，点不动才用手势兜底；\n") +
-                            tr("③ 绝不点「申请」、下一步、支付、转账、确认、密码、验证码、开通、设置等按钮，不输入一个字；页面出现身份验证 / 邮箱 / 输入框 / 密码立即停手；\n") +
-                            tr("④ 到「用于个人对账」后的页面只监听你授权文件夹里的新账单文件，解析入库、自动分类去重；\n") +
-                            tr("⑤ 随时能停：通知栏和这里都能一键停止，15 分钟没等到文件自动结束。"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (a11yOn) tr("✅ 无障碍服务已开启") else tr("⚠️ 还没开启无障碍服务"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (a11yOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = {
+                        exportPassword = ""
+                        exportPwd2 = ""
+                        exportError = null
+                        showExportDialog = true
+                    },
                     modifier = Modifier.weight(1f),
-                )
-                OutlinedButton(onClick = { if (a11yOn) openA11ySettings() else showA11yGuide = true }) { Text(if (a11yOn) tr("查看") else tr("去开启")) }
-            }
-            if (!a11yOn) {
-                Text(
-                    tr("点「去开启」只会跳到系统的无障碍列表，由你自己打开「轻记 · 下载并导入账单」；轻记不会替你改任何开关。"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TextButton(onClick = { showA11yGuide = true }) {
-                    Text(tr("开关是灰色的 / 打不开？点我看澎湃 OS 开启步骤"))
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    if (billFolderAuthorized) tr("✅ 已授权账单文件夹") else tr("⚠️ 还没授权账单文件夹"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = if (billFolderAuthorized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                ) { Text(tr("导出备份")) }
+                OutlinedButton(
+                    onClick = { backupOpen.launch(arrayOf("application/json", "text/plain", "*/*")) },
                     modifier = Modifier.weight(1f),
-                )
-                OutlinedButton(onClick = {
-                    pendingFolderFlowSource = null
-                    folderAuthPicker.launch(null)
-                }) { Text(if (billFolderAuthorized) tr("更换文件夹") else tr("去授权")) }
+                ) { Text(tr("从备份恢复")) }
             }
+        }
+
+        // 3. 账单自动导入（主功能保持显眼，但把长说明收进「导入设置与安全规则」）
+        SectionCard {
+            Text(tr("账单自动导入"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(4.dp))
             Text(
-                tr("建议在手机「下载」里新建「轻记账单」文件夹并授权给它；轻记只读取这个文件夹里你放进去的账单文件。"),
+                tr("微信 / 支付宝账单：自动导航到下载页并设好近一年日期；下载完成后自动识别新账单、归档并导入，不用手动挪文件。"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(8.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                StatusChip(a11yOn, if (a11yOn) tr("无障碍已开") else tr("无障碍未开"))
+                StatusChip(diskAccess, if (diskAccess) tr("下载目录自动识别已开") else tr("下载目录自动识别未开"))
+                if (billFolderAuthorized) StatusChip(true, tr("账单文件夹已授权"))
+            }
+            if (!diskAccess) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("免手动移动：自动识别下载的账单"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                tr("开启后只扫描「下载 / 文档」里的账单文件，识别到就自动导入并复制到「轻记账单」。" ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { showDiskGuide = true }) { Text(tr("开启")) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(10.dp))
             if (scanState.running) {
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                 Spacer(Modifier.height(8.dp))
-                Text(
-                    scanState.stage.ifBlank { tr("下载并导入中…") },
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (scanState.actions.isNotEmpty()) {
-                    Spacer(Modifier.height(4.dp))
-                    Text(tr("正在执行："), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    scanState.actions.takeLast(8).forEach { a ->
-                        Text("· $a", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
+                Text(scanState.stage.ifBlank { tr("下载并导入中…") }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
                     onClick = { AutoBillAccessibilityService.requestStop() },
@@ -556,7 +594,7 @@ fun ProfileScreen(
                         } else showA11yGuide = true
                     },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text(tr("微信：一键下载并导入账单")) }
+                ) { Text(tr("微信：下载并导入账单")) }
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(
                     onClick = {
@@ -566,374 +604,72 @@ fun ProfileScreen(
                         } else showA11yGuide = true
                     },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text(tr("支付宝：一键下载并导入账单")) }
-                Spacer(Modifier.height(6.dp))
-                OutlinedButton(
-                    onClick = { if (a11yOn) beginAutoScan(mock = true) else showA11yGuide = true },
-                    modifier = Modifier.fillMaxWidth(),
-                ) { Text(tr("🧪 先演练：从模拟聊天页回首页并下载账单")) }
-                Text(
-                    tr("演练只打开轻记自带的模拟页（先故意停在聊天页），完整模拟真机路径：返回首页 → 我 → 服务 → 钱包 → 账单 → 右上角「更多」（故意只能用手指点）→ 独立弹层窗口里的「下载账单」→「用于个人对账」→ 时间页，再点「模拟下载账单文件」自动解析导入，校验后自动清掉演练记录，不会污染真实账本。"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                ) { Text(tr("支付宝：下载并导入账单")) }
             }
-            if (shownScanMsg.isNotBlank()) {
+            if (shownScanMsg.isNotBlank() && !scanState.running) {
                 Spacer(Modifier.height(8.dp))
                 Surface(
                     color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Text(tr("上次导入结果"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                        Text(shownScanMsg, style = MaterialTheme.typography.bodySmall)
-                        if (scanState.actions.isNotEmpty()) {
-                            Spacer(Modifier.height(2.dp))
-                            Text(tr("操作记录（只做了这些）："), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            scanState.actions.takeLast(14).forEach { a ->
-                                Text("· $a", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
+                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(tr("上次导入结果"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { showScanResult = true }) { Text(tr("详情")) }
                         }
-                        TextButton(onClick = { copyScanDiagnostic() }) {
-                            Text(tr("复制诊断信息（排查失败用）"))
-                        }
+                        Text(
+                            shownScanMsg,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 3,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                 }
             }
-        }
-
-        // 付款后自动识别（v1.7）
-        SectionCard {
-            val payChipOk = a11yOn && payWatchEnabled && payState.listening
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(tr("付款后自动识别（支付成功页）"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        tr("付完款后，轻记只读当前「支付成功 / 账单详情」页上的文字，识别金额和商户，立刻在屏幕底部弹出确认卡（同时发通知 / 澎湃岛）。点「记一笔」才会打开记账面板，点保存才入库；不点不记。"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = when {
-                        payChipOk -> MaterialTheme.colorScheme.primaryContainer
-                        payWatchEnabled && a11yOn -> MaterialTheme.colorScheme.secondaryContainer
-                        else -> MaterialTheme.colorScheme.surfaceVariant
-                    },
-                ) {
-                    Text(
-                        when {
-                            !a11yOn -> tr("未开无障碍")
-                            !payWatchEnabled -> tr("已暂停")
-                            payState.listening -> tr("🟢 监听中")
-                            else -> tr("等待连接")
-                        },
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (payChipOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-            if (!a11yOn) {
-                Spacer(Modifier.height(8.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        tr("⚠️ 需要先在系统无障碍列表里开启「轻记 · 下载并导入账单」"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedButton(onClick = { showA11yGuide = true }) { Text(tr("去开启")) }
-                }
-                Text(
-                    tr("点「去开启」只会跳到系统无障碍列表，由你自己打开；轻记不会替你改任何开关。"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            PaySwitchRow(
-                title = tr("付款后自动识别总开关"),
-                subtitle = tr("关闭后完全不读支付页面，常驻通知也一起收起"),
-                checked = payWatchEnabled,
-            ) { checked ->
-                payWatchEnabled = checked
-                savePayPref("pay_watch_enabled", checked)
-            }
-            HorizontalDivider()
-            PaySwitchRow(
-                title = tr("支付宝"),
-                subtitle = tr("识别支付成功页与账单详情页（大字号金额在「交易成功」上方也能读）"),
-                checked = payWatchAlipay,
-            ) { checked ->
-                payWatchAlipay = checked
-                savePayPref("pay_watch_alipay", checked)
-            }
-            HorizontalDivider()
-            PaySwitchRow(
-                title = tr("微信"),
-                subtitle = tr("微信 8.0.81 起限制第三方无障碍读取账单 / 成功页，读不到时会提示改用账单文件导入（不做任何绕过）"),
-                checked = payWatchWechat,
-            ) { checked ->
-                payWatchWechat = checked
-                savePayPref("pay_watch_wechat", checked)
-            }
-            HorizontalDivider()
-            PaySwitchRow(
-                title = tr("也识别账单详情页（补录）"),
-                subtitle = tr("只补录 24 小时内的新账单；账本里已有同金额记录时静默跳过，不打扰"),
-                checked = payWatchDetail,
-            ) { checked ->
-                payWatchDetail = checked
-                savePayPref("pay_watch_detail", checked)
-            }
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(tr("识别状态"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        when {
-                            !a11yOn -> tr("⚪ 还没开启无障碍服务：先在系统无障碍列表里打开「轻记 · 下载并导入账单」")
-                            !payWatchEnabled -> tr("⚪ 已暂停：打开总开关后恢复只读识别")
-                            payState.listening -> tr("🟢 正在监听：付完款看到支付成功页或账单详情页就会弹确认卡")
-                            else -> tr("🟡 开关已开，等待系统连接无障碍服务…")
-                        },
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    if (payState.lastHeadline.isNotBlank()) {
-                        Spacer(Modifier.height(2.dp))
-                        Text(tr("上次识别：${payState.lastHeadline}"), style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
-                        if (payState.lastAction.isNotBlank()) {
-                            Text(payState.lastAction, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-            if (payState.wechatBlank) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    tr("⚠️ 微信当前版本可能限制了第三方无障碍读取（连续读到空白页面）。这不是轻记故障，也不会去绕过：微信账单请用下方「账单文件导入」，或直接手动记一笔。"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-            val mockPayCount = records.count { it.source == "mockpay" }
-            Spacer(Modifier.height(8.dp))
-            OutlinedButton(
-                onClick = {
-                    when {
-                        !a11yOn -> openA11ySettings()
-                        !payWatchEnabled -> resultMsg = tr("请先打开上面的「付款后自动识别总开关」，再点演练。")
-                        else -> try {
-                            context.startActivity(Intent(context, MockPayActivity::class.java))
-                        } catch (_: Exception) {
-                            resultMsg = tr("打不开演练页，请从「我的」页重试。")
-                        }
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(tr("🧪 演练：打开模拟支付宝支付成功页")) }
-            if (mockPayCount > 0) {
-                TextButton(onClick = {
-                    vm.deleteBySource("mockpay") { n -> resultMsg = tr("已清理 $n 笔演练记录（不会动你的真实账本）") }
-                }) { Text(tr("清理 $mockPayCount 笔演练记录")) }
-            }
-            Text(
-                tr("演练只打开轻记自带的假页面（3 组假金额 / 商户），不会产生任何真实扣款，也不碰真实微信 / 支付宝；由此产生的记录来源是「演练支付」，可随时一键清理。"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(tr("🛡 只读识别的安全边界"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        tr("① 只读屏幕文字：付款识别全程零点击、零输入、不返回、不切页；\n") +
-                            tr("② 检测到「请输入支付密码 / 确认支付 / 立即支付 / 付款码」等页面立即放弃，绝不打扰付款；\n") +
-                            tr("③ 微信聊天 / 朋友圈 / 通讯录等页面连文字都不读，其他 App 的事件一律忽略；\n") +
-                            tr("④ 同一页面 10 分钟内不重复提醒，120 秒内同金额不重复弹卡；\n") +
-                            tr("⑤ 只改轻记自己的开关，不改系统 / 微信 / 支付宝任何设置；通知栏常驻通知可一键「暂停」。"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-
-        // 账单导入与备份
-        SectionCard {
-            Text(tr("账单文件导入与备份（备用）"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
-            Text(
-                tr("微信：我 → 服务 → 钱包 → 账单 → 右上角 … → 下载账单 → 用于个人对账\n") +
-                    tr("支付宝：我的 → 账单 → 右上角 … → 开具交易流水证明 → 用于个人对账\n") +
-                    tr("京东：我的 → 我的钱包 → 我的账单 → 右上角 … → 导出账单\n") +
-                    tr("淘宝 / 天猫 / 拼多多：电脑端「已买到的宝贝 / 我的订单」→ 导出订单（xlsx / csv）"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(4.dp))
-            Text(
-                tr("微信、支付宝发来的是带密码的压缩包，先解压出里面的 csv / xlsx。在手机「下载」里新建一个文件夹（如「轻记账单」），把账单都放进去，再点一键导入——系统不允许直接选「下载」根目录，选这个子文件夹就行。"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(10.dp))
-            Button(
-                onClick = { startAutoImport() },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(tr("从文件夹批量导入账单文件（备用）")) }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    tr("首次使用会请你选一次存放账单的文件夹，之后点一下就自动导入"),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = {
-                    prefs.edit().remove("bill_tree_uri").apply()
-                    folderPicker.launch(null)
-                }) { Text(tr("更换文件夹")) }
-            }
-            Spacer(Modifier.height(4.dp))
-            OutlinedButton(
-                onClick = { billPicker.launch(arrayOf("*/*")) },
-                modifier = Modifier.fillMaxWidth(),
-            ) { Text(tr("选择单个账单文件导入（csv / xlsx / zip）")) }
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = {
-                        vm.exportBackup { json ->
-                            pendingExportJson = json
-                            backupCreate.launch(tr("轻记备份-${LocalDate.now()}.json"))
-                        }
-                    },
-                    modifier = Modifier.weight(1f),
-                ) { Text(tr("导出备份")) }
-                OutlinedButton(
-                    onClick = { backupOpen.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                    modifier = Modifier.weight(1f),
-                ) { Text(tr("从备份恢复")) }
+            TextButton(onClick = { showImportSettings = true }) {
+                Text(tr("导入设置与安全规则（文件夹 / 单个文件 / 演练 / 诊断）"))
             }
         }
 
-        // 外观
+        // 4. 常用设置（其余功能统一收进二级弹窗，主页面保持简洁）
         SectionCard {
-            Text(tr("外观"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(selected = themeMode == 0, onClick = { onThemeModeChange(0) }, label = { Text(tr("跟随系统")) })
-                FilterChip(selected = themeMode == 1, onClick = { onThemeModeChange(1) }, label = { Text(tr("浅色")) })
-                FilterChip(selected = themeMode == 2, onClick = { onThemeModeChange(2) }, label = { Text(tr("深色")) })
-            }
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(tr("动态取色"), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        tr("Material You：跟随壁纸颜色（Android 12+）"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Switch(checked = dynamicColor, onCheckedChange = onDynamicColorChange)
-            }
-        }
-
-        // 语言（v1.11：简体中文 / 繁體中文 / English / 한국어 / 日本語 / Русский / Français）
-        SectionCard {
-            Text(tr("语言"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                tr("选择应用显示语言，立即生效"),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            Spacer(Modifier.height(8.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                AppLanguage.entries.forEach { lang ->
-                    FilterChip(
-                        selected = Lang.current == lang,
-                        onClick = {
-                            if (Lang.current != lang) {
-                                Lang.set(context, lang)
-                                (context as? android.app.Activity)?.recreate()
-                            }
-                        },
-                        label = { Text("${lang.badge}  ${lang.nativeName}") },
-                    )
-                }
-            }
-        }
-
-        // 隐私与安全中心（v1.7）
-        SectionCard {
-            Text(tr("隐私与安全中心"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(8.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(tr("🛡 防截屏 / 防录屏保护"), style = MaterialTheme.typography.bodyLarge)
-                    Text(
-                        tr("开启后：最近任务不显示账目缩略图、阻挡悬浮窗盖住轻记、Android 14+ 其他非读屏无障碍服务读不到轻记界面；读屏软件（TalkBack）不受影响，个别系统截屏提示受限属正常。默认开。"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Spacer(Modifier.width(8.dp))
-                Switch(checked = secureScreen, onCheckedChange = onSecureScreenChange)
-            }
-            Spacer(Modifier.height(8.dp))
+            Text(tr("常用设置"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            CompactRow(tr("分类管理"), tr("当前 %s 个分类").replace("%s", categories.size.toString()), onClick = { showCategories = true })
             HorizontalDivider()
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                    Text(tr("🔒 本地加密与最小权限"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        tr("· 商户名、备注、模板备注：用 Android Keystore 的 AES-256-GCM 加密后存储（密钥不可导出，旧数据首次启动自动迁移）；\n") +
-                            tr("· 已禁用系统云备份与换机迁移（allowBackup=false + dataExtractionRules），账本不会被同步上云；\n") +
-                            tr("· 默认离线：只有「检测更新 / 自动检查更新」时才访问 GitHub 更新源并下载 APK（校验 SHA-256），不携带账号、设备标识或账本内容；无账号、无第三方 SDK；通知锁屏只显示脱敏文案；\n") +
-                            tr("· 未设置应用锁（打开即用）；\n") +
-                            tr("· 金额、时间、分类仍明文存在本机数据库，方便排序与统计；导出的备份文件是明文 JSON，请妥善保管。"),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            CompactRow(tr("常用模板"), tr("当前 %s 个模板").replace("%s", templates.size.toString()), onClick = { showTemplates = true })
+            HorizontalDivider()
+            CompactRow(tr("外观与语言"), "$themeText · ${Lang.current.nativeName}", onClick = { showAppearance = true })
+            HorizontalDivider()
+            CompactRow(tr("付款后自动识别"), payStatusText, onClick = { showPayDialog = true })
+            HorizontalDivider()
+            CompactRow(
+                tr("隐私与安全"),
+                if (secureScreen) tr("防截屏已开启 · 本地加密 · 无云备份") else tr("防截屏已关闭 · 本地加密 · 无云备份"),
+                onClick = { showPrivacy = true },
+            )
         }
 
-        // 检测更新（v1.10）
+        // 5. 检测更新
         UpdateCheckCard()
 
-        // 关于
+        // 6. 关于
         SectionCard {
             Text(tr("关于轻记"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
             Text(
-                tr("v$appVersionName · 记账数据只存在本机，无账号\n") +
-                    tr("更新源：github.com/${com.zhaoyao.lightledger.data.UpdateClient.REPO_OWNER}/${com.zhaoyao.lightledger.data.UpdateClient.REPO_NAME}\n") +
-                    tr("适配 Redmi K70E / 澎湃OS 4（Android 17）"),
+                "v$appVersionName · " + tr("记账数据只存在本机，无账号") + "\n" +
+                    
+                    tr("更新源：") + "github.com/${com.zhaoyao.lightledger.data.UpdateClient.REPO_OWNER}/${com.zhaoyao.lightledger.data.UpdateClient.REPO_NAME}\n" +
+                    tr("仅实测 Redmi K70E / 澎湃OS 4（Android 17），其他 Android 8+ 机型未逐一实测，并非只支持这一部手机"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
     }
 
+    // ------------------------------------------------------------ 预算 / 分类 / 模板
     if (showBudget) {
         BudgetDialog(
             initialCents = budget,
@@ -962,19 +698,472 @@ fun ProfileScreen(
             onDelete = { id -> vm.deleteTemplate(id) },
         )
     }
+
+    // ------------------------------------------------------------ 导出备份
+    if (showExportDialog) {
+        Dialog(onDismissRequest = { showExportDialog = false }) {
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(18.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(tr("导出账本备份"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        tr("备份包含全部流水、分类、模板和预算。发到另一台手机后，用轻记打开或点「从备份恢复」即可合并，重复流水自动跳过。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = exportPassword,
+                        onValueChange = { exportPassword = it.take(64); exportError = null },
+                        label = { Text(tr("备份密码（可选）")) },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (exportPassword.isNotEmpty()) {
+                        OutlinedTextField(
+                            value = exportPwd2,
+                            onValueChange = { exportPwd2 = it.take(64); exportError = null },
+                            label = { Text(tr("再输一次备份密码")) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    Text(
+                        tr("留空：普通 JSON（拿到文件就能查看）；填写至少 4 位：AES-256-GCM 加密，另一台手机必须输入同一密码才能恢复。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    exportError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { startExport(false) }, modifier = Modifier.weight(1f)) { Text(tr("保存到文件")) }
+                        Button(onClick = { startExport(true) }, modifier = Modifier.weight(1f)) { Text(tr("分享给其他手机")) }
+                    }
+                    TextButton(onClick = { showExportDialog = false }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(tr("取消")) }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ 从备份恢复（文件选择 / 外部打开 / 密码）
+    restoreCandidate?.let { cand ->
+        val encrypted = remember(cand) { BackupCodec.isEncrypted(cand.text) }
+        if (encrypted) {
+            AlertDialog(
+                onDismissRequest = {
+                    if (!restoreBusy) {
+                        restoreCandidate = null
+                        restorePassword = ""
+                        restoreError = null
+                    }
+                },
+                title = { Text(tr("输入备份密码")) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(tr("「%s」是加密备份，请输入导出时设置的密码。").replace("%s", cand.name), style = MaterialTheme.typography.bodySmall)
+                        OutlinedTextField(
+                            value = restorePassword,
+                            onValueChange = { restorePassword = it; restoreError = null },
+                            label = { Text(tr("备份密码")) },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        restoreError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                        if (restoreBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = !restoreBusy && restorePassword.isNotEmpty(),
+                        onClick = { doRestore(cand, restorePassword) },
+                    ) { Text(tr("解密并恢复")) }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !restoreBusy,
+                        onClick = {
+                            restoreCandidate = null
+                            restorePassword = ""
+                            restoreError = null
+                        },
+                    ) { Text(tr("取消")) }
+                },
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { if (!restoreBusy) restoreCandidate = null },
+                title = { Text(tr("从备份恢复？")) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            tr("将把「%s」合并到当前账本：新增流水自动去重、分类按名称对齐、模板不重复、预算按月份覆盖；恢复前还会在本机自动留一份当前账本快照。").replace("%s", cand.name),
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                        restoreError?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                        if (restoreBusy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                },
+                confirmButton = {
+                    TextButton(enabled = !restoreBusy, onClick = { doRestore(cand, "") }) { Text(tr("确认恢复")) }
+                },
+                dismissButton = {
+                    TextButton(
+                        enabled = !restoreBusy,
+                        onClick = {
+                            restoreCandidate = null
+                            restoreError = null
+                        },
+                    ) { Text(tr("取消")) }
+                },
+            )
+        }
+    }
+
+    // ------------------------------------------------------------ 外观与语言
+    if (showAppearance) {
+        Dialog(onDismissRequest = { showAppearance = false }) {
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(18.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(tr("外观与语言"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(tr("主题"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        FilterChip(selected = themeMode == 0, onClick = { onThemeModeChange(0) }, label = { Text(tr("跟随系统")) })
+                        FilterChip(selected = themeMode == 1, onClick = { onThemeModeChange(1) }, label = { Text(tr("浅色")) })
+                        FilterChip(selected = themeMode == 2, onClick = { onThemeModeChange(2) }, label = { Text(tr("深色")) })
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("动态取色"), style = MaterialTheme.typography.bodyLarge)
+                            Text(tr("Material You：跟随壁纸颜色（Android 12+）"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = dynamicColor, onCheckedChange = onDynamicColorChange)
+                    }
+                    HorizontalDivider()
+                    Text(tr("语言"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(tr("选择应用显示语言，立即生效"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        AppLanguage.entries.forEach { lang ->
+                            FilterChip(
+                                selected = Lang.current == lang,
+                                onClick = {
+                                    if (Lang.current != lang) {
+                                        Lang.set(context, lang)
+                                        (context as? android.app.Activity)?.recreate()
+                                    }
+                                },
+                                label = { Text("${lang.badge}  ${lang.nativeName}") },
+                            )
+                        }
+                    }
+                    TextButton(onClick = { showAppearance = false }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(tr("关闭")) }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ 付款后自动识别
+    if (showPayDialog) {
+        val mockPayCount = records.count { it.source == "mockpay" }
+        Dialog(onDismissRequest = { showPayDialog = false }) {
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(18.dp).heightIn(max = 640.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(tr("付款后自动识别"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        tr("付完款后，轻记只读当前「支付成功 / 账单详情」页上的文字，识别金额和商户，在屏幕底部弹出确认卡（同时发通知 / 澎湃岛）。点「记一笔」才会打开记账面板，点保存才入库；不点不记。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (!a11yOn) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(tr("⚠️ 需要先在系统无障碍里开启「轻记 · 下载并导入账单」"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error, modifier = Modifier.weight(1f))
+                            OutlinedButton(onClick = { showPayDialog = false; showA11yGuide = true }) { Text(tr("去开启")) }
+                        }
+                    }
+                    PaySwitchRow(tr("付款后自动识别总开关"), tr("关闭后完全不读支付页面，常驻通知也一起收起"), payWatchEnabled) { checked ->
+                        payWatchEnabled = checked
+                        savePayPref("pay_watch_enabled", checked)
+                    }
+                    HorizontalDivider()
+                    PaySwitchRow(tr("支付宝"), tr("识别支付成功页与账单详情页"), payWatchAlipay) { checked ->
+                        payWatchAlipay = checked
+                        savePayPref("pay_watch_alipay", checked)
+                    }
+                    HorizontalDivider()
+                    PaySwitchRow(tr("微信"), tr("微信新版限制第三方无障碍读取账单页时会给提示，不做任何绕过"), payWatchWechat) { checked ->
+                        payWatchWechat = checked
+                        savePayPref("pay_watch_wechat", checked)
+                    }
+                    HorizontalDivider()
+                    PaySwitchRow(tr("也识别账单详情页（补录）"), tr("只补录 24 小时内的新账单；已有同金额记录时静默跳过"), payWatchDetail) { checked ->
+                        payWatchDetail = checked
+                        savePayPref("pay_watch_detail", checked)
+                    }
+                    Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), shape = RoundedCornerShape(12.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(tr("识别状态"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                when {
+                                    !a11yOn -> tr("⚪ 还没开启无障碍服务")
+                                    !payWatchEnabled -> tr("⚪ 已暂停：打开总开关后恢复只读识别")
+                                    payState.listening -> tr("🟢 正在监听：付完款看到支付成功页或账单详情页就会弹确认卡")
+                                    else -> tr("🟡 开关已开，等待系统连接无障碍服务…")
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                            if (payState.lastHeadline.isNotBlank()) {
+                                Text(tr("上次识别：") + payState.lastHeadline, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                    }
+                    if (payState.wechatBlank) {
+                        Text(
+                            tr("⚠️ 微信当前版本可能限制了第三方无障碍读取（连续读到空白页面）。这不是轻记故障，也不会去绕过：微信账单请用上面的「微信：下载并导入账单」。"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            when {
+                                !a11yOn -> openA11ySettings()
+                                !payWatchEnabled -> resultMsg = tr("请先打开「付款后自动识别总开关」，再点演练。")
+                                else -> try {
+                                    context.startActivity(Intent(context, MockPayActivity::class.java))
+                                } catch (_: Exception) {
+                                    resultMsg = tr("打不开演练页，请从「我的」页重试。")
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(tr("🧪 演练：打开模拟支付宝支付成功页")) }
+                    if (mockPayCount > 0) {
+                        TextButton(onClick = {
+                            vm.deleteBySource("mockpay") { n -> resultMsg = tr("已清理 %s 笔演练记录（不会动你的真实账本）").replace("%s", n.toString()) }
+                        }) { Text(tr("清理 %s 笔演练记录").replace("%s", mockPayCount.toString())) }
+                    }
+                    Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), shape = RoundedCornerShape(12.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(tr("🛡 只读识别的安全边界"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                tr("① 只读屏幕文字：付款识别全程零点击、零输入、不返回、不切页；\n") +
+                                    tr("② 检测到「请输入支付密码 / 确认支付 / 立即支付 / 付款码」等页面立即放弃，绝不打扰付款；\n") +
+                                    tr("③ 微信聊天 / 朋友圈 / 通讯录等页面连文字都不读，其他 App 的事件一律忽略；\n") +
+                                    tr("④ 同一页面 10 分钟内不重复提醒，120 秒内同金额不重复弹卡；\n") +
+                                    tr("⑤ 只改轻记自己的开关，不改系统 / 微信 / 支付宝任何设置。"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Text(
+                        tr("演练只打开轻记自带的假页面（3 组假金额 / 商户），不会产生任何真实扣款，也不碰真实微信 / 支付宝；演练记录可一键清理。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    TextButton(onClick = { showPayDialog = false }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(tr("关闭")) }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ 隐私与安全
+    if (showPrivacy) {
+        Dialog(onDismissRequest = { showPrivacy = false }) {
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(18.dp).heightIn(max = 640.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(tr("隐私与安全"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("🛡 防截屏 / 防录屏保护"), style = MaterialTheme.typography.bodyLarge)
+                            Text(
+                                tr("开启后：最近任务不显示账目缩略图、阻挡悬浮窗盖住轻记、Android 14+ 其他非读屏无障碍服务读不到轻记界面；读屏软件（TalkBack）不受影响，个别系统截屏提示受限属正常。默认开。"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Switch(checked = secureScreen, onCheckedChange = onSecureScreenChange)
+                    }
+                    HorizontalDivider()
+                    Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), shape = RoundedCornerShape(12.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(tr("🔒 本地加密与最小权限"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                tr("· 商户名、备注、模板备注：Keystore 包裹的 AES-256-GCM 信封加密（v1.17 起批量加解密不再逐字段调用 Keystore，旧数据首次启动后台自动迁移）；\n") +
+                                    tr("· 已禁用系统云备份与换机迁移（allowBackup=false + dataExtractionRules），账本不会被同步上云；\n") +
+                                    tr("· 默认离线：只有「检测更新 / 自动检查更新」时才访问 GitHub 更新源并下载 APK（校验 SHA-256），不携带账号、设备标识或账本内容；无账号、无第三方 SDK；通知锁屏只显示脱敏文案；\n") +
+                                    tr("· 未设置应用锁（打开即用）；\n") +
+                                    tr("· 金额、时间、分类仍明文存在本机数据库，方便排序与统计；导出备份可选密码加密（PBKDF2 + AES-256-GCM），不填密码的普通 JSON 为明文，请妥善保管。"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    TextButton(onClick = { showPrivacy = false }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(tr("关闭")) }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ 上次导入结果详情
+    if (showScanResult && shownScanMsg.isNotBlank()) {
+        AlertDialog(
+            onDismissRequest = { showScanResult = false },
+            title = { Text(tr("上次导入结果")) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(shownScanMsg, style = MaterialTheme.typography.bodySmall)
+                    if (scanState.actions.isNotEmpty()) {
+                        Text(tr("操作记录（只做了这些）："), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        scanState.actions.takeLast(30).forEach { a ->
+                            Text("· $a", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { copyScanDiagnostic() }) { Text(tr("复制诊断信息")) } },
+            dismissButton = { TextButton(onClick = { showScanResult = false }) { Text(tr("关闭")) } },
+        )
+    }
+
+    // ------------------------------------------------------------ 导入设置与安全规则
+    if (showImportSettings) {
+        Dialog(onDismissRequest = { showImportSettings = false }) {
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(18.dp).heightIn(max = 660.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(tr("导入设置与安全规则"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+
+                    Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), shape = RoundedCornerShape(12.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text(tr("权限与文件夹"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (a11yOn) tr("✅ 无障碍服务已开启") else tr("⚠️ 无障碍服务未开启"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (a11yOn) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedButton(onClick = { if (a11yOn) openA11ySettings() else { showImportSettings = false; showA11yGuide = true } }) {
+                                    Text(if (a11yOn) tr("查看") else tr("去开启"))
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (diskAccess) tr("✅ 下载目录自动识别已开启（免手动移动）") else tr("⚠️ 下载目录自动识别未开启"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (diskAccess) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedButton(onClick = { if (diskAccess) openAutoDiscoverySettings() else { showImportSettings = false; showDiskGuide = true } }) {
+                                    Text(if (diskAccess) tr("查看") else tr("去开启"))
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    if (billFolderAuthorized) tr("✅ 已授权备用账单文件夹") else tr("⚪ 未授权备用账单文件夹（可选）"),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = if (billFolderAuthorized) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                OutlinedButton(onClick = { folderAuthPicker.launch(null) }) {
+                                    Text(if (billFolderAuthorized) tr("更换") else tr("授权"))
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            showImportSettings = false
+                            if (a11yOn) beginAutoScan(mock = true) else showA11yGuide = true
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { Text(tr("🧪 演练：从模拟聊天页回首页并下载账单")) }
+
+                    HorizontalDivider()
+                    Text(tr("备用导入方式"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    OutlinedButton(onClick = { startAutoImport() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(tr("从文件夹批量导入账单文件（备用）"))
+                    }
+                    OutlinedButton(onClick = { billPicker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(tr("选择单个账单文件导入（csv / xlsx / zip / 备份）"))
+                    }
+                    Text(
+                        tr("支持微信 / 支付宝 / 京东账单（csv、xlsx、zip）和淘宝 / 天猫 / 拼多多订单导出（xlsx、csv）。微信、支付宝发来的是带密码的压缩包，请先解压出 csv / xlsx；下载目录自动识别会直接发现并导入，不需要手动移动。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    HorizontalDivider()
+                    Text(tr("v1.17：下载期间自动发现并导入"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(
+                        tr("1. 微信：我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账；支付宝：我的 → 账单 → 右上角更多 → 开具交易流水证明 → 用于个人对账。\n") +
+                            tr("2. 微信新版会屏蔽无障碍节点，改用本机离线 OCR 认页面文字并逐页点白名单；截图只在内存识别，不保存、不上传。\n") +
+                            tr("3. 自动把账单时间设为「自定义时间」：结束 = 当天，开始 = 去年今天（正好一年），每次按当天重新计算。\n") +
+                            tr("4. 到「用于个人对账」后的时间页即停手：下一步、邮箱、身份验证全部由你自己完成。\n") +
+                            tr("5. 等待期间同时监听手机「下载 / 文档」目录（需开启自动识别）和已授权文件夹：只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB），稳定写入后自动解析、去重、分类入库，并复制一份到「下载 / 轻记账单」或已授权文件夹。\n") +
+                            tr("6. 以后每次下载新账单都会重复同样的流程，不用再授权；15 分钟没等到文件才自动结束，随时可停止。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+
+                    Surface(color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f), shape = RoundedCornerShape(12.dp)) {
+                        Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                            Text(tr("🛡 下载并导入，五条硬规矩"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                tr("① 启动时若停在聊天页，只按系统「返回」回首页（最多 5 次），绝不点聊天文字 / 头像 / 输入框；\n") +
+                                    tr("② 只点白名单导航：我 / 我的 / 服务 / 钱包 / 账单 / 更多 / 下载账单 / 常见问题 / 开具交易流水证明 / 用于个人对账；每一步核对页面锚点，点不动才用手势兜底；\n") +
+                                    tr("③ 绝不点「申请」、下一步、支付、转账、确认、密码、验证码、开通、设置等按钮，不输入一个字；页面出现身份验证 / 邮箱 / 输入框 / 密码立即停手；\n") +
+                                    tr("④ 到「用于个人对账」后只把时间设为近一年（结束=今天、开始=去年今天），不碰下一步 / 邮箱 / 身份验证；\n") +
+                                    tr("⑤ 随时能停：通知栏和这里都能一键停止；下载完成后的新账单自动识别、归档、入库；不碰付款、转账，不改任何系统或第三方 App 设置。"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    Text(
+                        tr("隐私说明：自动识别只扫描 Download / Documents 与常见下载子目录里文件名匹配「账单 / 微信 / 支付宝 / 订单 / 导出」的 csv / xlsx / zip，不遍历相册、聊天记录或其他应用私有目录，不保存截图、不上传文件；「所有文件访问权限」由你在系统设置里手动开启，可随时收回。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { copyScanDiagnostic() }, modifier = Modifier.weight(1f)) { Text(tr("复制诊断信息")) }
+                        Button(onClick = { showImportSettings = false }, modifier = Modifier.weight(1f)) { Text(tr("关闭")) }
+                    }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ 开启无障碍引导
     if (showA11yGuide) {
         AlertDialog(
             onDismissRequest = { showA11yGuide = false },
             title = { Text(tr("开启无障碍服务（澎湃 OS 4 / 小米）")) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
                         tr("1. 打开「无障碍」：设置 → 更多设置 → 无障碍 → 无障碍功能，找到「轻记 · 下载并导入账单」并打开。\n") +
                             tr("2. 列表里没有 / 开关是灰色 / 打开又自动弹回：这是 Android 13+ 对侧载安装 App 的「受限设置」保护，不是轻记故障。点下面「打开应用信息」→ 右上角 ⋮（或「更多」）→ 允许受限设置，再回来打开无障碍。\n") +
-                            tr("3. 回到轻记「我的」页，看到「✅ 无障碍服务已开启」后再点「微信 / 支付宝：一键下载并导入账单」。\n") +
+                            tr("3. 回到轻记「我的」，看到「无障碍已开」后再点「微信 / 支付宝：下载并导入账单」。\n") +
                             tr("4. 若系统弹「轻记将查看屏幕内容」之类提示，选允许 / 继续。\n") +
-                            tr("5. 若微信 / 支付宝能打开但没被自动操作，可在 应用信息 → 权限 里允许轻记「后台弹出界面」（可选）。\n") +
-                            tr("6. 轻记只负责按白名单把页面带到「用于个人对账」用途页并自动导入授权文件夹里的账单文件；支付宝只选中用途卡片、绝不点「申请」，微信的下一步 / 时间 / 邮箱、身份验证、解压密码全部由你自己完成，轻记不碰、不输入、不读取。"),
+                            tr("5. 若想在下载完成后自动识别账单，再到「我的 → 账单自动导入」点「开启自动识别」，在系统设置里允许轻记读取下载目录（只扫描账单文件）。\n") +
+                            tr("6. 轻记只负责白名单导航并等待新账单文件；下一步、邮箱、身份验证、解压密码全部由你自己完成，轻记不碰、不输入、不读取。"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
@@ -994,22 +1183,56 @@ fun ProfileScreen(
             dismissButton = { TextButton(onClick = { showA11yGuide = false }) { Text(tr("知道了")) } },
         )
     }
+
+    // ------------------------------------------------------------ 开启下载目录自动识别引导
+    if (showDiskGuide) {
+        AlertDialog(
+            onDismissRequest = { showDiskGuide = false },
+            title = { Text(tr("开启自动识别下载的账单")) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text(
+                        tr("开启后，轻记在「下载并导入账单」等待期间只扫描手机「下载 / 文档」里新出现的账单文件（csv / xlsx / zip，≤15MB），识别到就自动导入，并复制一份到「下载 / 轻记账单」文件夹，不用你手动移动。\n\n") +
+                            tr("· 只按文件名匹配「账单 / 微信 / 支付宝 / 订单 / 导出」等关键词，不读相册、聊天记录或其他应用数据；\n") +
+                            tr("· 不自动改任何系统设置；权限随时可以在系统设置里收回；\n") +
+                            tr("· 不填写邮箱 / 密码 / 验证码，不点下一步，不碰付款转账。"),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(
+                        tr("点下面的按钮只会跳到系统设置页，由你自己打开「所有文件访问权限」（或「文件和媒体」里的允许管理所有文件）。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    showDiskGuide = false
+                    openAutoDiscoverySettings()
+                }) { Text(tr("去系统设置开启")) }
+            },
+            dismissButton = { TextButton(onClick = { showDiskGuide = false }) { Text(tr("先不用")) } },
+        )
+    }
+
+    // ------------------------------------------------------------ 开始下载并导入确认
     if (showScanConfirm) {
         AlertDialog(
             onDismissRequest = { showScanConfirm = false },
             title = { Text(tr("开始下载并导入？")) },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(tr("接下来轻记会："), fontWeight = FontWeight.SemiBold)
                     Text(
                         tr("1. 打开微信 / 支付宝：若停在聊天页，只用系统「返回」回到首页（最多 5 次，绝不点聊天内容）；\n") +
                             tr("2. 只点白名单导航并逐页校验锚点：微信「我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账」，支付宝「我的 → 账单 → 右上角更多 → 开具交易流水证明 → 用于个人对账」（只选中用途卡片，绝不点「申请」）；点不动时自动改用手势点击兜底；\n") +
-                            tr("3. 到「用于个人对账」后的页面立即停手：微信的时间选择 / 邮箱 / 身份验证，支付宝的「申请」、支付密码、时间范围、邮箱，全部由你自己完成；官方邮件里的加密压缩包由你自己解压；\n") +
-                            tr("4. 把解压出的 csv / xlsx / zip 放进已授权文件夹，轻记自动发现新文件 → 解析 → 自动分类、去重 → 写入账本。"),
+                            tr("3. 微信时间页自动设为「自定义时间」：结束 = 当天、开始 = 去年今天（正好一年），每次按当天重新计算；之后立即停手：下一步、邮箱、身份验证、解压密码全部由你自己完成；\n") +
+                            tr("4. 等待期间自动识别手机「下载 / 文档」和已授权文件夹里的新账单：解析 → 分类去重 → 写入账本，并复制一份到「轻记账单」文件夹，不用手动移动。"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
-                        tr("不会做的：不读取聊天内容、不逐屏扫描、不输入任何文字、不点「申请」/ 下一步 / 支付 / 转账 / 确认 / 密码 / 验证码 / 设置等按钮；页面出现身份验证、邮箱、支付密码、输入框会立刻停手；不改任何设置，不碰邮箱。中途可在通知栏或这里点「停止」。"),
+                        tr("不会做的：不读取聊天内容、不逐屏扫描、不输入任何文字、不点「申请」/ 下一步 / 支付 / 转账 / 确认 / 密码 / 验证码 / 设置等按钮；页面出现身份验证、邮箱、支付密码、输入框会立刻停手；不改任何设置，不碰邮箱、不碰付款。中途可在通知栏或这里点「停止」。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold,
@@ -1020,6 +1243,7 @@ fun ProfileScreen(
             dismissButton = { TextButton(onClick = { showScanConfirm = false }) { Text(tr("取消")) } },
         )
     }
+
     resultMsg?.let { msg ->
         AlertDialog(
             onDismissRequest = { resultMsg = null },
@@ -1027,6 +1251,35 @@ fun ProfileScreen(
             text = { Text(msg) },
             confirmButton = { TextButton(onClick = { resultMsg = null }) { Text(tr("知道了")) } },
         )
+    }
+}
+
+@Composable
+private fun StatusChip(ok: Boolean, text: String) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = if (ok) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
+    ) {
+        Text(
+            text,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            style = MaterialTheme.typography.labelSmall,
+            color = if (ok) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer,
+        )
+    }
+}
+
+@Composable
+private fun CompactRow(title: String, subtitle: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge)
+            Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -1050,7 +1303,7 @@ private fun BudgetDialog(initialCents: Long, monthLabel: String, onDismiss: () -
     var text by remember { mutableStateOf(if (initialCents > 0) centsToPlain(initialCents) else "") }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(tr("${monthLabel}预算")) },
+        title = { Text(tr("本月预算")) },
         text = {
             Column {
                 OutlinedTextField(

@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- v1.10 检测更新：仅用于访问 GitHub 更新源与下载新版 APK，不上传任何账本数据 -->
@@ -7,6 +8,17 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- 防悬浮窗遮挡 / 点按劫持：开启防截屏保护时用 Window.setHideOverlayWindows 挡住盖在轻记上面的悬浮窗 -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
+    <!-- v1.17：只在「下载并导入账单」期间扫描 Download / Documents 里新出现的账单文件（csv/xlsx/zip），
+         必须由用户在系统设置里手动开启「所有文件访问权限」；轻记不会自动改任何开关，也不读取相册/聊天记录 -->
+    <uses-permission
+        android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
+        tools:ignore="ScopedStorage" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="29" />
 
     <!-- 只查询微信、支付宝的启动入口（用于自动打开账单页）；不查询、不读取其他任何 App -->
     <queries>
@@ -46,6 +58,9 @@
                 <data android:mimeType="application/zip" />
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/octet-stream" />
+                <!-- v1.17：从文件管理 / 微信里直接打开轻记备份文件（.json）恢复账本 -->
+                <data android:mimeType="application/json" />
+                <data android:mimeType="text/plain" />
                 <data android:scheme="content" />
                 <data android:scheme="file" />
             </intent-filter>
