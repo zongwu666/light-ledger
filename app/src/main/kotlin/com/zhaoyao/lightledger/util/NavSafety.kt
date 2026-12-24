@@ -41,6 +41,18 @@ object NavSafety {
         "电子邮箱", "邮箱地址", "解压密码", "解压码", "刷脸", "人脸识别", "人脸验证",
     )
 
+    /**
+     * v1.18：支付宝「开具交易流水证明 → 用于个人对账」自己的后续按钮。
+     * 只在支付宝该流程里、且页面满足前置条件（非密码/邮箱/输入框页）时才允许，不影响其他页面。
+     * 「申请」只提交免费的流水证明申请；「下一步」只从时间范围页进入填邮箱页，轻记到邮箱输入页即停手。
+     */
+    val ALIPAY_STATEMENT_LABELS: Set<String> = setOf(
+        "申请", "下一步", "自定义", "全部交易", "确定", "取消",
+        "开始日期", "结束日期", "开始时间", "结束时间", "近一年", "最近一年",
+    )
+
+    fun isAlipayStatementLabel(label: String): Boolean = label in ALIPAY_STATEMENT_LABELS
+
     fun isAllowedLabel(label: String): Boolean =
         label in ALLOWED_NAV_LABELS && FORBIDDEN_WORDS.none { label.contains(it) }
 

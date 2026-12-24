@@ -91,6 +91,15 @@
             </intent-filter>
         </receiver>
 
+        <!-- v1.18：自动记账通知上的「撤销」按钮 -->
+        <receiver
+            android:name=".service.AutoRecordActionReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.zhaoyao.lightledger.action.UNDO_AUTO_RECORD" />
+            </intent-filter>
+        </receiver>
+
         <service
             android:name=".service.PayNotificationListener"
             android:exported="true"

@@ -12,8 +12,11 @@ import com.zhaoyao.lightledger.data.LedgerRepository
 import com.zhaoyao.lightledger.data.Template
 import com.zhaoyao.lightledger.data.TxRecord
 import com.zhaoyao.lightledger.data.TYPE_EXPENSE
+import com.zhaoyao.lightledger.util.BillAutoDiscovery
 import com.zhaoyao.lightledger.util.BillImporter
 import com.zhaoyao.lightledger.util.BillScanner
+import com.zhaoyao.lightledger.util.BillVault
+import com.zhaoyao.lightledger.util.MergeSummary
 import com.zhaoyao.lightledger.util.Notifier
 import com.zhaoyao.lightledger.util.QuickAddPrefill
 import com.zhaoyao.lightledger.util.centsToYuan
@@ -144,9 +147,84 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                             sb.append(tr("· ${f.name} → 无法识别：${e.message ?: tr("格式不匹配")}\n"))
                         }
                     }
+                    // v1.18：批量导入后顺手合并成一个账单并删除旧文件（无写权限时自动保留原文件）
+                    val (sum, mergedRecs) = try {
+                        BillVault.consolidate(getApplication(), treeUri, repo.categories.value, deleteSources = true)
+                    } catch (_: Throwable) {
+                        MergeSummary() to emptyList()
+                    }
+                    if (mergedRecs.isNotEmpty()) {
+                        val (ins2, dup2) = repo.addRecordsBulk(mergedRecs)
+                        totalInserted += ins2
+                        totalDup += dup2
+                    }
+                    if (sum.mergedWritten) {
+                        val line = tr("自动合并：{files} 份账单 → 轻记合并账单.csv，去重后 {records} 笔，删除旧账单 {del} 个，释放 {freed}").fill(
+                            "files" to sum.filesMerged.toString(),
+                            "records" to sum.mergedRecords.toString(),
+                            "del" to sum.deletedFiles.toString(),
+                            "freed" to formatBytes(sum.freedBytes),
+                        )
+                        sb.append("· ").append(line).append("\n")
+                        if (sum.keptFiles.isNotEmpty()) {
+                            sb.append("· ").append(tr("保留未合并文件：{names}").fill("names" to sum.keptFiles.take(4).joinToString("、")))
+                                .append(if (sum.keptFiles.size > 4) "…" else "").append("\n")
+                        }
+                    } else if (files.size > 1) {
+                        sb.append("· ").append(tr("暂时无法合并（文件夹没有写入/删除权限），原账单已保留；可到系统设置重新授权文件夹或开启自动识别。")).append("\n")
+                    }
                     tr("扫描到 ${files.size} 个账单文件：共新增 $totalInserted 笔，跳过重复 $totalDup 笔\n\n${sb.toString().trimEnd()}")
                 } catch (e: Exception) {
                     tr("扫描文件夹失败：${e.message ?: tr("没有读取权限，请在下方点「更换扫描文件夹」重新授权")}")
+                }
+            }
+            onDone(msg)
+        }
+    }
+
+    /**
+     * v1.18：一键「自动导入并合并账单」——扫描下载目录 / 轻记账单 / 已授权文件夹里的所有账单，
+     * 去重导入后合并成一份「轻记合并账单.csv」，删除旧的重复账单文件，只留新的合并账单。
+     */
+    fun autoImportAndMerge(onDone: (String) -> Unit) {
+        viewModelScope.launch {
+            val msg = withContext(Dispatchers.IO) {
+                try {
+                    val app = getApplication<Application>()
+                    val prefs = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
+                    val tree = prefs.getString("bill_tree_uri", null)?.let { Uri.parse(it) }
+                    val disk = runCatching { BillAutoDiscovery.hasAccess(app) }.getOrDefault(false)
+                    if (!disk && tree == null) {
+                        return@withContext tr("还没有开启「自动识别下载的账单」，也没有授权账单文件夹。请先在上面开启自动识别（系统设置里允许所有文件访问），或授权一个账单文件夹后再点自动导入。")
+                    }
+                    val (sum, records) = BillVault.consolidate(app, tree, repo.categories.value, deleteSources = true)
+                    if (records.isEmpty()) {
+                        return@withContext tr("没有找到可合并的账单文件。\n\n轻记只识别文件名含「账单 / 订单 / 导出 / 微信 / 支付宝 / 淘宝 / 京东 / 拼多多」等关键词的 csv / xlsx / zip（≤15MB），其他文件不会动。")
+                    }
+                    val (ins, dup) = repo.addRecordsBulk(records)
+                    val sb = StringBuilder()
+                    if (sum.mergedWritten) {
+                        sb.append(tr("已自动导入并合并：{files} 份账单合并成一份「轻记合并账单.csv」，去重后共 {records} 笔（本次新增 {ins} 笔，跳过重复 {dup} 笔）；删除旧账单 {del} 个，释放 {freed}。")
+                            .fill(
+                                "files" to sum.filesMerged.toString(),
+                                "records" to sum.mergedRecords.toString(),
+                                "ins" to ins.toString(),
+                                "dup" to dup.toString(),
+                                "del" to sum.deletedFiles.toString(),
+                                "freed" to formatBytes(sum.freedBytes),
+                            ))
+                        sb.append("\n").append(tr("合并后的账单保存在已授权账单文件夹/轻记合并账单.csv（未授权则保存在「下载/轻记账单」），只保留这一份。"))
+                    } else {
+                        sb.append(tr("已识别 {records} 笔账单，但合并账单写入失败，原账单已保留。请开启自动识别或重新授权可写的账单文件夹后再试。")
+                            .fill("records" to sum.mergedRecords.toString()))
+                    }
+                    if (sum.keptFiles.isNotEmpty()) {
+                        sb.append("\n").append(tr("保留未合并文件：{names}（无法识别或没有删除权限）")
+                            .fill("names" to (sum.keptFiles.take(5).joinToString("、") + if (sum.keptFiles.size > 5) "…" else "")))
+                    }
+                    sb.toString()
+                } catch (e: Throwable) {
+                    tr("自动导入并合并失败：{err}").fill("err" to (e.message ?: tr("未知错误")))
                 }
             }
             onDone(msg)
@@ -204,4 +282,16 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
             Notifier.notifyBudget(getApplication(), if (over) tr("预算超支了") else tr("本月预算已用完"), text)
         }
     }
+}
+
+private fun String.fill(vararg pairs: Pair<String, String>): String {
+    var out = this
+    for ((k, v) in pairs) out = out.replace("{$k}", v)
+    return out
+}
+
+private fun formatBytes(bytes: Long): String = when {
+    bytes <= 0L -> "0 KB"
+    bytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    else -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)
 }
