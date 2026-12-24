@@ -412,4 +412,5 @@ private fun frChunk3(): Map<String, String> = mapOf(
     "🧊 3D 立体" to "🧊 Vue 3D",
     "🧪 先演练：用内置模拟账单页试一遍" to "🧪 Essai : tester avec la page de relevé fictive intégrée",
     "🧾 每日小票：出纸口 + 热敏打印动效 + 小票时光机" to "🧾 Ticket du jour : sortie papier, animation d'impression thermique et machine à remonter les tickets",
+    "v1.16：微信新版会屏蔽无障碍节点，改用本机离线 OCR 认页面文字并逐页点白名单；自动把账单时间设为「自定义时间」：结束=当天、开始=去年今天（正好一年），每次按当天重新计算；截图只在内存识别，不保存、不上传。" to "v1.16 : les nouvelles versions de WeChat bloquent les nœuds d'accessibilité ; LightLedger lit donc le texte à l'écran par OCR hors ligne et ne touche que les libellés autorisés. La période est réglée automatiquement sur « Personnalisée » : fin = aujourd'hui, début = le même jour l'an dernier (exactement un an), recalculée à chaque exécution. Les captures sont traitées uniquement en mémoire, jamais enregistrées ni envoyées.",
 )

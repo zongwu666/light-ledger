@@ -11,6 +11,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
@@ -49,6 +50,7 @@ import com.zhaoyao.lightledger.util.Notifier
 import com.zhaoyao.lightledger.util.NavSafety
 import com.zhaoyao.lightledger.util.ParsedBill
 import com.zhaoyao.lightledger.util.PayPageParser
+import com.zhaoyao.lightledger.util.ScreenOcr
 import com.zhaoyao.lightledger.util.QuickAddPrefill
 import com.zhaoyao.lightledger.util.centsToYuan
 import java.time.format.DateTimeFormatter
@@ -66,8 +68,11 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.coroutines.resume
 
 /** 「自动扫描账单」的实时进度，我的页直接订阅它显示 */
 data class AutoScanState(
@@ -1064,7 +1069,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         val repo = app.repository
         val cats: List<Category> = repo.categories.value
         actions.clear()
-        addAction("开始「下载并导入账单」（v1.15：多窗口 + 锚点校验 + 手势兜底，不读聊天/账单列表）")
+        addAction("开始「下载并导入账单」（v1.16：本机离线 OCR 导航 + 自动选近一年日期，不读聊天/账单列表）")
 
         // 先记录已授权文件夹里现有的账单文件，稍后只处理授权之后“新出现/新修改”的文件
         val treeUri = prefs.getString("bill_tree_uri", null)?.let { runCatching { Uri.parse(it) }.getOrNull() }
@@ -1095,6 +1100,10 @@ class AutoBillAccessibilityService : AccessibilityService() {
             notes.add("无法启动${target.label}（被系统拦截或未安装）")
         } else {
             awaitUiSettled(pkg, 320, 2200)
+            // 微信新版本会屏蔽无障碍节点树（读到的窗口为空）；此时改用本机离线 OCR 识别导航文字，仍只点白名单
+            if (target.source == "wechat" && !hasReadableA11yTree(pkg)) {
+                return runWechatVisualFlow(target, treeUri, baseline, cats, repo, notes)
+            }
             if (ensureMainPage(target)) {
                 addAction("已在${target.label}首页（检测到底部标签栏）")
             } else {
@@ -1123,6 +1132,646 @@ class AutoBillAccessibilityService : AccessibilityService() {
         }
 
         return finishNavigation(target, mock, treeUri, baseline, cats, repo, notes, landed = true)
+    }
+
+    // ------------------------------------------------ v1.16 微信可视化导航（本机离线 OCR，不保存/上传截图）
+
+    private fun hasReadableA11yTree(pkg: String): Boolean {
+        return try {
+            safeRoots(pkg).any { it.childCount > 0 }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun normOcr(s: String): String = s.replace(Regex("\\s+"), "")
+
+    /** OCR 常把图标 / 箭头识别成文字前后的「|」「>」等符号，比较标签时去掉首尾非文字数字符号 */
+    private fun ocrToken(s: String): String = normOcr(s).trim { !it.isLetterOrDigit() }
+
+    /** 只在当前前台确实是目标 App 时读取窗口包名，不读取其他应用内容 */
+    private fun isPkgForeground(pkg: String): Boolean {
+        try {
+            val active = rootInActiveWindow
+            if (active != null && active.packageName == pkg) return true
+        } catch (_: Throwable) {
+        }
+        try {
+            val w = windows?.firstOrNull { it.isActive }
+            if (w?.root?.packageName == pkg) return true
+        } catch (_: Throwable) {
+        }
+        return false
+    }
+
+    /** 截图 + 本机离线 OCR；仅当目标 App 在前台时执行，图片只在内存中使用，不落盘、不上传 */
+    private suspend fun visualSnapshot(pkg: String): List<ScreenOcr.Line>? {
+        if (stopRequested || !currentCoroutineContext().isActive) return null
+        if (!isPkgForeground(pkg)) return null
+        val bmp = captureScreenBitmap() ?: return null
+        try {
+            if (!isPkgForeground(pkg)) return null
+            return ScreenOcr.recognize(bmp)
+        } catch (_: Throwable) {
+            return null
+        } finally {
+            try { bmp.recycle() } catch (_: Throwable) {}
+        }
+    }
+
+    /** 截图 + OCR，并在短暂转场/截图失败时重试几秒（页面刚切换时前台判断/截图可能瞬时为空） */
+    private suspend fun visualSnapshotWait(pkg: String, timeoutMs: Long = 3200): List<ScreenOcr.Line>? {
+        val end = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < end) {
+            if (stopRequested || !currentCoroutineContext().isActive) return null
+            val s = visualSnapshot(pkg)
+            if (s != null && s.isNotEmpty()) return s
+            delay(220)
+        }
+        return null
+    }
+
+    private fun isWechatHomeLines(lines: List<ScreenOcr.Line>): Boolean {
+        val h = screenBounds().height()
+        val bottomTexts = lines.filter { it.rect.centerY() >= h * 0.84f }.map { ocrToken(it.text) }
+        val hasMe = bottomTexts.any { it == "我" }
+        val hints = listOf("微信", "通讯录", "发现").count { hint -> bottomTexts.any { it == hint } }
+        // 「我 / 通讯录 / 发现」页也有底部标签栏，必须同时看到顶部标题「微信」才算微信首页
+        val topWechat = lines.any { ocrToken(it.text) == "微信" && it.rect.centerY() < h * 0.13f }
+        return hasMe && hints >= 2 && topWechat
+    }
+
+    private fun bottomTabLine(lines: List<ScreenOcr.Line>, label: String): ScreenOcr.Line? {
+        val h = screenBounds().height()
+        return lines.filter { it.rect.centerY() >= h * 0.84f && ocrToken(it.text) == label }
+            .minByOrNull { it.rect.width().toLong() * it.rect.height().toLong() }
+    }
+
+    private suspend fun ensureWechatHomeVisual(pkg: String, notes: ArrayList<String>): Boolean {
+        for (attempt in 0..8) {
+            if (stopRequested || !currentCoroutineContext().isActive) return false
+            if (!isPkgForeground(pkg)) {
+                addAction("微信不在前台 → 轻记重新打开微信")
+                bringPkgToFront(pkg, false)
+                delay(650)
+            }
+            val lines = visualSnapshot(pkg)
+            if (lines != null) {
+                if (isWechatHomeLines(lines)) {
+                    addAction("OCR 识别到微信首页（顶部「微信」+ 底部 微信 / 通讯录 / 发现 / 我）")
+                    return true
+                }
+                // 「我 / 通讯录 / 发现」页也有底部标签栏：直接点底部白名单「微信」标签回首页（不碰聊天列表）
+                val wxTab = bottomTabLine(lines, "微信")
+                if (wxTab != null) {
+                    val cx = wxTab.rect.exactCenterX()
+                    val cy = wxTab.rect.exactCenterY()
+                    if (tapAndWait(cx, cy)) {
+                        addAction("OCR 识别到底部「微信」标签 → 点击回到微信首页（不使用返回键退出微信）")
+                        delay(650)
+                        continue
+                    }
+                }
+            }
+            if (attempt >= 6) break
+            addAction("OCR 未识别到微信首页 → 只按系统返回键（第 ${attempt + 1} 次，不点任何内容）")
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            delay(700)
+        }
+        return false
+    }
+
+    private suspend fun visualWaitAnchors(
+        pkg: String,
+        anchors: List<String>,
+        timeoutMs: Long,
+        minMatches: Int = 1,
+    ): Boolean {
+        val end = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < end) {
+            if (stopRequested || !currentCoroutineContext().isActive) return false
+            val lines = visualSnapshot(pkg)
+            if (lines != null) {
+                val norm = lines.map { normOcr(it.text) }
+                val hits = anchors.count { a -> norm.any { it.contains(normOcr(a)) } }
+                if (hits >= minMatches) return true
+            }
+            delay(260)
+        }
+        return false
+    }
+
+    /**
+     * OCR 找到白名单文字 → 校验当前页与安全词 → 点击 → 等下一页锚点。
+     * longLabel=true 用于「下载账单」「用于个人对账」等长文案（允许少量 OCR 误差/前后缀）。
+     */
+    private suspend fun visualTapLabel(
+        pkg: String,
+        label: String,
+        expectAnchors: List<String>,
+        waitMs: Long = 4200,
+        requireAnchors: List<String>? = null,
+        attempts: Int = 3,
+        longLabel: Boolean = false,
+        region: ((Rect, Int, Int) -> Boolean)? = null,
+        minAnchorMatches: Int = 1,
+    ): Boolean {
+        if (!NavSafety.isAllowedLabel(label)) return false
+        val W = screenBounds().width()
+        val H = screenBounds().height()
+        val nLabel = normOcr(label)
+        for (attempt in 0 until attempts) {
+            if (stopRequested || !currentCoroutineContext().isActive) return false
+            val lines = visualSnapshot(pkg)
+            if (lines == null) {
+                delay(320)
+                continue
+            }
+            val norms = lines.map { normOcr(it.text) }
+            if (NavSafety.hasCredentialWords(norms)) {
+                navRefusedForSafety = true
+                navSafetyReason = "OCR 检测到身份验证 / 邮箱 / 密码页面"
+                addAction("OCR 检测到身份验证 / 邮箱 / 密码页面，立即停止自动点击")
+                return false
+            }
+            if (requireAnchors != null && requireAnchors.none { a -> norms.any { it.contains(normOcr(a)) } }) {
+                delay(320)
+                continue
+            }
+            val cand = lines.filter { l ->
+                val t = ocrToken(l.text)
+                val matched = if (longLabel) (t == nLabel || (t.contains(nLabel) && t.length <= nLabel.length + 4)) else t == nLabel
+                matched && (region == null || region(l.rect, W, H))
+            }.minByOrNull { it.rect.width().toLong() * it.rect.height().toLong() }
+            if (cand == null) {
+                delay(320)
+                continue
+            }
+            val cx = cand.rect.exactCenterX()
+            val cy = cand.rect.exactCenterY()
+            if (cx !in 0f..W.toFloat() || cy !in 0f..H.toFloat()) continue
+            if (!tapAndWait(cx, cy)) {
+                delay(320)
+                continue
+            }
+            addAction("OCR 点击「$label」（文字位置 ${cx.toInt()},${cy.toInt()}）")
+            delay(280)
+            if (visualWaitAnchors(pkg, expectAnchors, waitMs, minAnchorMatches)) {
+                addAction("OCR 已校验「$label」后的页面文字变化")
+                return true
+            }
+            delay(200)
+        }
+        return false
+    }
+
+    private suspend fun navigateWechatBillPageVisual(pkg: String, notes: ArrayList<String>): Boolean {
+        suspend fun stage(s: String) {
+            _state.value = _state.value.copy(stage = s)
+            postScanNotification(s)
+        }
+        // 1) 底部 Tab「我」
+        stage("OCR：正在找底部「我」…")
+        if (!visualTapLabel(
+                pkg, "我", expectAnchors = listOf("服务", "朋友圈", "收藏"), waitMs = 4200,
+                region = { r, _, h -> r.centerY() >= h * 0.84f }, minAnchorMatches = 2,
+            )
+        ) {
+            notes.add("OCR 没找到 / 没点动微信底部「我」：已停手，请自己回到微信首页后重试（没有乱点其他内容）。")
+            return false
+        }
+        // 2) 我 → 服务
+        stage("OCR：正在找「服务」…")
+        if (!visualTapLabel(
+                pkg, "服务", expectAnchors = listOf("钱包", "收付款"), waitMs = 4200,
+                requireAnchors = listOf("服务"), region = { r, _, h -> r.centerY().toFloat() in (h * 0.10f)..(h * 0.80f) },
+                minAnchorMatches = 1,
+            )
+        ) {
+            notes.add("OCR 没找到 / 没点动「服务」：已停手，请自己点到「钱包 → 账单」，轻记会继续等待新账单文件。")
+            return false
+        }
+        // 3) 服务 → 钱包
+        stage("OCR：正在找「钱包」…")
+        if (!visualTapLabel(
+                pkg, "钱包", expectAnchors = listOf("零钱", "零钱通", "银行卡"), waitMs = 4200,
+                requireAnchors = listOf("钱包"), region = { r, _, h -> r.centerY().toFloat() in (h * 0.10f)..(h * 0.80f) },
+                minAnchorMatches = 2,
+            )
+        ) {
+            notes.add("OCR 没找到 / 没点动「钱包」：已停手，请自己点到「账单」，轻记会继续等待新账单文件。")
+            return false
+        }
+        // 4) 钱包 → 账单
+        stage("OCR：正在找「账单」…")
+        if (!visualTapLabel(
+                pkg, "账单", expectAnchors = listOf("全部账单", "筛选", "统计", "搜索"), waitMs = 4200,
+                requireAnchors = listOf("钱包", "零钱", "零钱通"), minAnchorMatches = 1,
+            )
+        ) {
+            notes.add("OCR 没找到 / 没点动「账单」：已停手，请自己点开账单页右上角「··· → 下载账单」。")
+            return false
+        }
+        // 等账单页首屏渲染稳定（避免刚跳转还是白屏/加载中）
+        if (!visualWaitAnchors(pkg, listOf("筛选", "统计"), 3600, minMatches = 1)) {
+            notes.add("OCR 点开了「账单」但页面一直没加载出内容：已停手，请自己点右上角「··· → 下载账单」。")
+            return false
+        }
+        // 5) 账单页右上角「更多」：先确认账单页锚点，再点右上角图标
+        stage("OCR：已到账单页，正在点右上角「更多」…")
+        if (!visualTapWechatMore(pkg)) {
+            notes.add("OCR 没能点开账单页右上角「更多」：已停手，请自己点「··· → 下载账单 → 用于个人对账」。")
+            return false
+        }
+        // 6) 底部菜单 → 下载账单
+        stage("OCR：正在点菜单里的「下载账单」…")
+        if (!visualTapLabel(
+                pkg, "下载账单", expectAnchors = WECHAT_PURPOSE_ANCHORS, waitMs = 4200,
+                longLabel = true, region = { r, _, h -> r.centerY().toFloat() in (h * 0.25f)..(h * 0.98f) },
+            )
+        ) {
+            notes.add("OCR 没识别到 / 没点动菜单里的「下载账单」：已停手，请自己点「下载账单」后继续。")
+            return false
+        }
+        return true
+    }
+
+    private suspend fun visualTapWechatMore(pkg: String): Boolean {
+        val W = screenBounds().width()
+        val H = screenBounds().height()
+        var lines: List<ScreenOcr.Line>? = null
+        var title: ScreenOcr.Line? = null
+        val billAnchors = listOf("筛选", "统计", "全部账单", "搜索")
+        val waitEnd = SystemClock.uptimeMillis() + 5600
+        while (SystemClock.uptimeMillis() < waitEnd) {
+            if (stopRequested || !currentCoroutineContext().isActive) return false
+            val snap = visualSnapshot(pkg)
+            if (snap != null) {
+                val norms = snap.map { normOcr(it.text) }
+                if (NavSafety.hasCredentialWords(norms)) {
+                    navRefusedForSafety = true
+                    navSafetyReason = "OCR 检测到身份验证 / 邮箱 / 密码页面"
+                    addAction("OCR 检测到身份验证 / 邮箱 / 密码页面，立即停止自动点击")
+                    return false
+                }
+                val onBill = billAnchors.count { a -> norms.any { it.contains(normOcr(a)) } } >= 2
+                val t = snap.filter { ocrToken(it.text) == "账单" && it.rect.centerY() < H * 0.16f }
+                    .minByOrNull { it.rect.width().toLong() * it.rect.height().toLong() }
+                if (onBill && t != null) {
+                    lines = snap
+                    title = t
+                    break
+                }
+            }
+            delay(350)
+        }
+        val pageLines = lines ?: return false
+        val titleLine = title ?: return false
+        val x = W * 0.918f
+        val y = titleLine.rect.exactCenterY()
+        if (y > H * 0.14f || x < W * 0.82f) return false
+        if (!tapAndWait(x, y)) return false
+        addAction("OCR 已确认账单页 → 点击右上角「更多」图标（${x.toInt()},${y.toInt()}）")
+        delay(320)
+        if (visualWaitAnchors(pkg, WECHAT_MENU_ANCHORS, 3600)) {
+            addAction("OCR 已校验「更多」菜单弹出（识别到下载账单 / 客服中心等）")
+            return true
+        }
+        return false
+    }
+
+    private suspend fun selectPersonalPurposeVisual(pkg: String, notes: ArrayList<String>): Boolean {
+        val W = screenBounds().width()
+        val H = screenBounds().height()
+        // 刚点完「下载账单」页面可能还在转场：轮询几秒，避免一次读到空就放弃
+        var lines: List<ScreenOcr.Line>? = null
+        var norms: List<String> = emptyList()
+        val waitEnd = SystemClock.uptimeMillis() + 4200
+        while (SystemClock.uptimeMillis() < waitEnd) {
+            if (stopRequested || !currentCoroutineContext().isActive) return false
+            val snap = visualSnapshot(pkg)
+            if (snap != null) {
+                val n = snap.map { normOcr(it.text) }
+                if (NavSafety.hasCredentialWords(n) || n.any { it.contains("用于个人对账") } || n.any { it.contains("用作证明材料") }) {
+                    lines = snap
+                    norms = n
+                    break
+                }
+            }
+            delay(320)
+        }
+        val pageLines = lines
+        if (pageLines == null) {
+            notes.add("OCR 没能读到「下载账单」后的页面（可能还在加载或页面改版）：已停手，请自己选择「用于个人对账」继续。")
+            return false
+        }
+        if (NavSafety.hasCredentialWords(norms)) {
+            navRefusedForSafety = true
+            navSafetyReason = "OCR 检测到身份验证 / 邮箱 / 密码页面"
+            notes.add("OCR 检测到已进入邮箱 / 身份验证页面，已立即停手（没有点击、没有输入）。")
+            return false
+        }
+        val nLabel = "用于个人对账"
+        if (norms.none { it.contains(nLabel) }) {
+            notes.add("OCR 已进入账单下载相关页面，但没看到「用于个人对账」：请自己继续完成下载（轻记已停手）。")
+            return false
+        }
+        val cand = lines.filter { l ->
+            val t = ocrToken(l.text)
+            t == nLabel || (t.contains(nLabel) && t.length <= nLabel.length + 4)
+        }.minByOrNull { it.rect.width().toLong() * it.rect.height().toLong() } ?: return false
+        val cx = cand.rect.exactCenterX()
+        val cy = cand.rect.exactCenterY()
+        if (cx !in 0f..W.toFloat() || cy !in 0f..H.toFloat()) return false
+        if (!tapAndWait(cx, cy)) return false
+        addAction("OCR 点击「用于个人对账」（文字位置 ${cx.toInt()},${cy.toInt()}）")
+        delay(300)
+        if (visualWaitAnchors(pkg, WECHAT_AFTER_PURPOSE_ANCHORS, 4200)) {
+            addAction("OCR 已校验进入时间选择页")
+            notes.add("OCR 已点击「用于个人对账」并到达下载账单流水页：轻记会继续点「自定义时间」把开始日期设为去年今天、结束日期设为今天（正好一年），然后停手；「下一步」、邮箱、密码、验证码轻记都不点也不填。")
+            return true
+        }
+        val after = visualSnapshot(pkg)?.map { normOcr(it.text) } ?: emptyList()
+        if (NavSafety.hasCredentialWords(after)) {
+            notes.add("OCR 检测到已进入邮箱 / 身份验证页面，已立即停手（没有点击、没有输入）。")
+            return true
+        }
+        notes.add("已点击「用于个人对账」，但 OCR 没识别到时间选择页（页面文案可能不同）：请自己继续完成后续；轻记已停手并等待新账单文件。")
+        return false
+    }
+
+    // ------------------------------------------------ 自定义时间：结束=今天，开始=刚好往前推一年
+
+    /** 只在「自定义时间」日期弹窗内成立：能看到标题、取消、确定（及开始日期标签或开始日期文字） */
+    private fun isDateDialog(lines: List<ScreenOcr.Line>, W: Int, H: Int): Boolean {
+        val norms = lines.map { normOcr(it.text) }
+        val hasTitle = norms.any { it.contains("自定义时间") }
+        val hasCancel = norms.any { it.contains("取消") }
+        val hasOk = norms.any { it.contains("确定") }
+        val hasStart = norms.any { it.contains("开始日期") } || parseBoxDate(lines, true, W, H) != null
+        return hasTitle && hasCancel && hasOk && hasStart
+    }
+
+    /** 从开始 / 结束日期框里读出 OCR 文字（框内文字可能换行），解析成 LocalDate */
+    private fun parseBoxDate(lines: List<ScreenOcr.Line>, startField: Boolean, W: Int, H: Int): LocalDate? {
+        val xMax = if (startField) W * 0.44f else W.toFloat()
+        val xMin = if (startField) 0f else W * 0.54f
+        val boxLines = lines.filter { l ->
+            val cx = l.rect.exactCenterX()
+            val cy = l.rect.exactCenterY()
+            cy in (H * 0.27f)..(H * 0.43f) && cx >= xMin && cx <= xMax
+        }.sortedWith(compareBy({ it.rect.top }, { it.rect.left }))
+        val joined = boxLines.joinToString("") { normOcr(it.text) }
+        val m = Regex("(\\d{4})年(\\d{1,2})月(\\d{1,2})日?").find(joined) ?: return null
+        return try {
+            LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    /** 滚轮三列当前可见的 年 / 月 / 日 选项（只取弹窗滚轮区域 x/y 内的纯数字+年月日文字） */
+    private fun wheelItems(lines: List<ScreenOcr.Line>, kind: String, W: Int, H: Int): List<Pair<Int, ScreenOcr.Line>> {
+        val yMin = H * 0.42f
+        val yMax = H * 0.80f
+        return lines.mapNotNull { l ->
+            val cx = l.rect.exactCenterX()
+            val cy = l.rect.exactCenterY()
+            if (cy !in yMin..yMax) return@mapNotNull null
+            val t = ocrToken(l.text)
+            val v: Int? = when (kind) {
+                "year" -> if (cx < W * 0.36f) Regex("^(\\d{4})年$").find(t)?.groupValues?.get(1)?.toIntOrNull() else null
+                "month" -> if (cx in W * 0.37f..W * 0.63f) Regex("^(\\d{1,2})月$").find(t)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..12 } else null
+                "day" -> if (cx > W * 0.67f) Regex("^(\\d{1,2})日$").find(t)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it in 1..31 } else null
+                else -> null
+            }
+            if (v == null) null else v to l
+        }
+    }
+
+    /**
+     * 把当前激活的日期滚轮（开始框或结束框）调到 target。
+     * 只点 OCR 识别为「2025年 / 12月 / 24日」且位于滚轮区域的选项；每轮都重新确认日期弹窗存在。
+     */
+    private suspend fun setWheelDateTo(
+        pkg: String,
+        startField: Boolean,
+        target: LocalDate,
+        W: Int,
+        H: Int,
+    ): Boolean {
+        var unchanged = 0
+        var lastDate: LocalDate? = null
+        for (iter in 0 until 34) {
+            if (stopRequested || !currentCoroutineContext().isActive) return false
+            val lines = visualSnapshot(pkg)
+            if (lines == null) {
+                delay(320)
+                continue
+            }
+            if (!isDateDialog(lines, W, H)) return false
+            val cur = parseBoxDate(lines, startField, W, H)
+            if (cur == null) {
+                delay(320)
+                continue
+            }
+            if (cur == target) return true
+            if (cur == lastDate) unchanged++ else { unchanged = 0; lastDate = cur }
+            if (unchanged >= 4) return false
+
+            val kind: String
+            val targetVal: Int
+            val curVal: Int
+            when {
+                cur.year != target.year -> { kind = "year"; targetVal = target.year; curVal = cur.year }
+                cur.monthValue != target.monthValue -> { kind = "month"; targetVal = target.monthValue; curVal = cur.monthValue }
+                else -> { kind = "day"; targetVal = target.dayOfMonth; curVal = cur.dayOfMonth }
+            }
+            val items = wheelItems(lines, kind, W, H)
+            if (items.isEmpty()) {
+                delay(320)
+                continue
+            }
+            val chosen = items.firstOrNull { it.first == targetVal } ?: run {
+                val sorted = items.sortedBy { it.first }
+                if (targetVal > curVal) {
+                    sorted.lastOrNull { it.first > curVal } ?: sorted.last()
+                } else {
+                    sorted.firstOrNull { it.first < curVal } ?: sorted.first()
+                }
+            }
+            val cx = chosen.second.rect.exactCenterX()
+            val cy = chosen.second.rect.exactCenterY()
+            if (cx !in 0f..W.toFloat() || cy !in 0f..H.toFloat()) return false
+            if (!tapAndWait(cx, cy)) {
+                delay(320)
+                continue
+            }
+            val label = when (kind) {
+                "year" -> "${chosen.first}年"
+                "month" -> "${chosen.first}月"
+                else -> "${chosen.first}日"
+            }
+            addAction("OCR 日期滚轮：点「$label」（${if (startField) "开始日期" else "结束日期"}）")
+            delay(420)
+        }
+        return false
+    }
+
+    /**
+     * 在「下载账单流水」页自动点「自定义时间」，把开始设为今天往前一年、结束设为今天，再点弹窗「确定」。
+     * 不点「下一步」，不碰邮箱 / 密码 / 验证码；每次运行都会按当天日期重新计算。
+     */
+    private suspend fun selectOneYearRangeVisual(pkg: String, notes: ArrayList<String>): Boolean {
+        val today = LocalDate.now()
+        val start = today.minusYears(1)
+        val W = screenBounds().width()
+        val H = screenBounds().height()
+
+        val pageLines = visualSnapshotWait(pkg)
+        if (pageLines == null) {
+            notes.add("OCR 没读到下载账单页（截图暂时失败）：已停手，请自己选择时间并继续。")
+            return false
+        }
+        val pageNorms = pageLines.map { normOcr(it.text) }
+        if (NavSafety.hasCredentialWords(pageNorms)) {
+            navRefusedForSafety = true
+            navSafetyReason = "OCR 检测到身份验证 / 邮箱 / 密码页面"
+            notes.add("OCR 检测到身份验证 / 邮箱 / 密码页面，已立即停手（没有点击、没有输入）。")
+            return false
+        }
+        if (pageNorms.none { it.contains("自定义时间") } || pageNorms.none { it.contains("下一步") }) {
+            notes.add("OCR 已到下载账单页但没看到「自定义时间 / 下一步」（微信页面可能改版）：请自己选择时间并继续；轻记已停手。")
+            return false
+        }
+        val custom = pageLines.filter { ocrToken(it.text) == "自定义时间" }
+            .minByOrNull { it.rect.width().toLong() * it.rect.height().toLong() } ?: return false
+        val cx = custom.rect.exactCenterX()
+        val cy = custom.rect.exactCenterY()
+        if (cx !in 0f..W.toFloat() || cy !in 0f..H.toFloat()) return false
+        if (!tapAndWait(cx, cy)) return false
+        addAction("OCR 点击「自定义时间」：准备把结束设为今天 $today，开始设为去年今天 $start（正好一年）")
+        delay(450)
+
+        var dialogReady = false
+        val waitEnd = SystemClock.uptimeMillis() + 6000
+        while (SystemClock.uptimeMillis() < waitEnd) {
+            if (stopRequested || !currentCoroutineContext().isActive) return false
+            val l = visualSnapshot(pkg)
+            if (l != null && isDateDialog(l, W, H)) { dialogReady = true; break }
+            delay(320)
+        }
+        if (!dialogReady) {
+            notes.add("OCR 点了「自定义时间」但没等到日期弹窗：已停手，请自己设置开始/结束日期。")
+            return false
+        }
+
+        // 先点开始日期框，确保滚轮操作的是「开始日期」
+        if (!tapAndWait(W * 0.25f, H * 0.35f)) return false
+        delay(420)
+        if (!setWheelDateTo(pkg, startField = true, target = start, W = W, H = H)) {
+            notes.add("轻记自动设置开始日期 $start 没成功（日期选择器可能改版），已停手，请自己手动选择后继续。")
+            return false
+        }
+        addAction("OCR 已把开始日期设为 $start（去年今天）")
+
+        val beforeEnd = visualSnapshotWait(pkg)
+        if (beforeEnd == null || !isDateDialog(beforeEnd, W, H)) {
+            notes.add("日期弹窗意外关闭：已停手，请自己确认账单时间。")
+            return false
+        }
+        if (!tapAndWait(W * 0.75f, H * 0.35f)) return false
+        addAction("OCR 点击「结束日期」日期框")
+        delay(520)
+        if (!setWheelDateTo(pkg, startField = false, target = today, W = W, H = H)) {
+            notes.add("轻记自动设置结束日期 $today 没成功（日期选择器可能改版），已停手，请自己手动选择今天后继续。")
+            return false
+        }
+        addAction("OCR 已把结束日期设为 $today（今天）")
+
+        val finalLines = visualSnapshotWait(pkg)
+        if (finalLines == null || !isDateDialog(finalLines, W, H)) {
+            notes.add("日期弹窗意外关闭：已停手，请自己确认账单时间。")
+            return false
+        }
+        val parsedStart = parseBoxDate(finalLines, true, W, H)
+        val parsedEnd = parseBoxDate(finalLines, false, W, H)
+        if (parsedStart != start || parsedEnd != today) {
+            notes.add("OCR 复核日期不一致（识别到开始 $parsedStart / 结束 $parsedEnd），未点确定；请自己手动确认。")
+            return false
+        }
+        val okLine = finalLines.filter { ocrToken(it.text) == "确定" }
+            .minByOrNull { it.rect.width().toLong() * it.rect.height().toLong() } ?: return false
+        val okX = okLine.rect.exactCenterX()
+        val okY = okLine.rect.exactCenterY()
+        if (!tapAndWait(okX, okY)) return false
+        addAction("OCR 点击日期弹窗「确定」：账单时间 = $start 至 $today（刚好一年）")
+        delay(500)
+
+        val backEnd = SystemClock.uptimeMillis() + 5200
+        var sawDateBack = false
+        while (SystemClock.uptimeMillis() < backEnd) {
+            if (stopRequested || !currentCoroutineContext().isActive) return false
+            val l = visualSnapshot(pkg)
+            if (l != null) {
+                val norms = l.map { normOcr(it.text) }
+                val joined = norms.joinToString("")
+                // OCR 常把「下一步」识别成「下ー步 / 下—步」：把横线类字符统一成一再匹配
+                val nextOk = norms.any { it.replace('ー', '一').replace('—', '一').replace('–', '一').contains("下一步") }
+                val startOk = joined.contains("${start.year}年${start.monthValue}月${start.dayOfMonth}日") || joined.contains("${start.year}年${start.monthValue}月${start.dayOfMonth}至")
+                val endOk = joined.contains("${today.year}年${today.monthValue}月${today.dayOfMonth}日")
+                if (!isDateDialog(l, W, H) && ((startOk && endOk) || (nextOk && norms.any { it.contains("自定义时间") }))) {
+                    sawDateBack = true
+                    break
+                }
+            }
+            delay(320)
+        }
+        if (sawDateBack) {
+            notes.add("已自动把账单时间设为「自定义时间」：开始 $start（去年今天）→ 结束 $today（今天），正好一年。请你自己点「下一步」并完成身份验证/下载；轻记不点下一步、不填邮箱/密码、不输入验证码。")
+            return true
+        }
+        notes.add("已点日期弹窗「确定」，但没识别到返回下载账单页：请自己确认日期为 $start 至 $today 后继续。")
+        return false
+    }
+
+    private suspend fun runWechatVisualFlow(
+        target: ScanTarget,
+        treeUri: Uri?,
+        baseline: Set<String>,
+        cats: List<Category>,
+        repo: LedgerRepository,
+        notes: ArrayList<String>,
+    ): String {
+        val pkg = target.pkg
+        _state.value = _state.value.copy(stage = "检测到微信屏蔽无障碍节点 → 使用本机离线文字识别导航（不保存、不上传截图）")
+        postScanNotification("轻记使用本机离线文字识别微信页面（不保存、不上传截图）")
+        if (!ensureWechatHomeVisual(pkg, notes)) {
+            notes.add("OCR 没有识别到微信首页（底部「微信 / 通讯录 / 发现 / 我」），已安全停止，没有乱点。请先手动回到微信首页再重试。")
+            return finishNavigation(target, false, treeUri, baseline, cats, repo, notes, landed = false)
+        }
+        addAction("OCR 已识别微信首页，开始白名单导航（我 → 服务 → 钱包 → 账单 → 更多 → 下载账单）")
+        val landed = navigateWechatBillPageVisual(pkg, notes)
+        if (stopRequested) return "已手动停止"
+        if (!landed) {
+            return finishNavigation(target, false, treeUri, baseline, cats, repo, notes, landed = false)
+        }
+        val purposeOk = selectPersonalPurposeVisual(pkg, notes)
+        if (stopRequested) return "已手动停止"
+        val rangeOk = if (purposeOk) {
+            _state.value = _state.value.copy(stage = "OCR：正在选「自定义时间」：结束=今天，开始=去年今天（一年）…")
+            postScanNotification("OCR：正在把账单时间设为近一年（结束=今天，开始=去年今天）…")
+            selectOneYearRangeVisual(pkg, notes)
+        } else false
+        if (stopRequested) return "已手动停止"
+        addAction(
+            when {
+                rangeOk -> "OCR 已把账单时间设为近一年（开始=去年今天，结束=今天），停止自动点击；请自己点「下一步」完成身份验证/下载"
+                purposeOk -> "OCR 已到用途页，但没能自动设好近一年日期；已停手，请自己设置时间并继续"
+                else -> "OCR 已停止自动点击（不乱点其他内容），继续等待新账单文件"
+            }
+        )
+        return finishNavigation(target, false, treeUri, baseline, cats, repo, notes, landed = true)
     }
 
     /** 微信 / 内置演练：我(底部 Tab) → 服务 → 钱包 → 账单 → 右上角「更多」→ 下载账单（旧「常见问题」路径兜底） */
@@ -1364,14 +2013,19 @@ class AutoBillAccessibilityService : AccessibilityService() {
         val zone = ZoneId.systemDefault()
         val formatter = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss")
 
-        _state.value = _state.value.copy(stage = if (landed) "等待新账单文件… 请完成下载/身份验证；解压后放进已授权文件夹" else "等待新账单文件…")
+        val rangeHint = if (notes.any { it.contains("自定义时间") && it.contains("去年今天") }) {
+            "；账单时间已设为近一年（结束=今天，开始=去年今天），请自己点「下一步」并完成身份验证/下载"
+        } else ""
+        _state.value = _state.value.copy(
+            stage = if (landed) "等待新账单文件… 请完成下载/身份验证$rangeHint；解压后放进已授权文件夹" else "等待新账单文件…"
+        )
         while (SystemClock.uptimeMillis() - started < WATCH_TIMEOUT_MS) {
             if (stopRequested) return "已手动停止（没有做任何多余操作）"
             val now = SystemClock.uptimeMillis()
             if (now - lastStageAt > 4000) {
                 lastStageAt = now
                 val remain = ((WATCH_TIMEOUT_MS - (now - started)) / 60000L).coerceAtLeast(0)
-                val s = "等待新账单文件…（剩余约 $remain 分钟）请在${target.label}完成下载/身份验证；解压后的 csv/xlsx/zip 放进已授权文件夹即可自动导入"
+                val s = "等待新账单文件…（剩余约 $remain 分钟）请在${target.label}完成下载/身份验证$rangeHint；解压后的 csv/xlsx/zip 放进已授权文件夹即可自动导入"
                 _state.value = _state.value.copy(stage = s)
                 postScanNotification(s)
             }
@@ -1468,6 +2122,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         for (attempt in 0..5) {
             if (!currentCoroutineContext().isActive) return false
             val roots = safeRoots(pkg)
+            Log.d("LightLedgerFlow", "ensureMainPage ${t.label} attempt=$attempt roots=${roots.size} children=${roots.map { it.childCount }}")
             if (roots.any { isMainPage(it, t) }) return true
             if (attempt == 5) break
             val stage = if (t.isMock) "演练：检测到停在聊天页/子页面，按返回回到首页（第 ${attempt + 1} 次）…"
@@ -1512,9 +2167,13 @@ class AutoBillAccessibilityService : AccessibilityService() {
             } catch (_: Exception) {
             }
         }
-        if (bottomTexts.isEmpty()) return false
+        if (bottomTexts.isEmpty()) {
+            Log.d("LightLedgerFlow", "isMainPage ${t.label}: no bottom texts (visited=$visited)")
+            return false
+        }
         val mustOk = t.mainTabMust.all { m -> bottomTexts.any { it == m || it.startsWith(m) } }
         val hintsOk = t.mainTabHints.count { h -> bottomTexts.any { it == h || it.startsWith(h) } } >= 2
+        Log.d("LightLedgerFlow", "isMainPage ${t.label}: mustOk=$mustOk hintsOk=$hintsOk bottom=${bottomTexts.take(8)}")
         return mustOk && hintsOk
     }
 
@@ -1546,6 +2205,36 @@ class AutoBillAccessibilityService : AccessibilityService() {
             delay(250)
         }
         return false
+    }
+
+    private suspend fun captureScreenBitmap(): Bitmap? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return null
+        return suspendCancellableCoroutine { cont ->
+            try {
+                takeScreenshot(
+                    android.view.Display.DEFAULT_DISPLAY,
+                    mainExecutor,
+                    object : TakeScreenshotCallback {
+                        override fun onSuccess(result: ScreenshotResult) {
+                            val bmp = try {
+                                Bitmap.wrapHardwareBuffer(result.hardwareBuffer, result.colorSpace)?.copy(Bitmap.Config.ARGB_8888, false)
+                            } catch (_: Throwable) {
+                                null
+                            } finally {
+                                try { result.hardwareBuffer.close() } catch (_: Throwable) {}
+                            }
+                            if (cont.isActive) cont.resume(bmp)
+                        }
+
+                        override fun onFailure(errorCode: Int) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                    }
+                )
+            } catch (_: Throwable) {
+                if (cont.isActive) cont.resume(null)
+            }
+        }
     }
 
     // ---------------------------------------------------------------- 安全读取 / 点击（v1.15）
