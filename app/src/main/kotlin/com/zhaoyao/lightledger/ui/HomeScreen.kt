@@ -4,19 +4,26 @@ import com.zhaoyao.lightledger.i18n.tr
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -43,11 +50,8 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -67,9 +71,11 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.zhaoyao.lightledger.data.Category
@@ -78,6 +84,7 @@ import com.zhaoyao.lightledger.data.TYPE_INCOME
 import com.zhaoyao.lightledger.data.TxRecord
 import com.zhaoyao.lightledger.util.centsToYuan
 import com.zhaoyao.lightledger.util.endMillis
+import kotlin.math.roundToInt
 import com.zhaoyao.lightledger.util.formatDateHeader
 import com.zhaoyao.lightledger.util.startMillis
 import com.zhaoyao.lightledger.util.toCn
@@ -524,7 +531,7 @@ private fun MonthPage(
                         }
                     }
                 }
-                // 每条明细：首次出现错峰上滑淡入；左滑删除（底部可撤销）
+                // 每条明细：首次出现错峰上滑淡入；右滑露出删除按钮，点按钮才删除（底部可撤销）
                 itemsIndexed(list, key = { _, rec -> "$monthKey-${rec.id}" }) { idx, rec ->
                     val enter = remember { Animatable(0f) }
                     LaunchedEffect(rec.id) {
@@ -552,7 +559,10 @@ private fun MonthPage(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * v1.19：往右滑一下只露出左侧的红色「删除」按钮，不会直接删除；
+ * 必须再点一下这个按钮才会真正删除（删除后底部仍可撤销）。
+ */
 @Composable
 private fun SwipeToDeleteRecord(
     rec: TxRecord,
@@ -561,45 +571,75 @@ private fun SwipeToDeleteRecord(
     onDelete: (TxRecord) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
-    val state = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                onDelete(rec)
-                true
-            } else {
-                false
-            }
-        },
-    )
-    SwipeToDismissBox(
-        state = state,
-        modifier = Modifier.fillMaxWidth(),
-        enableDismissFromStartToEnd = false,
-        enableDismissFromEndToStart = true,
-        backgroundContent = {
+    val density = LocalDensity.current
+    val revealPx = with(density) { 92.dp.toPx() }
+    var expanded by remember(rec.id) { mutableStateOf(false) }
+    val offsetX = remember(rec.id) { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val snapSpec = spring<Float>(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+
+    LaunchedEffect(expanded, revealPx) {
+        offsetX.animateTo(if (expanded) revealPx else 0f, snapSpec)
+    }
+    val dragState = rememberDraggableState { delta ->
+        scope.launch {
+            offsetX.snapTo((offsetX.value + delta).coerceIn(0f, revealPx))
+        }
+    }
+
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(scheme.errorContainer),
+    ) {
+        // 左侧露出的删除按钮：只有它被点击才会删除
+        Row(Modifier.matchParentSize(), verticalAlignment = Alignment.CenterVertically) {
             Box(
                 Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(scheme.errorContainer),
-                contentAlignment = Alignment.CenterEnd,
+                    .fillMaxHeight()
+                    .width(92.dp)
+                    .background(scheme.error)
+                    .clickable(enabled = expanded) {
+                        expanded = false
+                        onDelete(rec)
+                    },
+                contentAlignment = Alignment.Center,
             ) {
-                Row(Modifier.padding(end = 18.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(tr("左滑删除"), style = MaterialTheme.typography.labelMedium, color = scheme.onErrorContainer)
-                    Spacer(Modifier.width(6.dp))
-                    Icon(Icons.Default.Delete, contentDescription = null, tint = scheme.onErrorContainer)
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(Icons.Default.Delete, contentDescription = null, tint = scheme.onError)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        tr("删除"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = scheme.onError,
+                        fontWeight = FontWeight.SemiBold,
+                    )
                 }
             }
-        },
-    ) {
-        // 不透明底色：防止底部“左滑删除”的红色背景透出来
+        }
+        // 明细本体：向右拖动露出按钮，点击删除按钮以外的区域只会收起
         Box(
             Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(14.dp))
-                .background(scheme.surface),
+                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .background(scheme.surface)
+                .draggable(
+                    state = dragState,
+                    orientation = Orientation.Horizontal,
+                    onDragStopped = { velocity ->
+                        val open = offsetX.value > revealPx * 0.42f || velocity > 650f
+                        if (open != expanded) {
+                            expanded = open
+                        } else {
+                            scope.launch { offsetX.animateTo(if (open) revealPx else 0f, snapSpec) }
+                        }
+                    },
+                ),
         ) {
-            TxItem(rec, category) { onEdit(rec) }
+            TxItem(rec, category) {
+                if (expanded) expanded = false else onEdit(rec)
+            }
         }
     }
 }

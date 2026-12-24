@@ -416,6 +416,36 @@ class LedgerRepository(context: Context) {
         reloadInternal()
     }
 
+    /** v1.19：原子删除并返回被删记录；同一 id 重复调用只有第一次返回非空，供撤销按钮做幂等 */
+    @Synchronized
+    fun deleteRecordAndGet(id: Long): TxRecord? {
+        awaitReady()
+        val rec = _records.value.firstOrNull { it.id == id } ?: return null
+        val n = db.writableDatabase.delete("transactions", "id=?", arrayOf(id.toString()))
+        if (n <= 0) return null
+        reloadInternal()
+        return rec
+    }
+
+    /**
+     * v1.19：幂等恢复被删除的记录。沿用原 id 插入，并让主键冲突静默忽略；
+     * 连续点多次「撤销」或重复广播都只会恢复一条，不会生成重复账单。
+     */
+    @Synchronized
+    fun restoreRecord(record: TxRecord): Long {
+        awaitReady()
+        if (record.id <= 0L) return addRecord(record)
+        val values = recordValues(record).apply { put("id", record.id) }
+        val id = db.writableDatabase.insertWithOnConflict(
+            "transactions", null, values, SQLiteDatabase.CONFLICT_IGNORE
+        )
+        if (id > 0) {
+            rememberMerchant(record.merchant, record.type, record.categoryId)
+            reloadInternal()
+        }
+        return id
+    }
+
     /** 按来源删除（内置演练页校验写入链路后，清掉 source="mock" 的演练数据，避免污染真实账本） */
     @Synchronized
     fun deleteBySource(source: String): Int {
@@ -582,6 +612,17 @@ class LedgerRepository(context: Context) {
 
     /** 导出备份（v2）：分类带 id/name 对齐、流水/模板带分类名，跨手机恢复不会错位；可选密码加密 */
     @Synchronized
+    /** v1.19：更新前自动备份当前账本（同时在本机私有目录留一份快照）；失败返回 null，不阻断更新 */
+    fun exportPreUpdateBackup(): String? {
+        return try {
+            awaitReady()
+            writeLocalSnapshot("更新前自动备份")
+            buildPlainBackupJson()
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
     fun exportJson(password: String = ""): String {
         awaitReady()
         return BackupCodec.protect(buildPlainBackupJson(), password)

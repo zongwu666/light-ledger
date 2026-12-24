@@ -89,6 +89,16 @@ class PayPageParserTest {
     }
 
     @Test
+    fun wechatNewSuccessPage_withBillDetailButtonOnly_isParsed() {
+        val texts = listOf("支付成功", "¥18.50", "学校食堂", "查看账单详情")
+        val r = must(PayPageParser.parse(texts, "wechat", now, zone))
+        assertEquals(PayPageParser.KIND_SUCCESS, r.kind)
+        assertEquals(1850L, r.amountCents)
+        assertEquals("学校食堂", r.merchant)
+        assertEquals(TYPE_EXPENSE, r.type)
+    }
+
+    @Test
     fun chatBubbleWithSuccessText_isIgnored() {
         val texts = listOf("微信支付", "支付成功", "¥5.00")
         assertNull(PayPageParser.parse(texts, "wechat", now, zone))

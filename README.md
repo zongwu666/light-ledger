@@ -26,6 +26,12 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
+- **v1.19 体验与安全修复**：
+  - **恢复正常截图 / 录屏**：移除 `FLAG_SECURE` 等截屏限制，最近任务恢复显示预览；隐私弹窗中的开关改为只控制防悬浮窗遮挡 / 防点按劫持，不再拦截截图
+  - **右滑露出删除按钮**：首页明细往右滑只露出左侧红色「删除」按钮，不会直接删；必须再点按钮才删除（删除后仍可撤销），点明细其他位置只收起按钮
+  - **修复连续撤销产生重复账单**：删除落库后才显示撤销提示；恢复沿用原记录 id 并幂等去重，连续点多次只恢复一条；新增后的撤销只绑定本次写入的记录；自动记账通知撤销采用原子删除 + 撤销墓碑，重复触发不会把同一笔写回
+  - **修复微信付款后不自动记账**：修复支付成功页持续内容变化导致解析计时器被不断重置、识别永不执行的问题；补充事件文字与离线 OCR 兜底（仅支付 / 钱包 / WebView / 小程序页面，不读聊天列表，图片不落盘不上传），新版微信只有「查看账单详情」按钮的成功页也能识别
+  - **覆盖更新保留数据**：沿用同一包名、签名与数据库版本，未修改表结构；直接覆盖安装即可保留全部已有账单、分类、模板、预算和设置，请勿先卸载旧版
 - **v1.18 账单体验增强**：
   - **首页年月快跳**：点顶部「2026年12月 ▾」打开月份选择器，可上一年 / 下一年；带底色与笔数的月份有账单，点一下即可跳到好几年前，左右滑动切月保留
   - **支付宝账单下载修复**：优先用官方「开具交易流水证明」入口直达用途页，自动点「用于个人对账 → 申请 → 全部交易 → 自定义」，结束=当天、开始=去年今天（正好一年，每次按当天重算）；到「交易流水范围」后停下，邮箱 / 身份验证 / 下一步由你自己完成
@@ -37,19 +43,19 @@
 - **更新下载提速**：检测更新并发请求全部更新源取最先响应者；下载前并发测速 GitHub 直连 / jsDelivr / 加速镜像，支持分段时 6 线程并行下载（实测约 5 倍），失败或过慢自动切源
 - **检测更新**：启动时自动检查 GitHub 最新版本，发现新版自动弹窗；支持应用内下载 APK 并校验 SHA-256 后交给系统安装器；安装新版后首次打开自动弹出更新说明
 - **无障碍开启引导**：侧载安装遇 Android 13+「受限设置」拦截或无障碍开关灰色时，我的页会弹出 5 步开启引导；可在应用信息 → ⋮ → 允许受限设置；开关已开但服务未连接时自动排队等待并给出提示；失败时一键复制诊断信息（不含账本内容）。调用无障碍前会由轻记在前台打开微信 / 支付宝，避开澎湃后台弹出限制
-- **隐私与安全**：默认不联网（仅更新时访问本仓库更新源）；无账号、无第三方 SDK；禁云备份；防截屏 / 防录屏 / 防悬浮窗遮挡；敏感字段用 Android Keystore AES-256-GCM 加密；无应用锁，打开即用
+- **隐私与安全**：默认不联网（仅更新时访问本仓库更新源）；无账号、无第三方 SDK；禁云备份；防悬浮窗遮挡 / 防点按劫持（不限制正常截图录屏）；敏感字段用 Android Keystore AES-256-GCM 加密；无应用锁，打开即用
 
 ### 下载与更新
 
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
-- v1.18 APK：[`releases/light-ledger-v1.18.apk`](releases/light-ledger-v1.18.apk)
+- v1.19 APK：[`releases/light-ledger-v1.19.apk`](releases/light-ledger-v1.19.apk)
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.18-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.18-调试版.apk`。
+1. 把 `轻记-v1.19-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.19-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
 4. 想让应用显示其他语言：**我的 → 外观与语言**，选择后立即生效，下次启动自动记住。
@@ -92,6 +98,12 @@
 - **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
 - **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
 - **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
+- **v1.19 fixes & hardening**:
+  - **Screenshots and screen recording restored**: removed `FLAG_SECURE` and related capture blocks; recents previews work again. The privacy switch now only controls overlay blocking / tap-jacking protection and never blocks screenshots
+  - **Swipe right to reveal Delete**: swiping a home-screen row right only reveals the red Delete button on the left; nothing is deleted until you tap that button (undo still available), and tapping elsewhere just closes it
+  - **Fixed duplicate bills after repeated Undo**: deletion now finishes before the undo bar appears; restoring reuses the original record id with idempotent insert so repeated taps restore only one row; add-undo is bound to the exact id just written; notification undo deletes atomically and records an undo tombstone so payment pages or notifications cannot re-add the same payment immediately
+  - **Fixed WeChat payments not being auto-recorded**: continuous content changes on WeChat’s payment-success screen used to reset the parse timer forever; parsing is now throttled instead of debounced, with event-text and on-device offline OCR fallbacks (only payment / wallet / WebView / mini-program pages, never chat lists; images stay in memory). Newer WeChat success pages that only show a “View bill details” button are recognised too
+  - **Update without losing data**: keeps the same package name, signing key and database version with no schema changes; installing directly over the previous version preserves all records, categories, templates, budgets and settings — do not uninstall first
 - **v1.18 bill experience upgrades**:
   - **Quick year-month jump**: tap the header “Dec 2026 ▾” to open a month picker with previous / next year; months with a tinted background and entry count contain records, so one tap jumps years back. Swipe left/right still switches months
   - **Alipay download fixed**: opens the official “Issue transaction statement” entry directly, then taps For personal reconciliation → Apply → All transactions → Custom; end = today, start = the same day last year (exactly one year, recalculated each run), stopping at Transaction range so you confirm dates, tap Next and enter email yourself
@@ -101,19 +113,19 @@
   - **Home-screen widget**: a 4×2 gradient card showing today’s spending, remaining budget and a Tap to add shortcut, following the app language
 - **7 languages**: Simplified Chinese, Traditional Chinese, English, 한국어, 日本語, Русский, Français — switch in Me → Language and it applies instantly; UI strings, category & template names, dates/weekdays, update dialogs and changelog are all localised. The choice is stored only in local SharedPreferences; no network, no upload
 - **Update checker**: checks GitHub on launch and pops up when a new version is available; downloads the APK in-app, verifies SHA-256, then hands it to the system installer. After installing a new version, the changelog pops up on first launch
-- **Privacy & security**: offline by default (network is used only for update checks); no account, no third-party SDK, no cloud backup; FLAG_SECURE screenshot / screen-recording protection and overlay blocking; sensitive fields encrypted with Android Keystore AES-256-GCM; no app lock
+- **Privacy & security**: offline by default (network is used only for update checks); no account, no third-party SDK, no cloud backup; overlay blocking and tap-jacking protection (screenshots and screen recording are allowed); sensitive fields encrypted with Android Keystore AES-256-GCM; no app lock
 
 ### Download & Updates
 
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
-- v1.18 APK: [`releases/light-ledger-v1.18.apk`](releases/light-ledger-v1.18.apk)
+- v1.19 APK: [`releases/light-ledger-v1.19.apk`](releases/light-ledger-v1.19.apk)
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.18-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.18-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.19-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.19-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
 3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.
 

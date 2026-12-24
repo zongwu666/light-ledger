@@ -60,6 +60,13 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** v1.19：等待写入完成并拿到 id，避免连续记多笔时「撤销」误删最新一笔 */
+    suspend fun addRecordAndWait(record: TxRecord): Long {
+        val id = withContext(Dispatchers.IO) { repo.addRecord(record) }
+        if (id > 0) checkBudgetCrossed(record)
+        return id
+    }
+
     fun updateRecord(record: TxRecord) {
         viewModelScope.launch { withContext(Dispatchers.IO) { repo.updateRecord(record) } }
     }
@@ -67,6 +74,19 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
     fun deleteRecord(id: Long) {
         viewModelScope.launch { withContext(Dispatchers.IO) { repo.deleteRecord(id) } }
     }
+
+    /** v1.19：等删除真正落库后再显示可撤销提示，避免异步顺序错乱 */
+    suspend fun deleteRecordAndWait(id: Long) {
+        withContext(Dispatchers.IO) { repo.deleteRecord(id) }
+    }
+
+    /** v1.19：幂等恢复；沿用原 id，重复调用不会生成重复账单 */
+    fun restoreRecord(record: TxRecord) {
+        viewModelScope.launch { withContext(Dispatchers.IO) { repo.restoreRecord(record) } }
+    }
+
+    suspend fun restoreRecordAndWait(record: TxRecord): Long =
+        withContext(Dispatchers.IO) { repo.restoreRecord(record) }
 
     /** 清理内置演练页 / 演练支付页产生的记录（只删指定 source，不碰真实账本） */
     fun deleteBySource(source: String, onDone: (Int) -> Unit = {}) {

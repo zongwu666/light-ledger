@@ -3,6 +3,9 @@ package com.zhaoyao.lightledger.ui
 import com.zhaoyao.lightledger.i18n.tr
 
 import android.content.Context
+import com.zhaoyao.lightledger.LightLedgerApp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import android.os.Build
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -135,12 +138,22 @@ fun UpdatePromptDialog(
         if (isInstallBusy(installState)) return
         scope.launch {
             try {
+                // v1.19：安装前自动备份当前账本，万一更新异常也能从「下载/轻记备份」恢复
+                val backupHint = try {
+                    val json = withContext(Dispatchers.IO) {
+                        (context.applicationContext as? LightLedgerApp)?.repository?.exportPreUpdateBackup()
+                    }
+                    val path = if (json != null) UpdateClient.savePreUpdateBackup(context, json) else null
+                    if (path != null) "\n" + tr("已自动备份当前账本：%s").format(path) else ""
+                } catch (_: Throwable) {
+                    ""
+                }
                 val cached = UpdateClient.cachedValidApk(context, r)
                 if (cached != null) {
                     installState = InstallState.Installing
                     val ok = UpdateClient.installApk(context, cached)
                     installState = if (ok) {
-                        InstallState.Message(tr("已调起系统安装器，请按系统提示完成安装"))
+                        InstallState.Message(tr("已调起系统安装器，请按系统提示完成安装") + backupHint)
                     } else {
                         InstallState.Message(tr("请允许「安装未知应用」后返回，再点一次「下载并安装」"), error = true)
                     }
@@ -158,7 +171,7 @@ fun UpdatePromptDialog(
                 installState = InstallState.Installing
                 val ok = UpdateClient.installApk(context, file)
                 installState = if (ok) {
-                    InstallState.Message(tr("下载完成并通过 SHA-256 校验，已调起系统安装器"))
+                    InstallState.Message(tr("下载完成并通过 SHA-256 校验，已调起系统安装器") + backupHint)
                 } else {
                     InstallState.Message(tr("请允许「安装未知应用」后返回，再点一次「下载并安装」"), error = true)
                 }
@@ -345,6 +358,12 @@ fun UpdatePromptDialog(
                                 }
                             }
                             Spacer(Modifier.height(2.dp))
+                            Text(
+                                tr("覆盖安装，不会清除已有账单、分类和设置；请直接安装，不要先卸载旧版。"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant,
+                                modifier = Modifier.padding(bottom = 4.dp),
+                            )
                             TextButton(
                                 onClick = onDismiss,
                                 enabled = !isInstallBusy(state),

@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import com.zhaoyao.lightledger.LightLedgerApp
+import com.zhaoyao.lightledger.util.AutoRecorder
 import com.zhaoyao.lightledger.util.Notifier
 import kotlin.concurrent.thread
 
@@ -18,7 +19,12 @@ class AutoRecordActionReceiver : BroadcastReceiver() {
         val pending = goAsync()
         thread(name = "auto-record-undo") {
             try {
-                app.repository.deleteRecord(id)
+                // 原子删除：只有第一次撤销能拿到记录；重复点击 / 重复广播拿不到记录，直接幂等结束
+                val removed = app.repository.deleteRecordAndGet(id)
+                if (removed != null) {
+                    // 记下撤销墓碑，支付页或通知短时间内再触发也不会把同一笔写回来
+                    AutoRecorder.rememberUndo(app, removed)
+                }
                 Notifier.cancelAutoRecorded(context, id)
             } catch (_: Throwable) {
             } finally {

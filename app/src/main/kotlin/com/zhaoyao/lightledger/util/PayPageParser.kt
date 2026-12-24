@@ -168,7 +168,10 @@ object PayPageParser {
         val hasDone = texts.any { it == "完成" || it.equals("Done", true) }
         val labelCount = STRUCTURAL_LABELS.count { isLabelPresent(texts, it) }
         val hasTitle = texts.any { it == "微信支付凭证" || it == "交易详情" || it == "支付凭证" }
-        if (!hasDone && labelCount < 2 && !hasTitle) return null
+        // v1.19：新版微信支付成功页常见结构是「支付成功 + 金额 + 查看账单详情」，
+        // 没有「完成」也没有多处标签；有「查看账单详情」这个结果页专属按钮时也认为是真结果页
+        val hasBillDetailButton = texts.any { it == "查看账单详情" || it == "账单详情" }
+        if (!hasDone && labelCount < 2 && !hasTitle && !hasBillDetailButton) return null
 
         val isPaySuccess = texts.any { t -> SUCCESS_STATE_WORDS.any { t.contains(it) } }
         val type = successType(am, isPaySuccess, texts)

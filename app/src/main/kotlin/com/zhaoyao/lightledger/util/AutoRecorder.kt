@@ -1,7 +1,9 @@
 package com.zhaoyao.lightledger.util
 
+import android.content.Context
 import com.zhaoyao.lightledger.data.LedgerRepository
 import com.zhaoyao.lightledger.data.TxRecord
+import kotlin.math.abs
 
 data class AutoRecordOutcome(
     val recorded: Boolean,
@@ -19,6 +21,8 @@ data class AutoRecordOutcome(
  */
 object AutoRecorder {
     private const val DEDUPE_WINDOW_MS = 90_000L
+    private const val UNDO_BLOCK_MS = 5 * 60_000L
+    private const val KEY_UNDONE = "auto_record_undone_v119"
 
     @Synchronized
     fun recordIfNew(
@@ -26,10 +30,15 @@ object AutoRecorder {
         prefill: QuickAddPrefill,
         sourceLabel: String,
         fallbackCategoryName: String = "其他",
+        context: Context? = null,
     ): AutoRecordOutcome {
         val catName = repo.categories.value.firstOrNull { it.id == prefill.categoryId }?.name
             ?: fallbackCategoryName
         if (prefill.amountCents <= 0) return AutoRecordOutcome(false, false, -1L, catName)
+        // v1.19：用户刚在通知栏撤销过的付款，短时间内即使支付页 / 通知再次触发也不再自动写回
+        if (context != null && isRecentlyUndone(context, prefill)) {
+            return AutoRecordOutcome(false, true, -1L, catName)
+        }
         if (repo.recentSimilar(prefill.amountCents, prefill.type, prefill.timeMillis, DEDUPE_WINDOW_MS)) {
             return AutoRecordOutcome(false, true, -1L, catName)
         }
@@ -46,4 +55,61 @@ object AutoRecorder {
         val id = repo.addRecord(record)
         return AutoRecordOutcome(id > 0, false, id, catName)
     }
+
+    /** v1.19：记录一次「撤销自动记账」，作为防重入墓碑，避免支付页/通知重复把同一笔再加回来 */
+    @Synchronized
+    fun rememberUndo(context: Context, record: TxRecord) {
+        try {
+            val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+            val now = System.currentTimeMillis()
+            val kept = prefs.getString(KEY_UNDONE, "").orEmpty()
+                .split(';')
+                .filter { it.isNotBlank() }
+                .filter { entry ->
+                    val parts = entry.split('|')
+                    val at = parts.getOrNull(4)?.toLongOrNull() ?: 0L
+                    now - at <= 24 * 3600_000L
+                }
+                .takeLast(19)
+            val entry = listOf(
+                record.amountCents.toString(),
+                record.type.toString(),
+                normalizeMerchant(record.merchant),
+                record.timeMillis.toString(),
+                now.toString(),
+            ).joinToString("|")
+            prefs.edit().putString(KEY_UNDONE, (kept + entry).joinToString(";")).apply()
+        } catch (_: Throwable) {
+        }
+    }
+
+    private fun isRecentlyUndone(context: Context, prefill: QuickAddPrefill): Boolean {
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+            val raw = prefs.getString(KEY_UNDONE, "").orEmpty()
+            if (raw.isBlank()) return false
+            val now = System.currentTimeMillis()
+            val incomingMerchant = normalizeMerchant(prefill.merchant)
+            raw.split(';').any { entry ->
+                val parts = entry.split('|')
+                if (parts.size < 5) return@any false
+                val amount = parts[0].toLongOrNull() ?: return@any false
+                val type = parts[1].toIntOrNull() ?: return@any false
+                val merchant = parts[2]
+                val paidAt = parts[3].toLongOrNull() ?: return@any false
+                val undoneAt = parts[4].toLongOrNull() ?: return@any false
+                if (now - undoneAt > UNDO_BLOCK_MS) return@any false
+                val sameMerchant = incomingMerchant.isBlank() || merchant.isBlank() || incomingMerchant == merchant
+                amount == prefill.amountCents &&
+                    type == prefill.type &&
+                    sameMerchant &&
+                    (abs(paidAt - prefill.timeMillis) <= UNDO_BLOCK_MS || abs(now - paidAt) <= UNDO_BLOCK_MS)
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private fun normalizeMerchant(s: String): String =
+        s.trim().lowercase().replace(Regex("\\s+"), " ")
 }
