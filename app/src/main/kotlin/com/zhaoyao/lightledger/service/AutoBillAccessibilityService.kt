@@ -14,6 +14,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.graphics.PointF
 import android.graphics.Rect
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
@@ -45,12 +46,14 @@ import com.zhaoyao.lightledger.util.BillCandidate
 import com.zhaoyao.lightledger.util.BillImporter
 import com.zhaoyao.lightledger.util.BillScanner
 import com.zhaoyao.lightledger.util.Notifier
+import com.zhaoyao.lightledger.util.NavSafety
 import com.zhaoyao.lightledger.util.ParsedBill
 import com.zhaoyao.lightledger.util.PayPageParser
 import com.zhaoyao.lightledger.util.QuickAddPrefill
 import com.zhaoyao.lightledger.util.centsToYuan
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -124,6 +127,13 @@ class AutoBillAccessibilityService : AccessibilityService() {
     private val prefs by lazy { getSharedPreferences("settings", Context.MODE_PRIVATE) }
     @Volatile
     private var flowStartWall: Long = 0L
+    /** v1.15：当前导航目标包名与最近一次界面事件时间，用于「界面安静下来再点」而不是死等固定延时 */
+    @Volatile
+    private var activeNavPkg: String = ""
+    @Volatile
+    private var lastNavEventAt: Long = 0L
+    private var navRefusedForSafety = false
+    private var navSafetyReason: String = ""
 
     private data class ScanTarget(
         val pkg: String,
@@ -166,7 +176,11 @@ class AutoBillAccessibilityService : AccessibilityService() {
      */
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         val ev = event ?: return
-        if (_state.value.running) return
+        if (_state.value.running) {
+            val p = ev.packageName?.toString().orEmpty()
+            if (p.isNotEmpty() && (activeNavPkg.isEmpty() || p == activeNavPkg)) lastNavEventAt = SystemClock.uptimeMillis()
+            return
+        }
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("pay_watch_enabled", true)) return
         val pkg = ev.packageName?.toString() ?: return
@@ -411,19 +425,21 @@ class AutoBillAccessibilityService : AccessibilityService() {
             }
         }
 
-        private val ALLOWED_NAV_LABELS = setOf(
-            "我", "我的", "服务", "钱包", "账单",
-            "常见问题", "下载账单", "账单下载", "交易流水证明", "开具交易流水证明",
-        )
+        // ---- v1.15 页面锚点（只用来判断「页面有没有真的跳过去」与「是不是敏感页」） ----
+        private val WECHAT_MENU_ANCHORS = listOf("下载账单", "客服中心", "查找更多交易")
+        private val WECHAT_PURPOSE_ANCHORS = listOf("用于个人对账", "用作证明材料", "用做证明材料", "下载记录")
+        private val WECHAT_AFTER_PURPOSE_ANCHORS = listOf("账单时间", "近1月", "近3月", "自定义时间", "选择时间", "申请交易明细证明", "支持导出")
+        private val ALIPAY_BILL_HUB_ANCHORS = listOf("筛选", "搜索", "全部账单", "账单分类")
+        private val ALIPAY_MENU_ANCHORS = listOf("开具交易流水证明", "交易流水证明", "账单设置")
+        private val ALIPAY_PURPOSE_ANCHORS = listOf("用于个人对账", "选择申请用途", "用于材料证明")
 
-        /** 只要待点击的容器里出现这些词，就拒绝点击（付款、确认、授权、输入、密码类） */
-        private val FORBIDDEN_WORDS = listOf(
-            "支付", "付款", "转账", "收款", "红包", "提现", "充值", "购买", "下单", "确认", "提交",
-            "开通", "授权", "免密", "签约", "还款", "借钱", "借呗", "花呗", "理财", "基金", "保险",
-            "设置", "管理", "退出", "登录", "注册", "注销", "删除", "解绑", "挂失", "领取", "立即",
-            "同意", "允许", "开启", "关闭", "取消", "发送", "分享", "扫一扫", "二维码", "条形码",
-            "银行卡", "绑卡", "身份验证", "验证码", "密码", "自动扣款", "扣款", "续费", "升级",
-            "兑换", "核销", "评价", "投诉", "下一步", "提交申请", "解压密码",
+        private data class NavStep(val label: String, val isTab: Boolean, val anchors: List<String>)
+
+        private val WECHAT_STEPS = listOf(
+            NavStep("我", true, listOf("服务", "收付款", "朋友圈")),
+            NavStep("服务", false, listOf("钱包", "收付款")),
+            NavStep("钱包", false, listOf("零钱", "零钱通", "银行卡", "账单")),
+            NavStep("账单", false, listOf("全部账单", "筛选", "统计", "搜索")),
         )
 
         private val WECHAT_TARGET = ScanTarget(
@@ -1048,7 +1064,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         val repo = app.repository
         val cats: List<Category> = repo.categories.value
         actions.clear()
-        addAction("开始「下载并导入账单」（替代旧的逐屏读取，不再扫描聊天/账单页面）")
+        addAction("开始「下载并导入账单」（v1.15：多窗口 + 锚点校验 + 手势兜底，不读聊天/账单列表）")
 
         // 先记录已授权文件夹里现有的账单文件，稍后只处理授权之后“新出现/新修改”的文件
         val treeUri = prefs.getString("bill_tree_uri", null)?.let { runCatching { Uri.parse(it) }.getOrNull() }
@@ -1064,9 +1080,13 @@ class AutoBillAccessibilityService : AccessibilityService() {
             else -> WECHAT_TARGET
         }
         val pkg = prelaunchPkg ?: target.pkg
+        activeNavPkg = pkg
+        lastNavEventAt = SystemClock.uptimeMillis()
+        navRefusedForSafety = false
+        navSafetyReason = ""
         val notes = ArrayList<String>()
-        val stageWatch = if (mock) "演练：请点模拟页里的「模拟下载账单文件」" else "等待新账单文件… 请在当前页面完成下载/身份验证；解压后把 csv / xlsx / zip 放进已授权文件夹"
-        val targetStage = if (mock) "演练：模拟聊天页回首页 → 我 → 服务 → 钱包 → 账单 → 下载账单" else "正在打开${target.label}并回到首页（停在聊天页会先按返回）…"
+        val targetStage = if (mock) "演练：模拟聊天页回首页 → 我 → 服务 → 钱包 → 账单 → 更多 → 下载账单 → 用于个人对账"
+        else "正在打开${target.label}并回到首页（停在聊天页会先按返回）…"
         _state.value = _state.value.copy(stage = targetStage)
         postScanNotification(targetStage)
 
@@ -1074,7 +1094,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         if (!bringPkgToFront(pkg, prelaunchPkg != null)) {
             notes.add("无法启动${target.label}（被系统拦截或未安装）")
         } else {
-            delay(1200)
+            awaitUiSettled(pkg, 320, 2200)
             if (ensureMainPage(target)) {
                 addAction("已在${target.label}首页（检测到底部标签栏）")
             } else {
@@ -1082,42 +1102,210 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 return notes.joinToString("\n· ")
             }
 
-            // 逐个点击白名单导航文字
-            target.navLabels.forEachIndexed { idx, label ->
-                if (stopRequested) return "已手动停止"
-                val isTab = idx == 0 // 微信「我」/ 支付宝「我的」是底部标签，只接受底部候选
-                val stage = if (mock) "演练：正在点「$label」…" else "正在点「$label」…"
-                _state.value = _state.value.copy(stage = stage)
-                postScanNotification(stage)
-                // 首次进入标签页后等待页面加载
-                if (!clickNavLabel(pkg, label, isTab)) {
-                    notes.add("在${target.label}里没找到可点击的「$label」（页面版本可能不同），已停在当前页；后续可手动点到账单下载页，等待新账单文件仍然有效")
-                    addAction("没找到「$label」，停止继续导航（不乱点其他文字）")
-                    return finishNavigation(target, mock, treeUri, baseline, cats, repo, notes)
-                }
-                addAction("点击「$label」")
-                delay(if (idx == 0) 1150 else 850)
+            val landed = if (target.source == "alipay") {
+                navigateAlipayBillPage(pkg, target, notes)
+            } else {
+                navigateWechatBillPage(pkg, target, mock, notes)
             }
-            // 可选：常见问题 → 下载账单
-            var last = target.navLabels.last()
-            for (opt in target.optionalLabels) {
-                if (stopRequested) return "已手动停止"
-                val stage = if (mock) "演练：正在尝试进入「$opt」…" else "正在尝试进入「$opt」…"
-                _state.value = _state.value.copy(stage = stage)
-                postScanNotification(stage)
-                if (clickNavLabel(pkg, opt, false, attempts = 8)) {
-                    addAction("点击「$opt」")
-                    last = opt
-                    delay(950)
-                } else {
-                    notes.add("没找到「$opt」，已停在「${target.navLabels.last()}」页；可以自己继续点到下载账单页，等待新账单文件仍然有效")
-                    break
-                }
+            if (stopRequested) return "已手动停止"
+            if (!landed) {
+                return if (mock) notes.joinToString("\n· ")
+                else finishNavigation(target, mock, treeUri, baseline, cats, repo, notes, landed = false)
             }
-            addAction("已到${target.label}「$last」页，停止自动点击，交给用户完成下载")
+
+            val purposeOk = selectPersonalPurpose(pkg, target, mock, notes)
+            if (stopRequested) return "已手动停止"
+            addAction(
+                if (purposeOk) "已到用途 / 时间选择页，停止自动点击，交给用户完成邮箱、身份验证与下载"
+                else "已停止自动点击（不乱点其他内容），继续等待新账单文件"
+            )
+            if (mock && !purposeOk) return notes.joinToString("\n· ")
         }
 
         return finishNavigation(target, mock, treeUri, baseline, cats, repo, notes, landed = true)
+    }
+
+    /** 微信 / 内置演练：我(底部 Tab) → 服务 → 钱包 → 账单 → 右上角「更多」→ 下载账单（旧「常见问题」路径兜底） */
+    private suspend fun navigateWechatBillPage(pkg: String, target: ScanTarget, mock: Boolean, notes: ArrayList<String>): Boolean {
+        val prefix = if (mock) "演练：" else ""
+        for (step in WECHAT_STEPS) {
+            if (stopRequested) return false
+            val stage = "${prefix}正在点「${step.label}」…"
+            _state.value = _state.value.copy(stage = stage)
+            postScanNotification(stage)
+            val ok = clickNavVerified(
+                pkg, step.label, labels = listOf(step.label), isTab = step.isTab,
+                expectAnchors = step.anchors, waitMs = if (mock) 3200 else 3800, attempts = 20, allowScroll = true,
+            )
+            if (!ok) {
+                if (navRefusedForSafety) {
+                    notes.add("安全拦截：${navSafetyReason.ifBlank { "待点击的按钮附近出现敏感词" }}，已立即停止继续导航（没有乱点其他内容）。")
+                } else {
+                    notes.add("在${target.label}里没找到 / 没点动「${step.label}」（或页面没有变化），已停在当前页；请自己继续点到下载账单页，轻记会继续等待新账单文件。")
+                }
+                addAction("没找到 / 没点动「${step.label}」，停止继续导航（不乱点其他文字）")
+                return false
+            }
+            addAction("点击「${step.label}」（已校验页面变化）")
+            awaitUiSettled(pkg, 240, 900)
+        }
+
+        val stageMenu = "${prefix}已到账单页，正在点右上角「更多」…"
+        _state.value = _state.value.copy(stage = stageMenu)
+        postScanNotification(stageMenu)
+        var entered = false
+
+        val moreOk = clickNavVerified(
+            pkg, "更多", labels = NavSafety.MORE_LABELS, isMore = true,
+            expectAnchors = WECHAT_MENU_ANCHORS, waitMs = 2600, attempts = 16,
+        )
+        if (moreOk) {
+            addAction("点击账单页右上角「更多」（已校验菜单弹出，跨窗口识别）")
+            if (clickNavVerified(pkg, "下载账单", labels = listOf("下载账单"), expectAnchors = WECHAT_PURPOSE_ANCHORS, waitMs = 3600, attempts = 20)) {
+                addAction("点击菜单里的「下载账单」（已校验进入用途页）")
+                entered = true
+            } else if (navRefusedForSafety) {
+                notes.add("安全拦截：${navSafetyReason}；已停在当前页，请自己完成下载。")
+                return false
+            }
+        } else if (navRefusedForSafety) {
+            notes.add("安全拦截：${navSafetyReason}；请自己完成下载。")
+            return false
+        }
+
+        if (!entered) {
+            val roots = safeRoots(pkg)
+            if (NavSafety.hasCredentialWords(collectWindowTexts(roots)) || treeHasEditable(roots)) return true
+            addAction("右上角「更多」路径没走通，尝试旧入口「常见问题」（兜底）")
+            val faqOk = clickNavVerified(pkg, "常见问题", labels = listOf("常见问题"), expectAnchors = listOf("下载账单"), waitMs = 2400, attempts = 10, allowScroll = true)
+            if (faqOk) {
+                addAction("点击「常见问题」（已校验页面变化）")
+                if (clickNavVerified(pkg, "下载账单", labels = listOf("下载账单"), expectAnchors = WECHAT_PURPOSE_ANCHORS, waitMs = 3600, attempts = 20)) {
+                    addAction("点击「下载账单」（已校验进入用途页）")
+                    entered = true
+                }
+            }
+        }
+
+        if (!entered) {
+            if (navRefusedForSafety) notes.add("安全拦截：${navSafetyReason}；已停手，请自己完成下载。")
+            else notes.add("没能自动进入账单下载页（微信版本可能不同）：请自己点账单页右上角「… → 下载账单」；轻记已停手并在当前页等待新账单文件。")
+            return false
+        }
+        return true
+    }
+
+    /** 支付宝：我的(底部 Tab) → 账单 → 右上角「更多」→ 开具交易流水证明 */
+    private suspend fun navigateAlipayBillPage(pkg: String, target: ScanTarget, notes: ArrayList<String>): Boolean {
+        if (stopRequested) return false
+        val sMe = "正在点「我的」…"
+        _state.value = _state.value.copy(stage = sMe)
+        postScanNotification(sMe)
+        val meOk = clickNavVerified(pkg, "我的", labels = listOf("我的"), isTab = true, expectAnchors = listOf("账单", "总资产", "余额"), waitMs = 3800, attempts = 20)
+        if (!meOk) {
+            if (navRefusedForSafety) notes.add("安全拦截：${navSafetyReason}，已停止继续导航（没有乱点其他内容）。")
+            else notes.add("在支付宝里没找到 / 没点动底部「我的」（或页面没有变化），已停在当前页；请自己点到「我的 → 账单」，轻记会继续等待新账单文件。")
+            addAction("没找到 / 没点动「我的」，停止继续导航")
+            return false
+        }
+        addAction("点击「我的」（已校验页面变化）")
+        awaitUiSettled(pkg, 240, 900)
+
+        val sBill = "正在点「账单」…"
+        _state.value = _state.value.copy(stage = sBill)
+        postScanNotification(sBill)
+        val billOk = clickNavVerified(pkg, "账单", labels = listOf("账单"), expectAnchors = ALIPAY_BILL_HUB_ANCHORS, waitMs = 3800, attempts = 20, allowScroll = true)
+        if (!billOk) {
+            if (navRefusedForSafety) notes.add("安全拦截：${navSafetyReason}，已停止继续导航。")
+            else notes.add("没找到 / 没点动支付宝「账单」（或页面没有变化），已停在当前页；请自己继续点到账单页，轻记会继续等待新账单文件。")
+            addAction("没找到 / 没点动「账单」，停止继续导航")
+            return false
+        }
+        addAction("点击「账单」（已校验页面变化）")
+        awaitUiSettled(pkg, 240, 900)
+
+        val sMenu = "已到账单页，正在点右上角「更多」…"
+        _state.value = _state.value.copy(stage = sMenu)
+        postScanNotification(sMenu)
+        val moreOk = clickNavVerified(pkg, "更多", labels = NavSafety.MORE_LABELS, isMore = true, expectAnchors = ALIPAY_MENU_ANCHORS, waitMs = 2600, attempts = 16)
+        if (!moreOk) {
+            if (navRefusedForSafety) notes.add("安全拦截：${navSafetyReason}，已停手，请自己完成下载。")
+            else notes.add("没找到账单页右上角「更多 / ···」（版本可能不同）：请自己点右上角「… → 开具交易流水证明」；轻记已停手并继续等待新账单文件。")
+            addAction("没点开账单页右上角「更多」，停止继续导航")
+            return false
+        }
+        addAction("点击账单页右上角「更多」（已校验菜单弹出，跨窗口识别）")
+
+        val optOk = clickNavVerified(pkg, "开具交易流水证明", labels = listOf("开具交易流水证明", "交易流水证明"), expectAnchors = ALIPAY_PURPOSE_ANCHORS, waitMs = 3800, attempts = 20)
+        if (!optOk) {
+            if (navRefusedForSafety) notes.add("安全拦截：${navSafetyReason}，已停手，请自己完成下载。")
+            else notes.add("没点上「开具交易流水证明」（菜单版本可能不同）：请自己点一下继续；轻记已停手并继续等待新账单文件。")
+            addAction("没点上「开具交易流水证明」，停止继续导航")
+            return false
+        }
+        addAction("点击「开具交易流水证明」（已校验进入用途页）")
+        return true
+    }
+
+    /** 用途页只点「用于个人对账」；支付宝只选中卡片不点「申请」，微信进入时间页前停手 */
+    private suspend fun selectPersonalPurpose(pkg: String, target: ScanTarget, mock: Boolean, notes: ArrayList<String>): Boolean {
+        if (stopRequested) return false
+        val prefix = if (mock) "演练：" else ""
+        val roots = safeRoots(pkg)
+        val texts = collectWindowTexts(roots)
+        if (NavSafety.hasCredentialWords(texts) || treeHasEditable(roots)) {
+            notes.add("检测到身份验证 / 邮箱 / 支付密码页面，已立即停手（没有点击、没有输入）。")
+            addAction("检测到身份验证 / 输入框页面，停止自动点击")
+            return false
+        }
+        if (texts.none { it.contains("用于个人对账") }) {
+            notes.add("已进入账单下载相关页面，但没有看到「用于个人对账」：请自己继续完成下载（轻记已停手）。")
+            return false
+        }
+        val isAlipay = target.source == "alipay"
+        val stage = if (isAlipay) "${prefix}正在选中「用于个人对账」用途卡片（不会点「申请」）…"
+        else "${prefix}正在点「用于个人对账」（只点这一个，不点其他按钮）…"
+        _state.value = _state.value.copy(stage = stage)
+        postScanNotification(stage)
+
+        val ok = clickNavVerified(
+            pkg, "用于个人对账", labels = listOf("用于个人对账"),
+            expectAnchors = if (isAlipay) null else WECHAT_AFTER_PURPOSE_ANCHORS,
+            waitMs = if (isAlipay) 600 else 3400, attempts = if (isAlipay) 10 else 18,
+        )
+        if (ok) {
+            addAction(if (isAlipay) "点击「用于个人对账」用途卡片（仍停留在用途页，绝不点「申请」）" else "点击「用于个人对账」（已校验进入时间选择页）")
+            if (isAlipay) {
+                notes.add("已选中「用于个人对账」：请自己点底部「申请」，再完成支付密码验证、时间范围和邮箱。轻记不会点「申请」、不会输入密码 / 邮箱。")
+            } else if (!mock) {
+                notes.add("已点「用于个人对账」并到达时间选择页：请自己选择账单时间、填邮箱并完成身份验证（「下一步」、邮箱、密码轻记都不点也不填）。")
+            }
+            return true
+        }
+
+        // 点击后页面已经跳走，但锚点识别没命中（例如微信版本文案不同）：再看一眼当前页
+        val afterRoots = safeRoots(pkg)
+        val after = collectWindowTexts(afterRoots)
+        if (isAlipay) {
+            notes.add("已到支付宝用途页但没点上「用于个人对账」：请自己点一下卡片，再点「申请」完成后续；轻记不会点「申请」、不会输入密码 / 邮箱。")
+            return false
+        }
+        if (NavSafety.hasCredentialWords(after) || treeHasEditable(afterRoots)) {
+            notes.add("已进入邮箱 / 身份验证页面，已立即停手（没有点击、没有输入）。")
+            addAction("检测到身份验证 / 输入框页面，停止自动点击")
+            return true
+        }
+        if (WECHAT_AFTER_PURPOSE_ANCHORS.any { a -> after.any { it.contains(a) } }) {
+            addAction("点击「用于个人对账」（页面已变化）")
+            if (!mock) notes.add("已点「用于个人对账」并到达时间选择页：请自己选择账单时间、填邮箱并完成身份验证（「下一步」、邮箱、密码轻记都不点也不填）。")
+            return true
+        }
+        if (navRefusedForSafety) {
+            notes.add("安全拦截：${navSafetyReason}。已停在用途页，请自己点「用于个人对账」并完成后续。")
+        } else {
+            notes.add("没点上「用于个人对账」（按钮位置或文案可能不同）：请自己点一下并完成后续；轻记已停手，等待新账单文件仍然有效。")
+        }
+        return false
     }
 
     /** 到达账单/下载账单页之后：mock 等待演练文件；真实流程监听授权文件夹里的新账单文件并自动导入 */
@@ -1155,7 +1343,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
                     val cleaned = cleanupMockRecords()
                     _state.value = _state.value.copy(imported = ins, skipped = sk)
                     notes.add("演练导入：识别 ${parsed.records.size} 笔，试写入新增 $ins 笔，重复跳过 $sk 笔；校验后清理演练记录 $cleaned 笔")
-                    val sb = StringBuilder("演练完成：已从模拟聊天页自动按返回回到首页，点「我 → 服务 → 钱包 → 账单 → 常见问题 → 下载账单」到达演练下载页，自动解析演练账单：可导入 ${parsed.records.size} 笔（跳过 ${parsed.skipped} 条），试写入新增 $ins 笔、重复跳过 $sk 笔，校验后已清理 $cleaned 笔演练记录，不会写入你的真实账本。")
+                    val sb = StringBuilder("演练完成：已从模拟聊天页自动按返回回到首页，点「我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账」到达演练下载页，自动解析演练账单：可导入 ${parsed.records.size} 笔（跳过 ${parsed.skipped} 条），试写入新增 $ins 笔、重复跳过 $sk 笔，校验后已清理 $cleaned 笔演练记录，不会写入你的真实账本。")
                     if (notes.isNotEmpty()) sb.append("\n· ").append(notes.joinToString("\n· "))
                     sb.append("\n下方操作记录可逐条核对：只有返回键和白名单导航，没有任何支付/密码/设置操作。")
                     return sb.toString()
@@ -1238,7 +1426,19 @@ class AutoBillAccessibilityService : AccessibilityService() {
     /** 把目标 App 调到前台；prelaunch 时说明界面刚拉起过它，只需确认是否在前台 + 必要时再拉一次 */
     private suspend fun bringPkgToFront(pkg: String, prelaunch: Boolean): Boolean {
         if (prelaunch) {
-            if (waitForPackage(pkg, 4000)) {
+            if (pkg == packageName) {
+                // 演练页和轻记主界面同包名：不能只看包名，要等「模拟演练页」这段横幅文字出现才算真的切到演练页
+                val end = SystemClock.uptimeMillis() + 4500
+                while (SystemClock.uptimeMillis() < end) {
+                    if (!currentCoroutineContext().isActive) return false
+                    val onMock = safeRoots(pkg).any { r -> collectTexts(r, limit = 60).any { it.contains("模拟演练页") } }
+                    if (onMock) {
+                        addAction("检测到演练页已在前台")
+                        return true
+                    }
+                    delay(150)
+                }
+            } else if (waitForPackage(pkg, 4000)) {
                 addAction("检测到底层目标 App 已在前台")
                 return true
             }
@@ -1267,8 +1467,8 @@ class AutoBillAccessibilityService : AccessibilityService() {
         val pkg = t.pkg
         for (attempt in 0..5) {
             if (!currentCoroutineContext().isActive) return false
-            val root = safeRoot(pkg)
-            if (root != null && isMainPage(root, t)) return true
+            val roots = safeRoots(pkg)
+            if (roots.any { isMainPage(it, t) }) return true
             if (attempt == 5) break
             val stage = if (t.isMock) "演练：检测到停在聊天页/子页面，按返回回到首页（第 ${attempt + 1} 次）…"
             else "检测到${t.label}不在首页（可能停在聊天页），按返回回到首页（第 ${attempt + 1} 次）…"
@@ -1276,13 +1476,13 @@ class AutoBillAccessibilityService : AccessibilityService() {
             postScanNotification(stage)
             addAction("${t.label}不在首页 → 按系统返回键（第 ${attempt + 1} 次，只按返回不乱点）")
             performGlobalAction(GLOBAL_ACTION_BACK)
-            delay(900)
+            awaitUiSettled(pkg, 320, 1600)
         }
-        return safeRoot(pkg)?.let { isMainPage(it, t) } ?: false
+        return safeRoots(pkg).any { isMainPage(it, t) }
     }
 
     private fun isMainPage(root: AccessibilityNodeInfo, t: ScanTarget): Boolean {
-        val screenH = resources.displayMetrics.heightPixels
+        val screenH = screenBounds().height()
         val bottomTexts = HashSet<String>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
@@ -1294,7 +1494,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 if (n.isVisibleToUser) {
                     val r = Rect()
                     n.getBoundsInScreen(r)
-                    if (r.centerY() >= screenH * 0.78f) {
+                    if (r.centerY() >= screenH * 0.76f) {
                         n.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { bottomTexts.add(it) }
                         n.contentDescription?.toString()?.trim()?.let { d ->
                             d.split('，', ',').forEach { part -> part.trim().takeIf { it.isNotEmpty() }?.let { bottomTexts.add(it) } }
@@ -1342,65 +1542,288 @@ class AutoBillAccessibilityService : AccessibilityService() {
         val end = SystemClock.uptimeMillis() + timeoutMs
         while (SystemClock.uptimeMillis() < end) {
             if (!currentCoroutineContext().isActive) return false
-            if (safeRoot(pkg) != null) return true
+            if (safeRoots(pkg).isNotEmpty()) return true
             delay(250)
         }
         return false
     }
 
-    // ---------------------------------------------------------------- 安全读取 / 点击
+    // ---------------------------------------------------------------- 安全读取 / 点击（v1.15）
 
-    /** 只有当前活动窗口的包名正是目标 App 时才返回根节点，其他任何界面一律不读 */
-    private fun safeRoot(pkg: String): AccessibilityNodeInfo? {
+    /** 当前真实屏幕范围（含状态栏）；用 currentWindowMetrics，避免大字体 / 手势导航下 displayMetrics 偏差 */
+    private fun screenBounds(): Rect {
         return try {
-            val r = rootInActiveWindow ?: return null
-            if (r.packageName == pkg) r else null
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val wm = getSystemService(WindowManager::class.java)
+                Rect(wm.currentWindowMetrics.bounds)
+            } else {
+                val dm = resources.displayMetrics
+                Rect(0, 0, dm.widthPixels, dm.heightPixels)
+            }
         } catch (_: Throwable) {
-            null
+            val dm = resources.displayMetrics
+            Rect(0, 0, dm.widthPixels, dm.heightPixels)
         }
     }
 
-    private suspend fun clickNavLabel(pkg: String, label: String, isTab: Boolean, attempts: Int = 14): Boolean {
-        if (!isAllowedNavLabel(label)) { Log.d("LightLedgerFlow", "label not allowed: $label"); return false }
-        for (i in 0 until attempts) {
-            if (!currentCoroutineContext().isActive) return false
-            val root = safeRoot(pkg)
-            if (root != null) {
-                val candidates = findLabelNodes(root, label)
-                val chosen = if (isTab) pickTabCandidate(candidates) else candidates.firstOrNull()
-                if (chosen != null && safeClick(chosen, label, pkg)) {
-                    Log.d("LightLedgerFlow", "clicked $label (attempt $i)")
-                    return true
-                }
-                if (i == attempts - 1) Log.d("LightLedgerFlow", "failed label=$label candidates=${candidates.size} chosen=${chosen != null}")
+    /**
+     * 取当前属于目标包名的所有可交互窗口根节点（按 Z 序，最上层在前）：
+     * 账单页右上角「更多」弹出的底部菜单 / Dialog 是独立 window，只读 rootInActiveWindow 可能拿到后面的页面。
+     */
+    private fun safeRoots(pkg: String): List<AccessibilityNodeInfo> {
+        val out = ArrayList<AccessibilityNodeInfo>(3)
+        try {
+            windows?.forEach { w ->
+                if (out.size >= 4) return@forEach
+                val r = try { w.root } catch (_: Throwable) { null }
+                if (r != null && r.packageName == pkg) out.add(r)
             }
-            delay(350)
+        } catch (_: Throwable) {
+        }
+        try {
+            val active = rootInActiveWindow
+            if (active != null && active.packageName == pkg) {
+                // 避免与 windows 中已加入的根重复（不同对象包装同一窗口时最多多遍历一次，不影响安全）
+                if (out.none { it.windowId == active.windowId && it == active }) out.add(active)
+            }
+        } catch (_: Throwable) {
+        }
+        return out
+    }
+
+    /** 只有当前活动窗口的包名正是目标 App 时才返回根节点，其他任何界面一律不读 */
+    private fun safeRoot(pkg: String): AccessibilityNodeInfo? = safeRoots(pkg).firstOrNull()
+
+    private fun collectWindowTexts(roots: List<AccessibilityNodeInfo>, limit: Int = 160): List<String> {
+        val out = ArrayList<String>()
+        val seen = HashSet<String>()
+        for (root in roots) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < 600 && out.size < limit) {
+                val n = queue.removeFirst()
+                visited++
+                try {
+                    if (n.isVisibleToUser) {
+                        n.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { if (seen.add(it)) out.add(it) }
+                        n.contentDescription?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { if (seen.add(it)) out.add(it) }
+                    }
+                    for (i in 0 until n.childCount) {
+                        val c = try { n.getChild(i) } catch (_: Exception) { null }
+                        if (c != null) queue.add(c)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        return out
+    }
+
+    private fun treeHasEditable(roots: List<AccessibilityNodeInfo>): Boolean {
+        for (root in roots) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < 500) {
+                val n = queue.removeFirst()
+                visited++
+                try {
+                    val cls = n.className?.toString().orEmpty()
+                    if (n.isVisibleToUser && (n.isEditable || n.isPassword || cls.contains("EditText", ignoreCase = true))) return true
+                    for (i in 0 until n.childCount) {
+                        val c = try { n.getChild(i) } catch (_: Exception) { null }
+                        if (c != null) queue.add(c)
+                    }
+                } catch (_: Exception) {
+                }
+            }
         }
         return false
     }
 
-    /** 在一个页面里按文字找节点（只认完全匹配，或 contentDescription 首段匹配，如「我，标签」） */
-    private fun findLabelNodes(root: AccessibilityNodeInfo, label: String): List<AccessibilityNodeInfo> {
+    /** 等界面事件安静下来（或到上限），比固定 delay 更可靠 */
+    private suspend fun awaitUiSettled(pkg: String, minQuietMs: Long = 300, maxWaitMs: Long = 1500) {
+        val start = SystemClock.uptimeMillis()
+        delay(100)
+        while (SystemClock.uptimeMillis() - start < maxWaitMs) {
+            if (!currentCoroutineContext().isActive) return
+            if (SystemClock.uptimeMillis() - lastNavEventAt >= minQuietMs) return
+            delay(80)
+        }
+    }
+
+    /** 等目标页面的任一锚点文字出现（跨所有目标包名窗口） */
+    private suspend fun waitForAnchors(pkg: String, anchors: List<String>, timeoutMs: Long = 3200): Boolean {
+        val end = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < end) {
+            if (!currentCoroutineContext().isActive) return false
+            val texts = collectWindowTexts(safeRoots(pkg))
+            if (texts.any { t -> anchors.any { t.contains(it) } }) return true
+            delay(140)
+        }
+        val texts = collectWindowTexts(safeRoots(pkg))
+        return texts.any { t -> anchors.any { t.contains(it) } }
+    }
+
+    /**
+     * 点击白名单文字并校验页面确实变化：
+     *  - 先 ACTION_CLICK 最近的可点击祖先；返回 true 但锚点没出现 → 下一次改用手势坐标点击兜底；
+     *  - 没有可点击祖先 → 直接手势点击；
+     *  - 每次点击前都检查敏感页 / 输入框 / 容器敏感词，命中立即停手。
+     */
+    private suspend fun clickNavVerified(
+        pkg: String,
+        label: String,
+        labels: List<String> = listOf(label),
+        isTab: Boolean = false,
+        isMore: Boolean = false,
+        expectAnchors: List<String>? = null,
+        waitMs: Long = 3200,
+        attempts: Int = 16,
+        allowScroll: Boolean = false,
+    ): Boolean {
+        if (labels.isEmpty() || labels.any { !NavSafety.isAllowedLabel(it) }) {
+            Log.d("LightLedgerFlow", "label not allowed: $label")
+            return false
+        }
+        var scrolls = 0
+        for (i in 0 until attempts) {
+            if (!currentCoroutineContext().isActive || stopRequested) return false
+            val roots = safeRoots(pkg)
+            if (roots.isEmpty()) { delay(220); continue }
+            val pageTexts = collectWindowTexts(roots)
+            if (NavSafety.hasCredentialWords(pageTexts) || treeHasEditable(roots)) {
+                navRefusedForSafety = true
+                navSafetyReason = "检测到身份验证 / 邮箱 / 输入框页面"
+                addAction("检测到身份验证 / 邮箱 / 输入框页面，已立即停止自动点击（没有输入、没有点任何按钮）")
+                return false
+            }
+            val chosen = selectBestCandidate(roots, labels, isTab, isMore)
+            if (chosen == null) {
+                Log.d("LightLedgerFlow", "no candidate for $label (attempt $i, roots=${roots.size})")
+                if (allowScroll && !isMore && scrolls < 2 && i > 0 && i % 5 == 4) {
+                    if (tryScrollForward(pkg, roots)) {
+                        scrolls++
+                        addAction("当前页没看到「$label」，在导航页轻轻上滑一次继续找")
+                        awaitUiSettled(pkg, 280, 1100)
+                        continue
+                    }
+                }
+                delay(220)
+                continue
+            }
+            val node = chosen.first
+            val clickable = chosen.second.first
+            val depth = chosen.second.second
+            val point = clickableTapPoint(node, clickable) ?: continue
+            if (!clickSafetyOk(pkg, label, node, clickable)) return false
+
+            val didNodeClick = if (clickable != null && i % 2 == 0) {
+                try { clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK) } catch (_: Throwable) { false }
+            } else false
+            val viaGesture = if (!didNodeClick) tapAndWait(point.x, point.y) else false
+            if (!didNodeClick && !viaGesture) {
+                Log.d("LightLedgerFlow", "tap failed for $label (attempt $i, at ${point.x},${point.y})")
+                delay(220)
+                continue
+            }
+            val mode = if (didNodeClick) "节点点击" else "手势兜底"
+            if (expectAnchors == null) {
+                Log.d("LightLedgerFlow", "clicked $label via $mode (attempt $i)")
+                delay(120)
+                return true
+            }
+            awaitUiSettled(pkg, 260, 1300)
+            if (waitForAnchors(pkg, expectAnchors, waitMs)) {
+                Log.d("LightLedgerFlow", "clicked $label via $mode and verified anchors (attempt $i)")
+                return true
+            }
+            Log.d("LightLedgerFlow", "clicked $label via $mode but anchors not seen (attempt $i)")
+            delay(180)
+        }
+        return false
+    }
+
+    private fun selectBestCandidate(
+        roots: List<AccessibilityNodeInfo>,
+        labels: List<String>,
+        isTab: Boolean,
+        isMore: Boolean,
+    ): Pair<AccessibilityNodeInfo, Pair<AccessibilityNodeInfo?, Int>>? {
+        var best: AccessibilityNodeInfo? = null
+        var bestClickable: AccessibilityNodeInfo? = null
+        var bestDepth = 0
+        var bestScore = Float.NEGATIVE_INFINITY
+        roots.forEachIndexed { idx, root ->
+            val nodes = findLabelNodes(root, labels)
+            for (n in nodes) {
+                var cur: AccessibilityNodeInfo? = n
+                var d = 0
+                var clickable: AccessibilityNodeInfo? = null
+                while (cur != null && d <= 5) {
+                    if (cur.isClickable && cur.isEnabled) { clickable = cur; break }
+                    cur = try { cur.parent } catch (_: Throwable) { null }
+                    d++
+                }
+                val score = candidateScore(n, clickable, d, isTab, isMore) + (roots.size - idx) * 5f
+                if (score > bestScore) {
+                    bestScore = score
+                    best = n
+                    bestClickable = clickable
+                    bestDepth = d
+                }
+            }
+        }
+        val b = best ?: return null
+        return b to (bestClickable to bestDepth)
+    }
+
+    private fun candidateScore(node: AccessibilityNodeInfo, clickable: AccessibilityNodeInfo?, depth: Int, isTab: Boolean, isMore: Boolean): Float {
+        try {
+            if (!node.isVisibleToUser || !node.isEnabled) return Float.NEGATIVE_INFINITY
+            val sb = screenBounds()
+            val nodeR = Rect()
+            node.getBoundsInScreen(nodeR)
+            if (nodeR.width() <= 0 || nodeR.height() <= 0) return Float.NEGATIVE_INFINITY
+            val target = clickable ?: node
+            val r = Rect()
+            target.getBoundsInScreen(r)
+            if (r.width() <= 0 || r.height() <= 0) return Float.NEGATIVE_INFINITY
+            if (isTab && r.centerY() < sb.top + sb.height() * 0.76f) return Float.NEGATIVE_INFINITY
+            if (isMore) {
+                if (r.centerX() < sb.left + sb.width() * 0.72f) return Float.NEGATIVE_INFINITY
+                if (r.centerY() > sb.top + sb.height() * 0.16f) return Float.NEGATIVE_INFINITY
+            }
+            var score = 100f - depth * 2f
+            if (clickable != null) score += 25f
+            val area = r.width().toLong() * r.height().toLong()
+            val screenArea = sb.width().toLong() * sb.height().toLong()
+            if (screenArea > 0 && area > screenArea * 0.4) score -= 40f
+            if (isMore && area > screenArea * 0.08) score -= 15f
+            return score
+        } catch (_: Throwable) {
+            return Float.NEGATIVE_INFINITY
+        }
+    }
+
+    /** 在一个窗口根节点里按文字找节点（完全匹配，或 contentDescription 首段匹配，如「我，标签」「更多，按钮」） */
+    private fun findLabelNodes(root: AccessibilityNodeInfo, labels: List<String>): List<AccessibilityNodeInfo> {
         val out = ArrayList<AccessibilityNodeInfo>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
         queue.add(root)
         var visited = 0
-        while (queue.isNotEmpty() && visited < 600) {
+        while (queue.isNotEmpty() && visited < 700) {
             val n = queue.removeFirst()
             visited++
             try {
                 if (n.isVisibleToUser && n.isEnabled) {
                     val text = n.text?.toString()?.trim().orEmpty()
                     val desc = n.contentDescription?.toString()?.trim().orEmpty()
-                    val descHead = desc.split('，', ',').firstOrNull()?.trim().orEmpty()
-                    if (text == label || desc == label || descHead == label) out.add(n)
+                    if (NavSafety.matchesLabel(text, desc, labels)) out.add(n)
                 }
                 for (i in 0 until n.childCount) {
-                    val c = try {
-                        n.getChild(i)
-                    } catch (_: Exception) {
-                        null
-                    }
+                    val c = try { n.getChild(i) } catch (_: Exception) { null }
                     if (c != null) queue.add(c)
                 }
             } catch (_: Exception) {
@@ -1409,69 +1832,81 @@ class AutoBillAccessibilityService : AccessibilityService() {
         return out
     }
 
-    /** 底部 Tab（我 / 我的）只接受屏幕最下方 24% 区域内的候选；找不到就返回 null，绝不退回点页面中间的「我」 */
-    private fun pickTabCandidate(candidates: List<AccessibilityNodeInfo>): AccessibilityNodeInfo? {
-        if (candidates.isEmpty()) return null
-        val screenH = resources.displayMetrics.heightPixels
-        val withBounds = candidates.mapNotNull { node ->
-            val r = Rect()
-            try {
-                node.getBoundsInScreen(r)
-            } catch (_: Exception) {
+    /** 节点（或其最近可点击祖先）的点击点：与所有祖先 bounds、屏幕 bounds 的交集中心；空交集返回 null */
+    private fun clickableTapPoint(node: AccessibilityNodeInfo, clickable: AccessibilityNodeInfo?): PointF? {
+        return try {
+            val sb = screenBounds()
+            var r = Rect(sb)
+            var cur: AccessibilityNodeInfo? = clickable ?: node
+            var depth = 0
+            while (cur != null && depth <= 12) {
+                val b = Rect()
+                cur.getBoundsInScreen(b)
+                if (b.width() <= 0 || b.height() <= 0) return null
+                if (!r.intersect(b)) return null
+                cur = try { cur.parent } catch (_: Throwable) { null }
+                depth++
             }
-            if (r.centerY() >= screenH * 0.76f && r.width() > 0 && r.height() > 0) node to r else null
+            if (r.width() <= 0 || r.height() <= 0) null else PointF(r.exactCenterX(), r.exactCenterY())
+        } catch (_: Throwable) {
+            null
         }
-        return withBounds.maxByOrNull { (_, r) -> r.centerY() }?.first
     }
 
-    private fun isAllowedNavLabel(label: String): Boolean =
-        label in ALLOWED_NAV_LABELS && FORBIDDEN_WORDS.none { label.contains(it) }
-
-    /**
-     * 点击一个白名单导航文字。先找它最近的可点击祖先做 ACTION_CLICK；
-     * 点击前把该可点击容器里的所有文字再检查一遍，只要出现支付/转账/确认/开通/设置等词就直接拒绝。
-     */
-    private fun safeClick(node: AccessibilityNodeInfo, label: String, pkg: String): Boolean {
-        if (!isAllowedNavLabel(label)) return false
-        var cur: AccessibilityNodeInfo? = node
-        var depth = 0
-        var clickable: AccessibilityNodeInfo? = null
-        while (cur != null && depth <= 4) {
-            if (cur.isClickable && cur.isEnabled) {
-                clickable = cur
-                break
-            }
-            cur = try {
-                cur.parent
-            } catch (_: Exception) {
-                null
-            }
-            depth++
-        }
-        if (clickable != null) {
-            if (clickable.packageName != pkg) return false
-            val texts = collectTexts(clickable)
-            if (texts.any { t -> FORBIDDEN_WORDS.any { t.contains(it) } }) {
-                Log.d("LightLedgerFlow", "refused click $label texts=$texts")
+    private fun clickSafetyOk(pkg: String, label: String, node: AccessibilityNodeInfo, clickable: AccessibilityNodeInfo?): Boolean {
+        if (!NavSafety.isAllowedLabel(label)) return false
+        if (!currentCoroutineContextSafe()) return false
+        try {
+            if (node.packageName != pkg) return false
+            if (clickable != null && clickable.packageName != pkg) return false
+            val cls = node.className?.toString().orEmpty()
+            if (node.isEditable || node.isPassword || cls.contains("EditText", ignoreCase = true)) return false
+            val container = clickable ?: (try { node.parent } catch (_: Throwable) { null }) ?: node
+            val texts = collectTexts(container)
+            if (NavSafety.hasForbiddenTexts(texts)) {
+                navRefusedForSafety = true
+                navSafetyReason = "「$label」附近出现敏感词"
                 addAction("已拒绝点击「$label」：按钮附近出现敏感词，安全起见停下")
+                Log.d("LightLedgerFlow", "refused click $label (sensitive words, texts=${texts.size})")
                 return false
             }
-            val ok = try {
-                clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
-            } catch (_: Exception) {
-                false
-            }
-            if (ok) return true
-        }
-        // 文字本身不可点击（如普通 TextView）：只对这一个白名单文字的中心做一次轻点
-        val r = Rect()
-        try {
-            node.getBoundsInScreen(r)
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
             return false
         }
-        if (r.width() <= 0 || r.height() <= 0) return false
-        return tap(r.exactCenterX(), r.exactCenterY())
+        return true
+    }
+
+    private fun currentCoroutineContextSafe(): Boolean = !stopRequested
+
+    /** 只在导航页找不到目标时轻滑一次，让被大字体挤出屏幕的导航项露出来；不做账单列表扫描 */
+    private suspend fun tryScrollForward(pkg: String, roots: List<AccessibilityNodeInfo>): Boolean {
+        var scrollable: AccessibilityNodeInfo? = null
+        outer@ for (root in roots) {
+            val queue = ArrayDeque<AccessibilityNodeInfo>()
+            queue.add(root)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < 500) {
+                val n = queue.removeFirst()
+                visited++
+                try {
+                    if (n.isVisibleToUser && n.isScrollable && n.packageName == pkg) { scrollable = n; break@outer }
+                    for (i in 0 until n.childCount) {
+                        val c = try { n.getChild(i) } catch (_: Exception) { null }
+                        if (c != null) queue.add(c)
+                    }
+                } catch (_: Exception) {
+                }
+            }
+        }
+        if (scrollable != null) {
+            val ok = try { scrollable!!.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) } catch (_: Throwable) { false }
+            if (ok) { delay(380); return true }
+        }
+        val sb = screenBounds()
+        val x = sb.exactCenterX()
+        val y1 = sb.top + sb.height() * 0.72f
+        val y2 = sb.top + sb.height() * 0.38f
+        return swipeVerticalAndWait(x, y1, y2, 320)
     }
 
     private fun collectTexts(root: AccessibilityNodeInfo, limit: Int = 24): List<String> {
@@ -1499,12 +1934,39 @@ class AutoBillAccessibilityService : AccessibilityService() {
         return out
     }
 
-    private fun tap(x: Float, y: Float): Boolean {
+    /** 手势轻点并等系统回调完成（60ms），比只看 dispatchGesture 返回值更可靠 */
+    private suspend fun tapAndWait(x: Float, y: Float): Boolean {
         return try {
             val path = Path().apply { moveTo(x, y) }
             val stroke = GestureDescription.StrokeDescription(path, 0, 60)
             val gesture = GestureDescription.Builder().addStroke(stroke).build()
-            dispatchGesture(gesture, null, null)
+            val done = CompletableDeferred<Boolean>()
+            val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) { done.complete(true) }
+                override fun onCancelled(gestureDescription: GestureDescription?) { done.complete(false) }
+            }, null)
+            if (!dispatched) return false
+            withTimeoutOrNull(1200L) { done.await() } ?: false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private suspend fun swipeVerticalAndWait(x: Float, yFrom: Float, yTo: Float, durationMs: Long = 320): Boolean {
+        return try {
+            val path = Path().apply {
+                moveTo(x, yFrom)
+                lineTo(x, yTo)
+            }
+            val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            val done = CompletableDeferred<Boolean>()
+            val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) { done.complete(true) }
+                override fun onCancelled(gestureDescription: GestureDescription?) { done.complete(false) }
+            }, null)
+            if (!dispatched) return false
+            withTimeoutOrNull(1600L) { done.await() } ?: false
         } catch (_: Throwable) {
             false
         }
