@@ -6,34 +6,40 @@
     android:background="@drawable/widget_bg"
     android:gravity="center_vertical"
     android:orientation="vertical"
-    android:padding="18dp">
+    android:paddingStart="18dp"
+    android:paddingTop="14dp"
+    android:paddingEnd="18dp"
+    android:paddingBottom="14dp">
 
     <TextView
         android:id="@+id/widget_title"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
+        android:letterSpacing="0.02"
         android:text="轻记 · 本月支出"
-        android:textColor="#4A5580"
-        android:textSize="13sp" />
+        android:textColor="#52618C"
+        android:textSize="12sp" />
 
     <TextView
         android:id="@+id/widget_month"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="2dp"
+        android:includeFontPadding="false"
         android:text="¥0.00"
-        android:textColor="#1B2559"
-        android:textSize="28sp"
+        android:textColor="#172554"
+        android:textSize="30sp"
         android:textStyle="bold" />
 
     <TextView
         android:id="@+id/widget_sub"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="4dp"
+        android:layout_marginTop="5dp"
         android:ellipsize="end"
-        android:maxLines="1"
-        android:text="今日支出 ¥0.00"
-        android:textColor="#4A5580"
+        android:lineSpacingExtra="2dp"
+        android:maxLines="2"
+        android:text="今日支出 ¥0.00 · 点我记一笔"
+        android:textColor="#4A5880"
         android:textSize="12sp" />
 </LinearLayout>

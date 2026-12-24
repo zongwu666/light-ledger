@@ -56,6 +56,8 @@ class LedgerRepository(context: Context) {
                         migrateLegacyFields { p -> _migrationProgress.value = p }
                     }.onFailure { Log.w("LedgerRepository", "旧版加密迁移失败，稍后重试：${it.javaClass.simpleName}") }
                 }
+                runCatching { recategorizeOthersV118() }
+                    .onFailure { Log.w("LedgerRepository", "v1.18 旧账智能重分类失败：${it.javaClass.simpleName}") }
                 reloadInternal()
             } catch (t: Throwable) {
                 Log.w("LedgerRepository", "后台加载失败：${t.javaClass.simpleName}")
@@ -191,6 +193,77 @@ class LedgerRepository(context: Context) {
         }
     }
 
+    /**
+     * v1.18 一次性重分类：只处理分类仍为「其他」的支出，按新规则（店名优先、含学校统一算餐饮）重猜。
+     * 不会覆盖用户手动改过的其他分类；全部更新放在一个事务里，成功后才写标记。
+     */
+    private fun recategorizeOthersV118() {
+        if (settingsPrefs.getBoolean("auto_category_v118b_done", false)) return
+        val d = db.writableDatabase
+        val cats = ArrayList<Triple<Long, String, Int>>()
+        d.rawQuery("SELECT id,name,type FROM categories", null).use { c ->
+            while (c.moveToNext()) cats.add(Triple(c.getLong(0), c.getString(1) ?: "", c.getInt(2)))
+        }
+        val expenseType = 0
+        val otherIds = cats.filter { it.second == "其他" && it.third == expenseType }.map { it.first }.toSet()
+        if (otherIds.isEmpty()) {
+            settingsPrefs.edit().putBoolean("auto_category_v118b_done", true).apply()
+            return
+        }
+        val nameToId = cats.filter { it.third == expenseType }.associate { it.second to it.first }
+        val plan = ArrayList<Pair<Long, Long>>()
+        val inClause = otherIds.joinToString(",") { it.toString() }
+        d.rawQuery(
+            "SELECT id,note,merchant FROM transactions WHERE type=? AND category_id IN ($inClause)",
+            arrayOf(expenseType.toString()),
+        ).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                val note = CryptoBox.decrypt(c.getString(1) ?: "")
+                val merchant = CryptoBox.decrypt(c.getString(2) ?: "")
+                val guess = AutoCategory.categoryNameForMerchant(merchant, note, expenseType)
+                if (guess != "其他") {
+                    nameToId[guess]?.let { plan.add(id to it) }
+                }
+            }
+        }
+        // 修正上一轮「美团」把单车 / 打车误归餐饮的记录（含学校仍保持餐饮）
+        val diningId = nameToId["餐饮"]
+        val transportId = nameToId["交通"]
+        if (diningId != null && transportId != null) {
+            val ride = listOf("单车", "打车", "出行")
+            val school = listOf("学校", "校园", "大学", "学院", "食堂", "饭堂")
+            d.rawQuery(
+                "SELECT id,merchant FROM transactions WHERE type=? AND category_id=?",
+                arrayOf(expenseType.toString(), diningId.toString()),
+            ).use { c ->
+                while (c.moveToNext()) {
+                    val id = c.getLong(0)
+                    val merchant = CryptoBox.decrypt(c.getString(1) ?: "")
+                    if (school.any { merchant.contains(it, true) }) continue
+                    if (ride.any { merchant.contains(it, true) }) plan.add(id to transportId)
+                }
+            }
+        }
+        if (plan.isNotEmpty()) {
+            d.beginTransaction()
+            try {
+                for ((id, catId) in plan) {
+                    d.update(
+                        "transactions",
+                        ContentValues().apply { put("category_id", catId) },
+                        "id=?",
+                        arrayOf(id.toString()),
+                    )
+                }
+                d.setTransactionSuccessful()
+            } finally {
+                d.endTransaction()
+            }
+        }
+        settingsPrefs.edit().putBoolean("auto_category_v118b_done", true).apply()
+    }
+
     /** 支付成功页 / 账单详情页识别用：账本里是否已有同金额、同类型、时间相近的一笔 */
     fun recentSimilar(amountCents: Long, type: Int, timeMillis: Long, windowMs: Long = 120_000L): Boolean =
         _records.value.any {
@@ -203,7 +276,7 @@ class LedgerRepository(context: Context) {
         rememberedCategoryId(merchant, type)?.let { id ->
             cats.firstOrNull { it.id == id && it.type == type }?.let { return it }
         }
-        val guess = AutoCategory.categoryNameFor("$merchant $note", type)
+        val guess = AutoCategory.categoryNameForMerchant(merchant, note, type)
         return cats.firstOrNull { it.type == type && it.name == guess }
             ?: cats.firstOrNull { it.type == type && it.name == "其他" }
             ?: cats.firstOrNull { it.type == type }

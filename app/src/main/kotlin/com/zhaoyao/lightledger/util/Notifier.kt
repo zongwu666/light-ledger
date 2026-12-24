@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat
 import com.zhaoyao.lightledger.MainActivity
 import com.zhaoyao.lightledger.R
 import com.zhaoyao.lightledger.data.TYPE_EXPENSE
+import com.zhaoyao.lightledger.service.AutoRecordActionReceiver
 import com.zhaoyao.lightledger.service.PayPromptDismissReceiver
 import org.json.JSONArray
 import org.json.JSONObject
@@ -38,6 +39,8 @@ object Notifier {
     const val PAY_CHANNEL_ID = "pay_confirm"
     const val PROMPT_NOTIFICATION_ID = 7101
     const val ACTION_DISMISS_PROMPT = "com.zhaoyao.lightledger.action.DISMISS_PAY_PROMPT"
+    const val ACTION_UNDO_AUTO_RECORD = "com.zhaoyao.lightledger.action.UNDO_AUTO_RECORD"
+    const val AUTO_RECORD_NOTIFICATION_BASE = 7300
 
     fun ensureChannel(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -48,8 +51,8 @@ object Notifier {
                 }
             )
             mgr.createNotificationChannel(
-                NotificationChannel(PAY_CHANNEL_ID, "付款后提醒记账", NotificationManager.IMPORTANCE_HIGH).apply {
-                    description = "检测到付款成功后弹出提醒，让你一键选择是否记一笔"
+                NotificationChannel(PAY_CHANNEL_ID, "付款后自动记账", NotificationManager.IMPORTANCE_HIGH).apply {
+                    description = "检测到付款成功后自动写入账本，并可在通知上直接撤销"
                     enableVibration(true)
                     // 锁屏只显示脱敏后的通用文案，不显示金额和商户
                     lockscreenVisibility = Notification.VISIBILITY_PRIVATE
@@ -168,6 +171,70 @@ object Notifier {
         try {
             NotificationManagerCompat.from(context).notify(PROMPT_NOTIFICATION_ID, notification)
         } catch (_: SecurityException) {
+        }
+    }
+
+    /** v1.18：付款完成已自动写入账本后的通知，带「撤销」按钮（只删轻记里的这笔记录） */
+    fun showAutoRecorded(
+        context: Context,
+        recordId: Long,
+        amountCents: Long,
+        merchantLabel: String,
+        categoryName: String,
+        timeMillis: Long = System.currentTimeMillis(),
+    ) {
+        if (!canPost(context) || recordId <= 0) return
+        ensureChannel(context)
+        val amountText = centsToYuan(amountCents)
+        val title = "已自动记账 $amountText"
+        val text = "${merchantLabel.ifBlank { "一笔付款" }}（$categoryName）"
+        val openPi = PendingIntent.getActivity(
+            context, 7201,
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val undoIntent = Intent(context, AutoRecordActionReceiver::class.java).apply {
+            action = ACTION_UNDO_AUTO_RECORD
+            addFlags(Intent.FLAG_RECEIVER_FOREGROUND)
+            putExtra(AutoRecordActionReceiver.EXTRA_RECORD_ID, recordId)
+        }
+        val undoPi = PendingIntent.getBroadcast(
+            context, 7202 + (recordId % 500).toInt(), undoIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val publicVersion = NotificationCompat.Builder(context, PAY_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_input_add)
+            .setContentTitle("轻记")
+            .setContentText("已自动记录一笔付款，解锁后可查看或撤销")
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .build()
+        val builder = NotificationCompat.Builder(context, PAY_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_input_add)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText("付款完成，已自动记入「$categoryName」：$amountText · ${merchantLabel.ifBlank { "一笔付款" }}。\n如果不想记这笔，可以点下面的「撤销」，只删除这条记录。"))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
+            .setWhen(timeMillis)
+            .setShowWhen(true)
+            .setTimeoutAfter(15 * 60 * 1000L)
+            .setAutoCancel(true)
+            .setContentIntent(openPi)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "撤销", undoPi)
+        try {
+            NotificationManagerCompat.from(context).notify(AUTO_RECORD_NOTIFICATION_BASE + (recordId % 500).toInt(), builder.build())
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun cancelAutoRecorded(context: Context, recordId: Long) {
+        try {
+            NotificationManagerCompat.from(context).cancel(AUTO_RECORD_NOTIFICATION_BASE + (recordId % 500).toInt())
+        } catch (_: Exception) {
         }
     }
 

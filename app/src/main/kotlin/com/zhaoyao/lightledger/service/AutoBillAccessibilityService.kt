@@ -21,6 +21,7 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.util.Log
 import android.os.Looper
@@ -43,10 +44,13 @@ import com.zhaoyao.lightledger.data.TxRecord
 import com.zhaoyao.lightledger.data.Category
 import com.zhaoyao.lightledger.data.LedgerRepository
 import com.zhaoyao.lightledger.util.AutoCategory
+import com.zhaoyao.lightledger.util.AutoRecorder
 import com.zhaoyao.lightledger.util.BillAutoDiscovery
 import com.zhaoyao.lightledger.util.BillCandidate
 import com.zhaoyao.lightledger.util.BillImporter
 import com.zhaoyao.lightledger.util.BillScanner
+import com.zhaoyao.lightledger.util.BillVault
+import com.zhaoyao.lightledger.util.MergeSummary
 import com.zhaoyao.lightledger.util.Notifier
 import com.zhaoyao.lightledger.util.NavSafety
 import com.zhaoyao.lightledger.util.ParsedBill
@@ -450,6 +454,8 @@ class AutoBillAccessibilityService : AccessibilityService() {
         private val ALIPAY_BILL_HUB_ANCHORS = listOf("筛选", "搜索", "全部账单", "账单分类")
         private val ALIPAY_MENU_ANCHORS = listOf("开具交易流水证明", "交易流水证明", "账单设置")
         private val ALIPAY_PURPOSE_ANCHORS = listOf("用于个人对账", "选择申请用途", "用于材料证明")
+    private val ALIPAY_RANGE_ANCHORS = listOf("交易流水范围", "时间范围", "最近一个月", "近一个月", "最近三个月", "自定义", "交易类型")
+
 
         private data class NavStep(val label: String, val isTab: Boolean, val anchors: List<String>)
 
@@ -765,6 +771,40 @@ class AutoBillAccessibilityService : AccessibilityService() {
             .putInt("watch_recent_type", parsed.type)
             .putLong("watch_recent_at", now)
             .apply()
+
+        // v1.18：真实付款默认直接自动入账（不再等用户点「记一笔」），通知里可以一键「撤销」；演练页仍走确认卡
+        if (prefs.getBoolean("auto_record", true) && sourceKey != "mockpay") {
+            serviceScope.launch(Dispatchers.IO) {
+                val outcome = AutoRecorder.recordIfNew(repo, prefill, sourceLabel, categoryName)
+                withContext(Dispatchers.Main) {
+                    if (outcome.recorded) {
+                        Notifier.cancelPayPrompt(this@AutoBillAccessibilityService)
+                        Notifier.showAutoRecorded(
+                            context = this@AutoBillAccessibilityService,
+                            recordId = outcome.recordId,
+                            amountCents = parsed.amountCents,
+                            merchantLabel = parsed.merchant,
+                            categoryName = outcome.categoryName,
+                            timeMillis = parsed.timeMillis,
+                        )
+                        _payState.value = _payState.value.copy(
+                            lastHeadline = headlineOf(parsed, sourceLabel, outcome.categoryName),
+                            lastAction = "已自动记账并写入账本（通知栏可点「撤销」）",
+                            lastAt = now,
+                            overlayShown = false,
+                        )
+                    } else {
+                        _payState.value = _payState.value.copy(
+                            lastHeadline = headlineOf(parsed, sourceLabel, outcome.categoryName),
+                            lastAction = if (outcome.duplicate) "账本里已有同金额记录，已跳过重复自动记账" else "金额无效，未自动记账",
+                            lastAt = now,
+                            overlayShown = false,
+                        )
+                    }
+                }
+            }
+            return
+        }
 
         val cardShown = showPayOverlay(prefill, parsed, categoryName, sourceLabel, duplicatePossible)
         var notified = false
@@ -1873,9 +1913,28 @@ class AutoBillAccessibilityService : AccessibilityService() {
         return true
     }
 
-    /** 支付宝：我的(底部 Tab) → 账单 → 右上角「更多」→ 开具交易流水证明 */
+    /** 支付宝：优先用官方「开具交易流水证明」小程序入口直达用途页，失败再走 我的→账单→更多 */
+    private suspend fun openAlipayStatementPortal(): Boolean {
+        return try {
+            val intent = Intent(
+                Intent.ACTION_VIEW,
+                Uri.parse("alipays://platformapi/startapp?appId=68687823&url=%2Fwww%2Findex.html&startMultApp=YES&appClearTop=false"),
+            ).apply { addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+            startActivity(intent)
+            delay(1400)
+            waitForAnchors("com.eg.android.AlipayGphone", ALIPAY_PURPOSE_ANCHORS, timeoutMs = 3600)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** 支付宝：官方流水证明入口 → 用途页（备用：我的(底部 Tab) → 账单 → 右上角「更多」→ 开具交易流水证明） */
     private suspend fun navigateAlipayBillPage(pkg: String, target: ScanTarget, notes: ArrayList<String>): Boolean {
         if (stopRequested) return false
+        if (openAlipayStatementPortal()) {
+            addAction("通过支付宝官方「开具交易流水证明」入口直达用途页")
+            return true
+        }
         val sMe = "正在点「我的」…"
         _state.value = _state.value.copy(stage = sMe)
         postScanNotification(sMe)
@@ -1941,7 +2000,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
             return false
         }
         val isAlipay = target.source == "alipay"
-        val stage = if (isAlipay) "${prefix}正在选中「用于个人对账」用途卡片（不会点「申请」）…"
+        val stage = if (isAlipay) "${prefix}正在选中「用于个人对账」用途卡片…"
         else "${prefix}正在点「用于个人对账」（只点这一个，不点其他按钮）…"
         _state.value = _state.value.copy(stage = stage)
         postScanNotification(stage)
@@ -1952,10 +2011,14 @@ class AutoBillAccessibilityService : AccessibilityService() {
             waitMs = if (isAlipay) 600 else 3400, attempts = if (isAlipay) 10 else 18,
         )
         if (ok) {
-            addAction(if (isAlipay) "点击「用于个人对账」用途卡片（仍停留在用途页，绝不点「申请」）" else "点击「用于个人对账」（已校验进入时间选择页）")
             if (isAlipay) {
-                notes.add("已选中「用于个人对账」：请自己点底部「申请」，再完成支付密码验证、时间范围和邮箱。轻记不会点「申请」、不会输入密码 / 邮箱。")
-            } else if (!mock) {
+                addAction("点击「用于个人对账」用途卡片")
+                awaitUiSettled(pkg, 260, 1200)
+                val step = advanceAlipayPersonalStatement(pkg, notes)
+                return step
+            }
+            addAction("点击「用于个人对账」（已校验进入时间选择页）")
+            if (!mock) {
                 notes.add("已点「用于个人对账」并到达时间选择页：请自己选择账单时间、填邮箱并完成身份验证（「下一步」、邮箱、密码轻记都不点也不填）。")
             }
             return true
@@ -1984,6 +2047,179 @@ class AutoBillAccessibilityService : AccessibilityService() {
             notes.add("没点上「用于个人对账」（按钮位置或文案可能不同）：请自己点一下并完成后续；轻记已停手，等待新账单文件仍然有效。")
         }
         return false
+    }
+
+    /**
+     * v1.18：支付宝「用于个人对账」之后继续走自己的流水证明申请：
+     * 点「申请」→ 交易流水范围页（选自定义时间，见后续实现）；遇到密码 / 邮箱 / 输入框 / 身份验证立即停手。
+     */
+    private suspend fun advanceAlipayPersonalStatement(pkg: String, notes: ArrayList<String>): Boolean {
+        if (stopRequested) return false
+        val stage = "支付宝：正在点「申请」进入交易流水范围页…"
+        _state.value = _state.value.copy(stage = stage)
+        postScanNotification(stage)
+        val applyOk = clickNavVerified(
+            pkg, "申请", labels = listOf("申请"),
+            expectAnchors = ALIPAY_RANGE_ANCHORS, waitMs = 4200, attempts = 18,
+            alipayStatement = true, pageMustContain = listOf("用于个人对账"),
+        )
+        if (!applyOk) {
+            if (navRefusedForSafety) notes.add("安全拦截：${navSafetyReason}，已停手（没有输入密码 / 邮箱）。")
+            else notes.add("没点上支付宝「申请」（或页面没有变化）：请自己点底部「申请」继续；轻记已停手并继续等待新账单文件。")
+            addAction("没点上「申请」，停止自动点击")
+            return false
+        }
+        addAction("点击「申请」（已校验进入交易流水范围页）")
+        awaitUiSettled(pkg, 260, 1300)
+        val roots = safeRoots(pkg)
+        val texts = collectWindowTexts(roots)
+        if (NavSafety.hasCredentialWords(texts) || treeHasEditable(roots)) {
+            notes.add("已点「申请」后遇到密码 / 邮箱 / 输入框页，已立即停手（没有输入任何内容）。")
+            return true
+        }
+        val rangeOk = configureAlipayYearRange(pkg, notes)
+        if (stopRequested) return true
+        if (rangeOk) {
+            notes.add("已把支付宝交易流水范围设为「自定义」近一年（结束=今天，开始=去年今天）；请自己填邮箱并完成身份验证后提交，账单会发到邮箱，下载附件后轻记会自动识别并合并。轻记不输入邮箱、密码、验证码，也不点最终提交。")
+        } else {
+            notes.add("已进入支付宝「交易流水范围」页但没能自动设好时间：请自己选择近一年（结束=今天，开始=去年今天）、填邮箱并完成身份验证后提交；轻记已停手并继续等待新账单文件。")
+        }
+        return true
+    }
+
+    /**
+     * 支付宝交易流水范围页：保证「全部交易」→ 点「自定义」→ 尽量把开始设为去年今天、结束设为今天。
+     * 只操作时间范围相关控件；遇到邮箱 / 密码 / 输入框 / 身份验证立即停手，绝不点最终发送或输入邮箱。
+     */
+    private suspend fun configureAlipayYearRange(pkg: String, notes: ArrayList<String>): Boolean {
+        val today = LocalDate.now()
+        val start = today.minusYears(1)
+        val before = collectWindowTexts(safeRoots(pkg))
+        if (before.none { it.contains("交易流水范围") || it.contains("时间范围") || it.contains("自定义") }) {
+            notes.add("没看到支付宝「交易流水范围」页：请自己选择时间（开始=去年今天 $start，结束=今天 $today）。")
+            return false
+        }
+        if (before.any { it.contains("全部交易") }) {
+            clickNavVerified(
+                pkg, "全部交易", labels = listOf("全部交易"),
+                expectAnchors = null, waitMs = 450, attempts = 5, alipayStatement = true,
+            )
+        }
+        val stage = "支付宝：正在选择时间范围「自定义」…"
+        _state.value = _state.value.copy(stage = stage)
+        postScanNotification(stage)
+        val customOk = clickNavVerified(
+            pkg, "自定义", labels = listOf("自定义"),
+            expectAnchors = null, waitMs = 700, attempts = 10, alipayStatement = true,
+        )
+        if (!customOk) {
+            notes.add("没点上支付宝「自定义」时间范围：请自己选择 开始=$start、结束=$today。")
+            return false
+        }
+        addAction("点击时间范围「自定义」")
+        awaitUiSettled(pkg, 260, 1100)
+
+        // 有些版本自定义页会直接给「近一年 / 最近一年」快捷项
+        val after = collectWindowTexts(safeRoots(pkg))
+        val quick = listOf("近一年", "最近一年", "过去一年").firstOrNull { q -> after.any { it.contains(q) } }
+        if (quick != null) {
+            val ok = clickNavVerified(
+                pkg, quick, labels = listOf(quick),
+                expectAnchors = null, waitMs = 600, attempts = 8, alipayStatement = true,
+            )
+            if (ok) {
+                addAction("选择「$quick」（结束=今天，开始=去年今天）")
+                awaitUiSettled(pkg, 260, 900)
+                return true
+            }
+        }
+
+        // 若自定义日期框是可编辑文本（部分版本是输入框），直接填入开始=去年今天、结束=今天
+        val roots = safeRoots(pkg)
+        val texts = collectWindowTexts(roots)
+        if (NavSafety.hasCredentialWords(texts)) {
+            notes.add("自定义日期页出现密码 / 邮箱 / 身份验证字样，已立即停手。")
+            return false
+        }
+        val edits = ArrayList<AccessibilityNodeInfo>()
+        collectEditableNodes(roots, edits)
+        if (edits.isNotEmpty() && !treeHasEditableExceptDates(edits)) {
+            val ordered = edits.sortedWith(compareBy({ nodeScreenTop(it) }, { nodeScreenLeft(it) }))
+            if (ordered.size >= 2) {
+                val a = ordered[0]
+                val b = ordered[1]
+                val fmtStart = dateFormatLike(a, start)
+                val fmtEnd = dateFormatLike(b, today)
+                val set1 = setNodeText(a, fmtStart)
+                val set2 = setNodeText(b, fmtEnd)
+                addAction("填写自定义日期：开始 $fmtStart，结束 $fmtEnd（成功=${set1 && set2}）")
+                if (set1 && set2) {
+                    clickNavVerified(
+                        pkg, "确定", labels = listOf("确定"),
+                        expectAnchors = null, waitMs = 500, attempts = 5, alipayStatement = true,
+                    )
+                    awaitUiSettled(pkg, 260, 900)
+                    val shown = collectWindowTexts(safeRoots(pkg)).joinToString(" ")
+                    val y1 = start.year.toString(); val y2 = today.year.toString()
+                    if (shown.contains(y1) && shown.contains(y2)) {
+                        addAction("已校验日期范围包含 $y1 与 $y2")
+                        return true
+                    }
+                }
+            }
+        }
+
+        // 日期滚轮 / 日历弹窗版本：不盲目乱点日期，交给用户确认起止日期（已帮忙切到自定义）
+        notes.add("已切到支付宝「自定义」时间范围：请在当前日期选择页确认 开始=$start、结束=$today，然后自己点下一步填邮箱完成申请（轻记不输入邮箱 / 密码）。")
+        return false
+    }
+
+    private fun nodeScreenTop(node: AccessibilityNodeInfo): Int {
+        val r = Rect(); node.getBoundsInScreen(r); return r.top
+    }
+
+    private fun nodeScreenLeft(node: AccessibilityNodeInfo): Int {
+        val r = Rect(); node.getBoundsInScreen(r); return r.left
+    }
+
+    private fun collectEditableNodes(nodes: List<AccessibilityNodeInfo>, out: MutableList<AccessibilityNodeInfo>) {
+        for (n in nodes) collectEditableNodes(n, out)
+    }
+
+    private fun collectEditableNodes(node: AccessibilityNodeInfo, out: MutableList<AccessibilityNodeInfo>) {
+        val cls = node.className?.toString().orEmpty()
+        if (node.isEditable || cls.contains("EditText")) out.add(node)
+        for (i in 0 until node.childCount) {
+            val child = try { node.getChild(i) } catch (_: Throwable) { null }
+            if (child != null) collectEditableNodes(child, out)
+        }
+    }
+
+    private fun treeHasEditableExceptDates(edits: List<AccessibilityNodeInfo>): Boolean =
+        edits.any { n ->
+            val hint = "${n.hintText ?: ""} ${n.text ?: ""}"
+            !Regex("日期|时间|开始|结束|\\d{4}").containsMatchIn(hint)
+        }
+
+    private fun dateFormatLike(node: AccessibilityNodeInfo, date: LocalDate): String {
+        val sample = "${node.text ?: ""} ${node.hintText ?: ""}"
+        return when {
+            sample.contains("年") -> "${date.year}年${date.monthValue}月${date.dayOfMonth}日"
+            sample.contains("/") -> "%04d/%02d/%02d".format(date.year, date.monthValue, date.dayOfMonth)
+            sample.contains(".") -> "%04d.%02d.%02d".format(date.year, date.monthValue, date.dayOfMonth)
+            else -> "%04d-%02d-%02d".format(date.year, date.monthValue, date.dayOfMonth)
+        }
+    }
+
+    private fun setNodeText(node: AccessibilityNodeInfo, value: String): Boolean {
+        return try {
+            val args = Bundle().apply {
+                putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+            }
+            node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     /** 到达账单/下载账单页之后：mock 等待演练文件；真实流程监听授权文件夹里的新账单文件并自动导入 */
@@ -2123,20 +2359,41 @@ class AutoBillAccessibilityService : AccessibilityService() {
             if (parsed.records.isEmpty()) {
                 return "发现账单文件「${cand.name}」但没有识别到收支记录（跳过 ${parsed.skipped} 条）。若文件经过修改或不是微信/支付宝/京东账单导出文件，请到「我的 → 导入设置与安全规则」查看支持的格式。"
             }
-            val (ins, sk, archived) = withContext(Dispatchers.IO) {
+            var archivedNote: String? = null
+            var mergeSummary = MergeSummary()
+            val (ins, sk) = withContext(Dispatchers.IO) {
                 val counts = repo.addRecordsBulk(parsed.records)
-                val archiveNote = if (cand.origin == "disk") {
+                archivedNote = if (cand.origin == "disk") {
                     runCatching {
                         BillAutoDiscovery.archive(this@AutoBillAccessibilityService, treeUri, cand.file, cand.name, bytes)
                     }.getOrNull()
                 } else null
-                Triple(counts.first, counts.second, archiveNote)
+                // v1.18：自动把下载目录 / 轻记账单 / 已授权文件夹里的旧账单一并合并成一份，删除旧文件腾出空间
+                if (diskAccess || treeUri != null) {
+                    mergeSummary = runCatching {
+                        val (sum, recs) = BillVault.consolidate(
+                            this@AutoBillAccessibilityService, treeUri,
+                            repo.categories.value.ifEmpty { cats }, deleteSources = true,
+                        )
+                        if (recs.isNotEmpty()) repo.addRecordsBulk(recs)
+                        sum
+                    }.getOrDefault(MergeSummary())
+                }
+                counts
             }
             _state.value = _state.value.copy(imported = ins, skipped = sk)
             val source = parsed.label
             val from = if (cand.origin == "disk") "手机下载目录" else "已授权文件夹"
             val sb = StringBuilder("已自动导入：从${from}发现「${cand.name}」（$source），可导入 ${parsed.records.size} 笔（跳过 ${parsed.skipped} 条），新增 $ins 笔，重复跳过 $sk 笔，已自动分类去重。")
-            if (!archived.isNullOrBlank()) sb.append("\n· $archived")
+            if (!archivedNote.isNullOrBlank()) sb.append("\n· $archivedNote")
+            if (mergeSummary.mergedWritten && mergeSummary.filesMerged > 0) {
+                sb.append("\n· 已自动合并去重：${mergeSummary.filesMerged} 份账单 → 轻记合并账单.csv（去重后 ${mergeSummary.mergedRecords} 笔），删除旧账单 ${mergeSummary.deletedFiles} 个，释放 ${humanBytes(mergeSummary.freedBytes)}；只保留这一份合并账单。")
+                if (mergeSummary.keptFiles.isNotEmpty()) {
+                    sb.append("\n· 保留未合并文件：${mergeSummary.keptFiles.take(4).joinToString("、")}（无法识别或没有删除权限）")
+                }
+            } else if ((diskAccess || treeUri != null) && !mergeSummary.mergedWritten) {
+                sb.append("\n· 新旧账单合并写入失败，原账单已保留；可到「我的 → 账单自动导入」点「自动导入并合并账单」重试。")
+            }
             if (notes.isNotEmpty()) sb.append("\n· ").append(notes.joinToString("\n· "))
             sb.append("\n回到「明细」就能看到新记的账。")
             return sb.toString()
@@ -2438,8 +2695,11 @@ class AutoBillAccessibilityService : AccessibilityService() {
         waitMs: Long = 3200,
         attempts: Int = 16,
         allowScroll: Boolean = false,
+        alipayStatement: Boolean = false,
+        pageMustContain: List<String>? = null,
     ): Boolean {
-        if (labels.isEmpty() || labels.any { !NavSafety.isAllowedLabel(it) }) {
+        val labelOk = { l: String -> NavSafety.isAllowedLabel(l) || (alipayStatement && NavSafety.isAlipayStatementLabel(l)) }
+        if (labels.isEmpty() || labels.any { !labelOk(it) }) {
             Log.d("LightLedgerFlow", "label not allowed: $label")
             return false
         }
@@ -2454,6 +2714,10 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 navSafetyReason = "检测到身份验证 / 邮箱 / 输入框页面"
                 addAction("检测到身份验证 / 邮箱 / 输入框页面，已立即停止自动点击（没有输入、没有点任何按钮）")
                 return false
+            }
+            if (pageMustContain != null && pageMustContain.none { a -> pageTexts.any { it.contains(a) } }) {
+                delay(220)
+                continue
             }
             val chosen = selectBestCandidate(roots, labels, isTab, isMore)
             if (chosen == null) {
@@ -2473,7 +2737,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
             val clickable = chosen.second.first
             val depth = chosen.second.second
             val point = clickableTapPoint(node, clickable) ?: continue
-            if (!clickSafetyOk(pkg, label, node, clickable)) return false
+            if (!clickSafetyOk(pkg, label, node, clickable, alipayStatement)) return false
 
             val didNodeClick = if (clickable != null && i % 2 == 0) {
                 try { clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK) } catch (_: Throwable) { false }
@@ -2609,8 +2873,9 @@ class AutoBillAccessibilityService : AccessibilityService() {
         }
     }
 
-    private fun clickSafetyOk(pkg: String, label: String, node: AccessibilityNodeInfo, clickable: AccessibilityNodeInfo?): Boolean {
-        if (!NavSafety.isAllowedLabel(label)) return false
+    private fun clickSafetyOk(pkg: String, label: String, node: AccessibilityNodeInfo, clickable: AccessibilityNodeInfo?, alipayStatement: Boolean = false): Boolean {
+        val specialAlipay = alipayStatement && NavSafety.isAlipayStatementLabel(label)
+        if (!NavSafety.isAllowedLabel(label) && !specialAlipay) return false
         if (!currentCoroutineContextSafe()) return false
         try {
             if (node.packageName != pkg) return false
@@ -2619,7 +2884,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
             if (node.isEditable || node.isPassword || cls.contains("EditText", ignoreCase = true)) return false
             val container = clickable ?: (try { node.parent } catch (_: Throwable) { null }) ?: node
             val texts = collectTexts(container)
-            if (NavSafety.hasForbiddenTexts(texts)) {
+            if (NavSafety.hasForbiddenTexts(texts) && !specialAlipay) {
                 navRefusedForSafety = true
                 navSafetyReason = "「$label」附近出现敏感词"
                 addAction("已拒绝点击「$label」：按钮附近出现敏感词，安全起见停下")
@@ -2727,4 +2992,10 @@ class AutoBillAccessibilityService : AccessibilityService() {
             false
         }
     }
+}
+
+private fun humanBytes(bytes: Long): String = when {
+    bytes <= 0L -> "0 KB"
+    bytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", bytes / (1024.0 * 1024.0))
+    else -> String.format(java.util.Locale.US, "%.1f KB", bytes / 1024.0)
 }

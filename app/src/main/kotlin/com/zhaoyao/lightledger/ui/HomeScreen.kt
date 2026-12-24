@@ -5,7 +5,9 @@ import com.zhaoyao.lightledger.i18n.tr
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +20,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -30,19 +35,23 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -83,8 +92,10 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.time.ZoneId
 
-private const val MONTH_PAGE_COUNT = 25
-private const val MONTH_BASE_PAGE = 12
+private const val MONTH_BACK_YEARS = 60
+private const val MONTH_FORWARD_MONTHS = 24
+private const val MONTH_PAGE_COUNT = MONTH_BACK_YEARS * 12 + MONTH_FORWARD_MONTHS + 1
+private const val MONTH_BASE_PAGE = MONTH_BACK_YEARS * 12
 
 @Composable
 fun HomeScreen(
@@ -107,6 +118,27 @@ fun HomeScreen(
     var searchOpen by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     var showReceipt by remember { mutableStateOf(false) }
+    var showMonthPicker by remember { mutableStateOf(false) }
+    var pickerYear by remember { mutableIntStateOf(today.year) }
+    val monthCounts = remember(records) {
+        records.groupingBy { YearMonth.from(java.time.Instant.ofEpochMilli(it.timeMillis).atZone(ZoneId.systemDefault()).toLocalDate()) }
+            .eachCount()
+    }
+    val earliestYm = remember(records) {
+        records.minOfOrNull { it.timeMillis }?.let {
+            YearMonth.from(java.time.Instant.ofEpochMilli(it).atZone(ZoneId.systemDefault()).toLocalDate())
+        }
+    }
+    fun pageOf(ym: YearMonth): Int =
+        (MONTH_BASE_PAGE + (ym.year - baseYm.year) * 12 + (ym.monthValue - baseYm.monthValue))
+            .coerceIn(0, MONTH_PAGE_COUNT - 1)
+    fun jumpTo(ym: YearMonth) {
+        val target = pageOf(ym)
+        scope.launch {
+            if (kotlin.math.abs(target - pagerState.currentPage) <= 24) pagerState.animateScrollToPage(target)
+            else pagerState.scrollToPage(target)
+        }
+    }
     val receiptDays = remember(records) { buildReceiptDays(records) }
     val todayRecords = remember(records) { records.filter { it.timeMillis.toLocalDate() == today } }
     val currentYm = baseYm.plusMonths((pagerState.currentPage - MONTH_BASE_PAGE).toLong())
@@ -166,10 +198,16 @@ fun HomeScreen(
                 }) {
                     Icon(Icons.Default.ChevronLeft, contentDescription = tr("上个月"))
                 }
-                Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text(currentYm.toCn(), style = MaterialTheme.typography.titleMedium)
+                Column(
+                    Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable {
+                        pickerYear = currentYm.year
+                        showMonthPicker = true
+                    }.padding(vertical = 2.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(currentYm.toCn() + " ▾", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary)
                     Text(
-                        tr("左右滑动切换月份"),
+                        tr("点击选年月 · 左右滑动切换"),
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -204,6 +242,23 @@ fun HomeScreen(
         }
     }
 
+    if (showMonthPicker) {
+        MonthPickerDialog(
+            initialYear = pickerYear,
+            selectedYm = currentYm,
+            currentYm = baseYm,
+            earliestYm = earliestYm,
+            monthCounts = monthCounts,
+            minYear = baseYm.year - MONTH_BACK_YEARS,
+            maxYear = baseYm.year + 1,
+            onDismiss = { showMonthPicker = false },
+            onPick = { ym ->
+                showMonthPicker = false
+                jumpTo(ym)
+            },
+        )
+    }
+
     if (showReceipt) {
         ReceiptDialog(
             days = receiptDays,
@@ -212,6 +267,119 @@ fun HomeScreen(
             onDismiss = { showReceipt = false },
         )
     }
+}
+
+@Composable
+private fun MonthPickerDialog(
+    initialYear: Int,
+    selectedYm: YearMonth,
+    currentYm: YearMonth,
+    earliestYm: YearMonth?,
+    monthCounts: Map<YearMonth, Int>,
+    minYear: Int,
+    maxYear: Int,
+    onDismiss: () -> Unit,
+    onPick: (YearMonth) -> Unit,
+) {
+    var year by remember(initialYear) { mutableIntStateOf(initialYear.coerceIn(minYear, maxYear)) }
+    val years = remember(minYear, maxYear) { (maxYear downTo minYear).toList() }
+    val yearState = rememberLazyListState(initialFirstVisibleItemIndex = (maxYear - year).coerceAtLeast(0))
+    LaunchedEffect(year) {
+        val idx = (maxYear - year).coerceIn(0, years.lastIndex)
+        if (kotlin.math.abs(yearState.firstVisibleItemIndex - idx) > 2) yearState.scrollToItem(idx.coerceAtLeast(0))
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(tr("选择年月")) },
+        text = {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = { year = (year - 1).coerceAtLeast(minYear) }, enabled = year > minYear) {
+                        Icon(Icons.Default.ChevronLeft, contentDescription = tr("上一年"))
+                    }
+                    Text(
+                        tr("%s年").replace("%s", year.toString()),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.weight(1f),
+                    )
+                    IconButton(onClick = { year = (year + 1).coerceAtMost(maxYear) }, enabled = year < maxYear) {
+                        Icon(Icons.Default.ChevronRight, contentDescription = tr("下一年"))
+                    }
+                }
+                LazyRow(state = yearState, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    items(years) { y ->
+                        val selected = y == year
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            contentColor = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.clickable { year = y },
+                        ) {
+                            Text(
+                                tr("%s年").replace("%s", y.toString()),
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            )
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { onPick(currentYm) }) { Text(tr("回到本月")) }
+                    if (earliestYm != null) {
+                        TextButton(onClick = { onPick(earliestYm) }) { Text(tr("最早一笔")) }
+                    }
+                }
+                for (row in 0 until 4) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for (col in 0 until 3) {
+                            val m = row * 3 + col + 1
+                            val ym = YearMonth.of(year, m)
+                            val count = monthCounts[ym] ?: 0
+                            val isSelected = ym == selectedYm
+                            val isCurrent = ym == currentYm
+                            val bg = when {
+                                isSelected -> MaterialTheme.colorScheme.primary
+                                count > 0 -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+                            }
+                            val fg = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = bg,
+                                contentColor = fg,
+                                border = if (isCurrent && !isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier.weight(1f).clickable { onPick(ym) },
+                            ) {
+                                Column(
+                                    Modifier.padding(vertical = 8.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        tr("%s月").replace("%s", m.toString()),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = if (isSelected || count > 0) FontWeight.SemiBold else FontWeight.Normal,
+                                    )
+                                    Text(
+                                        if (count > 0) tr("%s笔").replace("%s", count.toString()) else "—",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isSelected) fg.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Text(
+                    tr("带底色和笔数的月份有账单，点一下就能直接跳过去。"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        confirmButton = { TextButton(onClick = onDismiss) { Text(tr("关闭")) } },
+    )
 }
 
 @Composable

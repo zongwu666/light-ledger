@@ -240,7 +240,7 @@ fun ProfileScreen(
             }
             prefs.edit().putString("bill_tree_uri", uri.toString()).apply()
             billFolderAuthorized = true
-            resultMsg = tr("账单文件夹已授权：轻记会把它作为备用监听目录，并优先把识别到的账单归档到这里。")
+            resultMsg = tr("账单文件夹已授权：自动检测到的账单会直接移动到所选文件夹；合并后只保留「轻记合并账单.csv」。")
         }
     }
 
@@ -274,6 +274,14 @@ fun ProfileScreen(
             context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
         } catch (_: Exception) {
             resultMsg = tr("这台手机找不到无障碍设置页，请手动到：设置 → 更多设置 → 无障碍 → 无障碍功能，找到「轻记 · 下载并导入账单」并打开。")
+        }
+    }
+
+    fun openNotificationSettings() {
+        try {
+            context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
+        } catch (_: Exception) {
+            resultMsg = tr("这台手机打不开通知使用权设置，请手动到：设置 → 通知与控制中心 → 通知使用权 → 找到轻记并打开。")
         }
     }
 
@@ -475,9 +483,12 @@ fun ProfileScreen(
         else -> tr("跟随系统")
     }
     val payStatusText = when {
-        !a11yOn -> tr("未开无障碍")
         !payWatchEnabled -> tr("已暂停")
-        payState.listening -> tr("监听中")
+        autoRecord && listenerOn && payState.listening -> tr("自动入账中")
+        autoRecord && listenerOn -> tr("已开启 · 等待连接")
+        autoRecord -> tr("已开启 · 未开通知使用权")
+        !a11yOn -> tr("确认提醒 · 未开无障碍")
+        payState.listening -> tr("确认提醒 · 监听中")
         else -> tr("等待连接")
     }
 
@@ -542,7 +553,7 @@ fun ProfileScreen(
             Text(tr("账单自动导入"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.height(4.dp))
             Text(
-                tr("微信 / 支付宝账单：自动导航到下载页并设好近一年日期；下载完成后自动识别新账单、归档并导入，不用手动挪文件。"),
+                tr("微信 / 支付宝自动导航设好近一年日期并导入；拼多多 / 淘宝 / 京东支持导入订单导出文件；点「自动导入并合并」会把重复日期的多份账单合成一份并删掉旧文件。"),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
@@ -565,7 +576,7 @@ fun ProfileScreen(
                         Column(Modifier.weight(1f)) {
                             Text(tr("免手动移动：自动识别下载的账单"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text(
-                                tr("开启后只扫描「下载 / 文档」里的账单文件，识别到就自动导入并复制到「轻记账单」。" ),
+                                tr("开启后只扫描「下载 / 文档」里的账单文件，识别到就自动导入并直接移动到所选账单文件夹（未选择则移到「下载/轻记账单」）。" ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -605,6 +616,24 @@ fun ProfileScreen(
                     },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(tr("支付宝：下载并导入账单")) }
+                Spacer(Modifier.height(6.dp))
+                Button(
+                    onClick = {
+                        resultMsg = tr("正在扫描并合并账单，请稍候…")
+                        vm.autoImportAndMerge { msg -> resultMsg = msg }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(tr("自动导入并合并账单（去重、删旧文件）")) }
+                Spacer(Modifier.height(6.dp))
+                OutlinedButton(
+                    onClick = { billPicker.launch(arrayOf("*/*")) },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(tr("拼多多 / 淘宝 / 京东：选择订单导出文件")) }
+                Text(
+                    tr("拼多多 / 淘宝 / 京东手机 App 不提供买家一键导出：请在电脑端导出订单 xlsx / csv 后发到手机，放到「下载」目录可自动识别，也可点上面按钮手动选择。合并时会按订单号 / 交易单号去重。"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
             }
             if (shownScanMsg.isNotBlank() && !scanState.running) {
                 Spacer(Modifier.height(8.dp))
@@ -876,9 +905,9 @@ fun ProfileScreen(
                     Modifier.padding(18.dp).heightIn(max = 640.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(tr("付款后自动识别"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(tr("付款后自动记账"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(
-                        tr("付完款后，轻记只读当前「支付成功 / 账单详情」页上的文字，识别金额和商户，在屏幕底部弹出确认卡（同时发通知 / 澎湃岛）。点「记一笔」才会打开记账面板，点保存才入库；不点不记。"),
+                        tr("付完款后，轻记读取「支付成功 / 账单详情」页或支付通知里的金额与商户，直接自动记一笔（按店名智能分类，同一笔 90 秒内只记一次），并在通知栏留一个「撤销」按钮；关掉下面的「付款完成后自动入账」则退回确认提醒。全程不点付款、不输入、不改任何设置。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -888,9 +917,18 @@ fun ProfileScreen(
                             OutlinedButton(onClick = { showPayDialog = false; showA11yGuide = true }) { Text(tr("去开启")) }
                         }
                     }
-                    PaySwitchRow(tr("付款后自动识别总开关"), tr("关闭后完全不读支付页面，常驻通知也一起收起"), payWatchEnabled) { checked ->
+                    PaySwitchRow(tr("付款完成后自动入账"), tr("开启后不再弹确认卡，直接写入账本；通知栏可撤销"), autoRecord) { checked ->
+                        autoRecord = checked
+                        prefs.edit().putBoolean("auto_record", checked).apply()
+                    }
+                    HorizontalDivider()
+                    PaySwitchRow(tr("付款后自动识别总开关"), tr("关闭后完全不读支付页面和支付通知，常驻通知也一起收起"), payWatchEnabled) { checked ->
                         payWatchEnabled = checked
                         savePayPref("pay_watch_enabled", checked)
+                    }
+                    HorizontalDivider()
+                    PaySwitchRow(tr("通知使用权"), tr("读取微信 / 支付宝 / 淘宝 / 京东 / 拼多多的支付成功通知（不读聊天内容）"), listenerOn) { _ ->
+                        openNotificationSettings()
                     }
                     HorizontalDivider()
                     PaySwitchRow(tr("支付宝"), tr("识别支付成功页与账单详情页"), payWatchAlipay) { checked ->
@@ -912,9 +950,13 @@ fun ProfileScreen(
                             Text(tr("识别状态"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                             Text(
                                 when {
+                                    !payWatchEnabled -> tr("⚪ 已暂停：打开总开关后恢复识别")
+                                    autoRecord && listenerOn && payState.listening -> tr("🟢 自动记账中：支付成功页 / 支付通知 / 账单详情页都会直接入账，可在通知栏撤销")
+                                    autoRecord && listenerOn -> tr("🟡 通知使用权已开，等待系统连接无障碍服务…（如一直不生效请到系统设置重新开关一次通知使用权）")
+                                    autoRecord && !listenerOn && a11yOn -> tr("🟡 无障碍已开，但通知使用权未开：微信 / 支付宝支付成功页仍会自动入账，通知渠道不会触发")
+                                    autoRecord -> tr("⚪ 还没开启无障碍服务或通知使用权，暂时无法自动记账")
                                     !a11yOn -> tr("⚪ 还没开启无障碍服务")
-                                    !payWatchEnabled -> tr("⚪ 已暂停：打开总开关后恢复只读识别")
-                                    payState.listening -> tr("🟢 正在监听：付完款看到支付成功页或账单详情页就会弹确认卡")
+                                    payState.listening -> tr("🟢 正在监听：付完款会弹确认卡，点「记一笔」才会入库")
                                     else -> tr("🟡 开关已开，等待系统连接无障碍服务…")
                                 },
                                 style = MaterialTheme.typography.bodySmall,
@@ -1110,13 +1152,13 @@ fun ProfileScreen(
                     )
 
                     HorizontalDivider()
-                    Text(tr("v1.17：下载期间自动发现并导入"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    Text(tr("v1.18：下载期间自动发现、自动合并去重"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
                     Text(
                         tr("1. 微信：我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账；支付宝：我的 → 账单 → 右上角更多 → 开具交易流水证明 → 用于个人对账。\n") +
                             tr("2. 微信新版会屏蔽无障碍节点，改用本机离线 OCR 认页面文字并逐页点白名单；截图只在内存识别，不保存、不上传。\n") +
-                            tr("3. 自动把账单时间设为「自定义时间」：结束 = 当天，开始 = 去年今天（正好一年），每次按当天重新计算。\n") +
-                            tr("4. 到「用于个人对账」后的时间页即停手：下一步、邮箱、身份验证全部由你自己完成。\n") +
-                            tr("5. 等待期间同时监听手机「下载 / 文档」目录（需开启自动识别）和已授权文件夹：只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB），稳定写入后自动解析、去重、分类入库，并复制一份到「下载 / 轻记账单」或已授权文件夹。\n") +
+                            tr("3. 微信自动把时间设为「自定义时间」，支付宝自动点「申请 → 全部交易 → 自定义」：结束 = 当天，开始 = 去年今天（正好一年），每次按当天重新计算。\n") +
+                            tr("4. 微信时间页、支付宝「下一步」之后即停手：邮箱、身份验证、解压密码全部由你自己完成（轻记不输入邮箱 / 密码 / 验证码）。\n") +
+                            tr("5. 等待期间同时监听手机「下载 / 文档」目录（需开启自动识别）和已授权文件夹：只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB），稳定写入后自动解析、去重、分类入库，并直接移动到所选账单文件夹（未选择则移到「下载 / 轻记账单」），原位置不留重复文件。\n") +
                             tr("6. 以后每次下载新账单都会重复同样的流程，不用再授权；15 分钟没等到文件才自动结束，随时可停止。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1127,9 +1169,9 @@ fun ProfileScreen(
                             Text(tr("🛡 下载并导入，五条硬规矩"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
                             Text(
                                 tr("① 启动时若停在聊天页，只按系统「返回」回首页（最多 5 次），绝不点聊天文字 / 头像 / 输入框；\n") +
-                                    tr("② 只点白名单导航：我 / 我的 / 服务 / 钱包 / 账单 / 更多 / 下载账单 / 常见问题 / 开具交易流水证明 / 用于个人对账；每一步核对页面锚点，点不动才用手势兜底；\n") +
-                                    tr("③ 绝不点「申请」、下一步、支付、转账、确认、密码、验证码、开通、设置等按钮，不输入一个字；页面出现身份验证 / 邮箱 / 输入框 / 密码立即停手；\n") +
-                                    tr("④ 到「用于个人对账」后只把时间设为近一年（结束=今天、开始=去年今天），不碰下一步 / 邮箱 / 身份验证；\n") +
+                                    tr("② 只点白名单导航：我 / 我的 / 服务 / 钱包 / 账单 / 更多 / 下载账单 / 常见问题 / 开具交易流水证明 / 用于个人对账；支付宝流水证明额外只允许「申请 / 全部交易 / 自定义 / 确定 / 日期相关」，每一步核对页面锚点；\n") +
+                                    tr("③ 绝不点发送、支付、转账、密码、验证码、开通、设置等按钮，不输入一个字；页面出现邮箱输入框 / 身份验证 / 支付密码立即停手；\n") +
+                                    tr("④ 只把时间设为近一年（结束=今天、开始=去年今天）：微信在时间页设完即停，支付宝设到「交易流水范围」后由你自己确认日期、点下一步并填邮箱；\n") +
                                     tr("⑤ 随时能停：通知栏和这里都能一键停止；下载完成后的新账单自动识别、归档、入库；不碰付款、转账，不改任何系统或第三方 App 设置。"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -1163,7 +1205,7 @@ fun ProfileScreen(
                             tr("3. 回到轻记「我的」，看到「无障碍已开」后再点「微信 / 支付宝：下载并导入账单」。\n") +
                             tr("4. 若系统弹「轻记将查看屏幕内容」之类提示，选允许 / 继续。\n") +
                             tr("5. 若想在下载完成后自动识别账单，再到「我的 → 账单自动导入」点「开启自动识别」，在系统设置里允许轻记读取下载目录（只扫描账单文件）。\n") +
-                            tr("6. 轻记只负责白名单导航并等待新账单文件；下一步、邮箱、身份验证、解压密码全部由你自己完成，轻记不碰、不输入、不读取。"),
+                            tr("6. 轻记只负责白名单导航并等待新账单文件；支付宝到交易流水范围后停下，下一步、邮箱、身份验证、解压密码全部由你自己完成，轻记不碰、不输入、不读取。"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
@@ -1192,10 +1234,10 @@ fun ProfileScreen(
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        tr("开启后，轻记在「下载并导入账单」等待期间只扫描手机「下载 / 文档」里新出现的账单文件（csv / xlsx / zip，≤15MB），识别到就自动导入，并复制一份到「下载 / 轻记账单」文件夹，不用你手动移动。\n\n") +
+                        tr("开启后，轻记在「下载并导入账单」等待期间只扫描手机「下载 / 文档」里新出现的账单文件（csv / xlsx / zip，≤15MB），识别到就自动导入，并直接移动到所选账单文件夹（未选择则移到「下载 / 轻记账单」），原位置不留重复文件。\n\n") +
                             tr("· 只按文件名匹配「账单 / 微信 / 支付宝 / 订单 / 导出」等关键词，不读相册、聊天记录或其他应用数据；\n") +
                             tr("· 不自动改任何系统设置；权限随时可以在系统设置里收回；\n") +
-                            tr("· 不填写邮箱 / 密码 / 验证码，不点下一步，不碰付款转账。"),
+                            tr("· 不填写邮箱 / 密码 / 验证码，不点发送，不碰付款转账。"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
@@ -1225,14 +1267,14 @@ fun ProfileScreen(
                 Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(tr("接下来轻记会："), fontWeight = FontWeight.SemiBold)
                     Text(
-                        tr("1. 打开微信 / 支付宝：若停在聊天页，只用系统「返回」回到首页（最多 5 次，绝不点聊天内容）；\n") +
-                            tr("2. 只点白名单导航并逐页校验锚点：微信「我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账」，支付宝「我的 → 账单 → 右上角更多 → 开具交易流水证明 → 用于个人对账」（只选中用途卡片，绝不点「申请」）；点不动时自动改用手势点击兜底；\n") +
-                            tr("3. 微信时间页自动设为「自定义时间」：结束 = 当天、开始 = 去年今天（正好一年），每次按当天重新计算；之后立即停手：下一步、邮箱、身份验证、解压密码全部由你自己完成；\n") +
-                            tr("4. 等待期间自动识别手机「下载 / 文档」和已授权文件夹里的新账单：解析 → 分类去重 → 写入账本，并复制一份到「轻记账单」文件夹，不用手动移动。"),
+                        tr("1. 打开微信 / 支付宝（支付宝优先用官方「开具交易流水证明」入口直达）；若停在聊天页，只用系统「返回」回到首页（最多 5 次，绝不点聊天内容）；\n") +
+                            tr("2. 只点白名单导航并逐页校验锚点：微信「我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账」；支付宝「选择申请用途 → 用于个人对账 → 申请 → 全部交易 → 自定义」；每一步核对页面锚点；\n") +
+                            tr("3. 时间范围自动设为近一年：结束 = 当天、开始 = 去年今天（正好一年）；微信设完即停，支付宝到「交易流水范围」后停下，由你自己确认日期 / 点下一步 / 填邮箱完成申请；\n") +
+                            tr("4. 等待期间自动识别手机「下载 / 文档」和已授权文件夹里的新账单：解析 → 分类去重 → 写入账本，并直接移动到所选账单文件夹（未选择则移到「轻记账单」），原位置不留重复文件。"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
-                        tr("不会做的：不读取聊天内容、不逐屏扫描、不输入任何文字、不点「申请」/ 下一步 / 支付 / 转账 / 确认 / 密码 / 验证码 / 设置等按钮；页面出现身份验证、邮箱、支付密码、输入框会立刻停手；不改任何设置，不碰邮箱、不碰付款。中途可在通知栏或这里点「停止」。"),
+                        tr("不会做的：不读取聊天内容、不逐屏扫描、不输入任何文字、不点支付 / 转账 / 发送 / 密码 / 验证码 / 设置等按钮；支付宝只点流水证明白名单（用于个人对账 / 申请 / 全部交易 / 自定义 / 确定）；页面出现邮箱输入框、身份验证、支付密码会立刻停手；不改任何设置，不碰付款。中途可在通知栏或这里点「停止」。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.primary,
                         fontWeight = FontWeight.SemiBold,
