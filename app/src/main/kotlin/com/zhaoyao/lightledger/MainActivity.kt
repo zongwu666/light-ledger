@@ -35,8 +35,10 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.zhaoyao.lightledger.data.TYPE_EXPENSE
 import com.zhaoyao.lightledger.ui.AppRoot
+import com.zhaoyao.lightledger.ui.BackupInbox
 import com.zhaoyao.lightledger.ui.LedgerViewModel
 import com.zhaoyao.lightledger.ui.theme.LightLedgerTheme
+import com.zhaoyao.lightledger.util.BackupCodec
 import com.zhaoyao.lightledger.util.Notifier
 import com.zhaoyao.lightledger.util.QuickAddPrefill
 import kotlinx.coroutines.Dispatchers
@@ -91,7 +93,6 @@ class MainActivity : ComponentActivity() {
         } catch (_: Throwable) {
         }
         handleIncoming(intent)
-
         setContent {
             val prefs = remember { getSharedPreferences("settings", Context.MODE_PRIVATE) }
             var themeMode by remember { mutableIntStateOf(prefs.getInt("theme_mode", 0)) }
@@ -201,8 +202,15 @@ class MainActivity : ComponentActivity() {
             if (bytes.isEmpty()) {
                 Toast.makeText(this@MainActivity, tr("读取账单文件失败"), Toast.LENGTH_SHORT).show()
             } else {
-                vm.importBill(name, bytes) { msg ->
-                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                // v1.17：识别轻记备份文件（含密码加密备份），交给「我的」页弹确认/密码框恢复
+                val asText = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
+                if (asText != null && BackupCodec.looksLikeBackup(asText)) {
+                    BackupInbox.offer(name, asText)
+                    Toast.makeText(this@MainActivity, tr("已收到账本备份「$name」，请在弹出的窗口确认恢复"), Toast.LENGTH_LONG).show()
+                } else {
+                    vm.importBill(name, bytes) { msg ->
+                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+                    }
                 }
             }
         }

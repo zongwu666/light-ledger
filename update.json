@@ -1,24 +1,24 @@
 {
-  "versionCode": 17,
-  "versionName": "1.16",
+  "versionCode": 18,
+  "versionName": "1.17",
   "date": "2026-12-24",
-  "title": "微信 OCR 视觉导航 + 自动选近一年账单时间",
+  "title": "导出备份跨机共用账本 + 简洁「我的」页 + 下载自动导入 + 修复导入卡死闪退",
   "points": [
-    "微信 8.0.81 屏蔽无障碍节点导致跳转失败：改用本机离线 OCR 识别页面文字，完成 我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账 白名单导航",
-    "自动进入「自定义时间」：结束日期=当天、开始日期=去年今天（正好一年），每次运行按当天重新计算，可反复使用",
-    "OCR 与截图全部在手机本地完成，图片只在内存处理，不保存、不上传，不读聊天内容",
-    "停手在「下一步」之前：不点邮箱/身份验证/密码/验证码/付款/转账，不改系统设置；只点日期弹窗与白名单文字",
-    "APK 仅保留 arm64-v8a，体积从约 62 MB 降到约 34 MB，更新下载更快"
+    "新增「导出与备份」：全部流水、分类、模板、预算打包成一个 JSON，可保存到文件或直接分享给另一台手机；另一台手机用轻记打开或「从备份恢复」即可合并，流水去重、分类按名称对齐、模板不重复、预算按月覆盖，恢复前自动留本机快照",
+    "导出备份支持可选密码加密（PBKDF2-SHA256 12 万次 + AES-256-GCM，至少 4 位）；留空则导出普通 JSON",
+    "「我的」页面重做：只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域，其余设置全部收进二级弹窗",
+    "下载账单期间自动发现并导入：监听手机「下载 / 文档」和已授权文件夹，只匹配文件名含账单关键词的 csv / xlsx / zip（≤15MB），写稳后自动解析去重入库并复制到「下载 / 轻记账单」或授权文件夹，每次下载都能用",
+    "修复导入微信账单后卡死闪退：改用信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批迁移并显示进度，2370 笔实测迁移完整、启动与导入毫秒级"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.16/light-ledger-v1.16.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk",
   "apkMirrorUrls": [
-    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.16.apk",
-    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.16.apk",
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.16/light-ledger-v1.16.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.16/light-ledger-v1.16.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.16/light-ledger-v1.16.apk"
+    "https://raw.githubusercontent.com/zongwu666/light-ledger/main/releases/light-ledger-v1.17.apk",
+    "https://cdn.jsdelivr.net/gh/zongwu666/light-ledger@main/releases/light-ledger-v1.17.apk",
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk"
   ],
-  "apkSize": 35960348,
-  "sha256": "67c61e95b9bdfa0f87960d131491b87f06126d53a4324c8eccad9b6532bb0dee",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.16"
+  "apkSize": 35466556,
+  "sha256": "f54bf8ef80c6f7dba26b21cdffebf30eed53d67c278b56c6fcf5688151a2e7cb",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.17"
 }
