@@ -12,8 +12,12 @@ android {
     applicationId = "com.zhaoyao.lightledger"
     minSdk = 26
     targetSdk = 37
-    versionCode = 16
-    versionName = "1.15"
+    versionCode = 17
+    versionName = "1.16"
+    // 只打包手机常见的 arm64-v8a（本机 K70E 及绝大多数在用 Android 手机），APK 体积可缩小一半左右，更新下载更快
+    ndk {
+      abiFilters += listOf("arm64-v8a")
+    }
   }
 
   // 固定签名：使用工程内的调试密钥，保证后续版本能覆盖安装（与 v1.0–v1.4 同一把钥匙）
@@ -96,5 +100,8 @@ dependencies {
   implementation(libs.androidx.navigation3.ui)
   implementation(libs.androidx.navigation3.runtime)
   implementation(libs.androidx.lifecycle.viewmodel.navigation3)
+
+  // 本机离线 OCR（只用于识别屏幕上的导航文字，不联网、不上传图片）
+  implementation("com.google.mlkit:text-recognition-chinese:16.0.1")
 }
 

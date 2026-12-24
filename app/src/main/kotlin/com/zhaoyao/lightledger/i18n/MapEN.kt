@@ -412,4 +412,5 @@ private fun enChunk3(): Map<String, String> = mapOf(
     "🧊 3D 立体" to "🧊 3D view",
     "🧪 先演练：用内置模拟账单页试一遍" to "🧪 Try a dry run on the built-in mock bill page",
     "🧾 每日小票：出纸口 + 热敏打印动效 + 小票时光机" to "🧾 Daily receipt: paper slot, thermal-print animation and receipt time machine",
+    "v1.16：微信新版会屏蔽无障碍节点，改用本机离线 OCR 认页面文字并逐页点白名单；自动把账单时间设为「自定义时间」：结束=当天、开始=去年今天（正好一年），每次按当天重新计算；截图只在内存识别，不保存、不上传。" to "v1.16: New WeChat versions block accessibility nodes, so LightLedger now reads on-screen text with offline OCR and taps whitelisted labels page by page; it automatically sets the bill range to Custom: end = today, start = the same day last year (exactly one year), recalculated every run; screenshots are processed in memory only, never saved or uploaded.",
 )
