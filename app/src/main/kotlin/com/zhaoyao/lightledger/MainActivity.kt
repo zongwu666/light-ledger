@@ -165,6 +165,13 @@ class MainActivity : ComponentActivity() {
     private fun handleIncoming(intent: Intent?) {
         if (intent == null) return
 
+        // 桌面小组件点击：直接打开「记一笔」面板
+        if (intent.getBooleanExtra(EXTRA_OPEN_ADD, false)) {
+            intent.removeExtra(EXTRA_OPEN_ADD)
+            vm.requestOpenAdd()
+            return
+        }
+
         // 付款提醒通知 / 悬浮确认卡点「记一笔」：校验随机令牌，防止其他 App 伪造预填内容
         if (intent.action == ACTION_QUICK_ADD) {
             val token = intent.getStringExtra(EXTRA_TOKEN)
@@ -250,6 +257,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val ACTION_QUICK_ADD = "com.zhaoyao.lightledger.action.QUICK_ADD"
+        const val EXTRA_OPEN_ADD = "open_add"
         const val EXTRA_TOKEN = "quick_token"
         const val EXTRA_AMOUNT_CENTS = "quick_amount_cents"
         const val EXTRA_CATEGORY_ID = "quick_category_id"

@@ -21,7 +21,8 @@ data class AutoRecordOutcome(
  */
 object AutoRecorder {
     private const val DEDUPE_WINDOW_MS = 120_000L // v1.23：与 RecordDedupe.AUTO_BILL_WINDOW_MS 对齐
-    private const val UNDO_BLOCK_MS = 5 * 60_000L
+    // v1.26：撤销墓碑缩短到 2 分钟（原 5 分钟），避免撤销后同店同价再买一笔被误判成旧付款而漏记
+    private const val UNDO_BLOCK_MS = 120_000L
     private const val KEY_UNDONE = "auto_record_undone_v119"
 
     @Synchronized

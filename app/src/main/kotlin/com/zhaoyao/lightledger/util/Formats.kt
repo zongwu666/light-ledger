@@ -47,6 +47,15 @@ fun parseYuanToCents(text: String): Long? {
     }
 }
 
+/** 从支付通知文案里提取金额（v1.26：支持 ¥1,234.50 千分位，避免只截到逗号前的数字） */
+private val NOTIFY_AMOUNT_YUAN_RE = Regex("(?:¥|￥|人民币)?\\s*((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?)\\s*元")
+private val NOTIFY_AMOUNT_SYMBOL_RE = Regex("(?:¥|￥)\\s*((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?)")
+
+fun parseNotificationAmount(text: String): Long? {
+    val m = NOTIFY_AMOUNT_YUAN_RE.find(text) ?: NOTIFY_AMOUNT_SYMBOL_RE.find(text) ?: return null
+    return parseYuanToCents(m.groupValues[1])
+}
+
 /** 数字键盘算式求值：支持 + 和 -，例如 "12+8" -> 20；不合法返回 null */
 fun evalAmountExpression(expr: String): BigDecimal? {
     var s = expr.trim().replace("＋", "+").replace("－", "-").replace("×", "*").replace("÷", "/")

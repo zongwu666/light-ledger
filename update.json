@@ -1,22 +1,24 @@
 {
-  "versionCode": 26,
-  "versionName": "1.25",
+  "versionCode": 27,
+  "versionName": "1.26",
   "date": "2026-12-25",
-  "title": "隐私模式补齐 + 后台账单兜底与备份导出加固",
+  "title": "小组件直达记一笔 + 更新源防旧缓存 + 付款金额解析与状态显示修复",
   "points": [
-    "隐私模式（隐藏金额）补齐：开启首页右上角「隐藏金额」后，统计页的周/月较上周变化、收入/日均/结余、排行金额、商户 Top 3、2D 柱状图数值与每日小票弹窗内的单笔金额、支出合计、收入合计现在全部显示为 ¥••••，不再漏出具体金额",
-    "后台自动检测账单修复：JobScheduler 15 分钟兜底任务在冷启动进程里原来只扫描一次就结束，而新文件需要 900ms 后的第二次确认才会真正导入，进程被回收后永远导不进来；现在兜底任务会等待约 1.6 秒再扫第二次，后台也能完整导入并合并账单",
-    "导出备份加固：系统文件选择器没有返回可写输出流时，旧逻辑会误报「备份已导出成功」；现在明确判断输出流并写入 UTF-8 字节，失败会提示「导出失败：无法写入文件」",
+    "桌面小组件：点击小组件直接弹出「记一笔」面板（不再只停在首页）；跨天 / 跨月 / 修改时间或时区后自动刷新「今日支出」「本月支出」和文案，切换语言后同步刷新，小组件不再一直显示昨天的数据",
+    "更新检查：并发请求 GitHub Raw 与各镜像时改为选择 versionCode 最高的结果；某个 CDN 节点还缓存着旧 update.json 时，旧版本不会再盖掉真正的新版本；GitHub Raw 无缓存，拿到即采用，不影响正常测速",
+    "付款通知金额解析：支持千分位金额，像「已支付¥1,234.50」「1,234.50元」现在会正确记为 ¥1234.50，不再只截到逗号前的数字；同时兼容通知里同时出现优惠金额时优先取已支付金额",
+    "自动记账去重调整：用户在通知栏撤销自动记账后的抑制时间由 5 分钟缩短到 2 分钟，避免撤销后同店同价再买一笔被误当成旧付款漏记",
+    "「我的」页识别状态修复：只开启通知使用权（无障碍未开）时也会正确显示「自动入账中（通知）」，不再误显示「等待连接」或「无障碍未开启：通知使用权开着也读不到」；只开无障碍时显示「自动入账中（无障碍）」并提示可开通知使用权备用",
     "数据安全：沿用同一包名、签名与数据库结构，直接覆盖安装即可保留全部已有账单、分类、模板、预算和设置，请勿先卸载旧版；更新前仍会自动备份当前账本"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.25/light-ledger-v1.25.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.26/light-ledger-v1.26.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.25/light-ledger-v1.25.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.25/light-ledger-v1.25.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.25/light-ledger-v1.25.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.25/light-ledger-v1.25.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.26/light-ledger-v1.26.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.26/light-ledger-v1.26.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.26/light-ledger-v1.26.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.26/light-ledger-v1.26.apk"
   ],
-  "apkSize": 35663580,
-  "sha256": "70eadefc0e9981026bc69b265dc36ee899500f7d3b1321a1c4a870b5e6be0948",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.25"
+  "apkSize": 35663664,
+  "sha256": "5770c529864a8ce16c98c12695759bb2f65cfcfe3abdc8ea14f3fa8d522b3535",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.26"
 }

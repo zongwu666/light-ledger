@@ -13,7 +13,7 @@ import com.zhaoyao.lightledger.util.AutoRecorder
 import com.zhaoyao.lightledger.util.Notifier
 import com.zhaoyao.lightledger.util.QuickAddPrefill
 import com.zhaoyao.lightledger.util.RecordDedupe
-import com.zhaoyao.lightledger.util.parseYuanToCents
+import com.zhaoyao.lightledger.util.parseNotificationAmount
 
 /**
  * 监听微信 / 支付宝 / 淘宝 / 京东 / 拼多多 / 美团 等 App 的「支付成功」类通知。
@@ -56,7 +56,7 @@ class PayNotificationListener : NotificationListenerService() {
         if (payWords.none { combined.contains(it) }) return
         if (EXCLUDE_WORDS.any { combined.contains(it) }) return
 
-        val amount = extractAmount(combined) ?: return
+        val amount = parseNotificationAmount(combined) ?: return
 
         // 商户名：购物 App 直接用平台名；微信 / 支付宝等若通知标题是商户名（不是「微信支付」「支付宝」）就用标题
         val merchant = if (isShopping) {
@@ -96,7 +96,7 @@ class PayNotificationListener : NotificationListenerService() {
                     source = "notify",
                     extId = "notify-${now / 1000}-$amount",
                 )
-                // 直接自动入账（同一笔付款 90 秒内只记一次），并在通知栏提供「撤销」
+                // 直接自动入账（同一笔付款 2 分钟内只记一次），并在通知栏提供「撤销」
                 val outcome = AutoRecorder.recordIfNew(repo, prefill, label, cat.name, applicationContext)
                 if (outcome.recorded) {
                     Notifier.showAutoRecorded(
@@ -111,13 +111,6 @@ class PayNotificationListener : NotificationListenerService() {
             } catch (_: Throwable) {
             }
         }, "ll-notify-record").start()
-    }
-
-    private fun extractAmount(s: String): Long? {
-        val m = Regex("(?:¥|￥|人民币)?\\s*(\\d+(?:\\.\\d{1,2})?)\\s*元").find(s)
-            ?: Regex("(?:¥|￥)\\s*(\\d+(?:\\.\\d{1,2})?)").find(s)
-            ?: return null
-        return parseYuanToCents(m.groupValues[1])
     }
 
     companion object {

@@ -52,6 +52,18 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         _quickPrefill.value = null
     }
 
+    /** v1.26：桌面小组件点击「记一笔」，AppRoot 消费后直接弹出新增记账面板 */
+    private val _openAddRequest = MutableStateFlow(0L)
+    val openAddRequest: StateFlow<Long> = _openAddRequest
+
+    fun requestOpenAdd() {
+        _openAddRequest.value = _openAddRequest.value + 1L
+    }
+
+    fun consumeOpenAdd() {
+        _openAddRequest.value = 0L
+    }
+
     fun addRecord(record: TxRecord, onAdded: (Long) -> Unit = {}) {
         viewModelScope.launch {
             val id = withContext(Dispatchers.IO) { repo.addRecord(record) }

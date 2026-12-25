@@ -557,8 +557,10 @@ fun ProfileScreen(
     val payStatusText = when {
         !payWatchEnabled -> tr("已暂停")
         autoRecord && listenerOn && payState.listening -> tr("自动入账中")
-        autoRecord && listenerOn -> tr("已开启 · 等待连接")
-        autoRecord -> tr("已开启 · 未开通知使用权")
+        // v1.26：通知监听本身就能自动入账，无障碍没开时不再误显示成「等待连接」
+        autoRecord && listenerOn -> tr("自动入账中（通知）")
+        autoRecord && payState.listening -> tr("自动入账中（无障碍）")
+        autoRecord -> tr("已开启 · 需通知/无障碍权限")
         !a11yOn -> tr("确认提醒 · 未开无障碍")
         payState.listening -> tr("确认提醒 · 监听中")
         else -> tr("等待连接")
@@ -1055,6 +1057,7 @@ fun ProfileScreen(
                                 onClick = {
                                     if (Lang.current != lang) {
                                         Lang.set(context, lang)
+                                        runCatching { com.zhaoyao.lightledger.widget.LightLedgerWidgetProvider.refreshAll(context) }
                                         (context as? android.app.Activity)?.recreate()
                                     }
                                 },
@@ -1123,10 +1126,10 @@ fun ProfileScreen(
                             Text(
                                 when {
                                     !payWatchEnabled -> tr("⚪ 已暂停：打开总开关后恢复识别")
-                                    autoRecord && payState.listening -> tr("🟢 自动记账中：支付成功页 / 支付通知 / 账单详情页都会直接入账，可在通知栏撤销")
-                                    autoRecord && !a11yOn -> tr("🔴 无障碍服务未开启：通知使用权开着也读不到支付成功页；请点下方「打开无障碍设置」，开启「轻记 · 下载并导入账单」")
-                                    autoRecord && listenerOn -> tr("🟡 通知使用权已开，等待系统连接无障碍服务…（如一直不生效请到系统设置重新开关一次通知使用权）")
-                                    autoRecord && !listenerOn && a11yOn -> tr("🟡 无障碍已开，但通知使用权未开：微信新版可能屏蔽无障碍节点，建议同时开启通知使用权作为备用")
+                                    autoRecord && listenerOn && payState.listening -> tr("🟢 自动记账中：支付成功页 / 支付通知 / 账单详情页都会直接入账，可在通知栏撤销")
+                                    autoRecord && listenerOn -> tr("🟢 通知自动记账中：支付成功通知会直接入账，可在通知栏撤销；无障碍未开启，暂时读不到支付成功页")
+                                    autoRecord && payState.listening -> tr("🟢 无障碍自动记账中：支付成功页 / 账单详情页会直接入账；通知使用权未开，微信新版可能屏蔽无障碍节点，建议同时开启作为备用")
+                                    autoRecord -> tr("🔴 还没开启权限：请至少开启「通知使用权」或下方无障碍服务，付款后才能自动入账")
                                     !a11yOn -> tr("⚪ 还没开启无障碍服务")
                                     payState.listening -> tr("🟢 正在监听：付完款会弹确认卡，点「记一笔」才会入库")
                                     else -> tr("🟡 开关已开，等待系统连接无障碍服务…")
