@@ -65,27 +65,49 @@ object UpdateClient {
     private const val MIN_SEGMENT_SIZE = 2L * 1024L * 1024L
     private const val UA = "LightLedger-Android-UpdateChecker"
 
-    /** 并发请求所有更新源，谁先返回有效 JSON 就用谁，避免被慢源拖住 */
+    /**
+     * 并发请求所有更新源，取「版本号最高」的有效结果；避免某个 CDN 节点还缓存着旧 update.json 时，
+     * 旧版本先返回就把真正的新版本盖掉。GitHub Raw 没有 CDN 缓存，谁先拿到 Raw 的结果就直接采用。
+     */
     suspend fun fetchLatest(): Result<RemoteRelease> = withContext(Dispatchers.IO) {
         val urls = updateJsonUrls()
         val pool = Executors.newFixedThreadPool(urls.size)
         try {
-            val cs: CompletionService<Result<RemoteRelease>> = ExecutorCompletionService(pool)
+            val cs: CompletionService<Pair<String, Result<RemoteRelease>>> = ExecutorCompletionService(pool)
             urls.forEach { url ->
                 cs.submit(Callable {
-                    runCatching { parseRelease(httpGetText(url, READ_TIMEOUT_MS)) }
+                    url to runCatching { parseRelease(httpGetText(url, READ_TIMEOUT_MS)) }
                 })
             }
-            var lastError: Throwable? = null
             val deadline = System.currentTimeMillis() + 6000L
-            repeat(urls.size) {
-                val left = deadline - System.currentTimeMillis()
-                if (left <= 0) return@repeat
-                val res = cs.poll(left, TimeUnit.MILLISECONDS)?.get() ?: return@repeat
-                if (res.isSuccess) return@withContext res
-                lastError = res.exceptionOrNull() ?: lastError
+            val mirrorSettleMs = 1800L
+            var best: RemoteRelease? = null
+            var firstSuccessAt = 0L
+            var lastError: Throwable? = null
+            var remaining = urls.size
+            while (remaining > 0) {
+                val now = System.currentTimeMillis()
+                val stopAt = if (best != null) minOf(deadline, firstSuccessAt + mirrorSettleMs) else deadline
+                val left = stopAt - now
+                if (left <= 0) break
+                val done = cs.poll(left, TimeUnit.MILLISECONDS) ?: break
+                remaining--
+                val (url, res) = done.get()
+                val r = res.getOrNull()
+                if (r != null) {
+                    if (best == null) firstSuccessAt = System.currentTimeMillis()
+                    best = pickNewerRelease(best, r)
+                    // Raw 源直连 GitHub、无 CDN 缓存，拿到了就是最新权威结果，无需再等镜像
+                    if (url.startsWith("https://raw.githubusercontent.com/")) {
+                        return@withContext Result.success(best)
+                    }
+                } else {
+                    lastError = res.exceptionOrNull() ?: lastError
+                }
             }
-            Result.failure(lastError ?: IOException("无法连接更新服务器"))
+            val result = best
+            if (result != null) Result.success(result)
+            else Result.failure(lastError ?: IOException("无法连接更新服务器"))
         } finally {
             pool.shutdownNow()
         }
@@ -500,6 +522,10 @@ object UpdateClient {
         else -> "$bytes B"
     }
 }
+
+/** 多更新源并发时保留 versionCode 更高的那一个；同版本保留先到的（v1.26） */
+internal fun pickNewerRelease(current: RemoteRelease?, candidate: RemoteRelease): RemoteRelease =
+    if (current == null || candidate.versionCode > current.versionCode) candidate else current
 
 /** 从 GitHub update.json 解析出的最新版本信息 */
 data class RemoteRelease(

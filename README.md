@@ -26,6 +26,12 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
+- **v1.26 小组件直达记一笔 + 更新源防旧缓存 + 付款金额解析与状态显示修复**：
+  - **桌面小组件**：点击小组件直接弹出「记一笔」面板；跨天 / 跨月 / 修改时间或时区后自动刷新今日与本月支出，切换语言后同步刷新
+  - **更新检查**：并发请求 Raw 与镜像时取 versionCode 最高的结果，CDN 旧缓存不再盖过真正的新版本；GitHub Raw 无缓存，拿到即采用
+  - **付款通知金额解析**：支持千分位（如 `¥1,234.50`、`1,234.50元`）并优先取已支付金额；撤销自动记账的抑制时间从 5 分钟缩短到 2 分钟，避免同店同价下一笔被漏记
+  - **识别状态显示**：只开通知使用权时正确显示「自动入账中（通知）」，不再误报「等待连接」或「无障碍未开启」；只开无障碍时显示「自动入账中（无障碍）」
+  - 覆盖安装保留全部已有数据；更新前仍自动备份账本
 - **v1.25 隐私模式补齐 + 后台账单兜底/备份导出加固**：
   - **隐藏金额补齐**：开启首页「隐藏金额」后，统计页的较上周变化、本周收入/日均支出、本月收入/结余、分类排行金额、商户 Top 3、2D 柱状图数值，以及每日小票弹窗里的单笔金额、支出合计、收入合计全部统一显示为 ¥••••，不再漏出具体金额
   - **后台自动检测账单修复**：JobScheduler 15 分钟兜底任务在冷启动短进程里旧版只扫描一次就结束，而新文件需要约 900ms 后的第二次确认才会真正导入；现在兜底任务会等待约 1.6 秒再扫第二次，进程被回收后后台也能完整识别并合并账单
@@ -79,13 +85,13 @@
 
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
-- v1.25 APK：[GitHub Release v1.25](https://github.com/zongwu666/light-ledger/releases/tag/v1.25)
+- v1.26 APK：[GitHub Release v1.26](https://github.com/zongwu666/light-ledger/releases/tag/v1.26)
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.25-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.25-调试版.apk`。
+1. 把 `轻记-v1.26-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.26-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
 4. 想让应用显示其他语言：**我的 → 外观与语言**，选择后立即生效，下次启动自动记住。
@@ -128,6 +134,12 @@
 - **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
 - **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
 - **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
+- **v1.26 widget quick-add + updater stale-cache guard + payment amount parser/status fixes**:
+  - **Home-screen widget**: tapping the widget now opens the Add transaction sheet directly; today/month spending and labels refresh after day/month/clock/timezone changes and after switching language
+  - **Update check**: concurrent Raw/mirror requests now keep the highest versionCode instead of the first response, so a CDN node caching an old `update.json` can no longer hide a newer release; GitHub Raw (uncached) is used immediately when available
+  - **Payment notification amount parser**: supports thousands separators (`¥1,234.50`, `1,234.50元`) and prefers the paid amount over discount text; undo suppression window for auto-records shortened from 5 to 2 minutes so a second identical purchase isn't swallowed
+  - **Status display**: with only notification access enabled the Me page now shows “自动入账中（通知）” instead of “等待连接” / “无障碍未开启”; with only accessibility it shows “自动入账中（无障碍）”
+  - Installing over an older version keeps all existing data; a pre-update backup is still saved automatically
 - **v1.25 privacy-mode completion + background bill fallback/export hardening**:
   - **Hidden-amount mode completed**: with Hide amounts on the home screen enabled, stats deltas, weekly income/daily average, monthly income/balance, category ranking amounts, top merchants, 2D bar labels, and every amount in the daily receipt dialog (rows, expense total, income total) now all show ¥••••
   - **Background bill auto-detection fixed**: the 15-minute JobScheduler fallback used to scan once in a cold, short-lived process; new files only import on a second confirmation scan ~900 ms later, so nothing was imported if the process died. The fallback now waits ~1.6 s and scans a second time, so bills still import and merge in the background
@@ -179,13 +191,13 @@
 
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
-- v1.25 APK: [GitHub Release v1.25](https://github.com/zongwu666/light-ledger/releases/tag/v1.25)
+- v1.26 APK: [GitHub Release v1.26](https://github.com/zongwu666/light-ledger/releases/tag/v1.26)
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.25-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.25-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.26-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.26-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
 3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.
 
