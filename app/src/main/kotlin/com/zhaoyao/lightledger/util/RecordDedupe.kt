@@ -25,6 +25,9 @@ object RecordDedupe {
     /** 两条自动记账记录来自不同入口（支付页 / 通知）时，商户名可能一个是平台名、一个是店名；只有极短时间内才视为同一笔 */
     const val AUTO_CROSS_SOURCE_WINDOW_MS = 15_000L
 
+    // v1.29：预编译正则，避免每次启动清理检查成对流水时反复创建 Regex 拖慢启动
+    private val NUMBERED_EXT_REGEX = Regex("^(.*)#(\\d+)$")
+
     data class NormalizedExt(
         val base: String,
         val numbered: Boolean,
@@ -75,7 +78,7 @@ object RecordDedupe {
     fun normalizeExt(r: TxRecord): NormalizedExt? {
         val cleaned = cleanExtRaw(r.extId)
         if (cleaned.isBlank()) return null
-        val m = Regex("^(.*)#(\\d+)$").matchEntire(cleaned)
+        val m = NUMBERED_EXT_REGEX.matchEntire(cleaned)
         val numbered = m != null && !m.groupValues[1].isBlank()
         val base = (if (numbered) m.groupValues[1] else cleaned).lowercase()
         if (base.isBlank()) return null
@@ -272,6 +275,9 @@ object RecordDedupe {
             for (k in strongKeys(r)) if (k in strong) return true
             val list = buckets[bucketKey(r)] ?: return false
             return list.any { other ->
+                // v1.29：所有模糊规则的时间窗口最多 2 分钟；先做一次廉价时间过滤，
+                // 避免多年账单里大量同金额流水两两进入正则/模糊匹配，拖慢每次启动的自动清理和导入。
+                if (abs(r.timeMillis - other.timeMillis) > AUTO_BILL_WINDOW_MS) return@any false
                 if (cleanupMode) isCleanupFuzzyDuplicate(r, other) else isImportDuplicate(r, other)
             }
         }

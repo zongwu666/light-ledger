@@ -1,23 +1,22 @@
 {
-  "versionCode": 29,
-  "versionName": "1.28",
+  "versionCode": 30,
+  "versionName": "1.29",
   "date": "2026-12-25",
-  "title": "重复账单这次真正清掉了：修复微信/支付宝 #2 单号漏判，并改为每次启动自动清理",
+  "title": "去重性能加固：多年账单每次启动自动清理不再拖慢启动",
   "points": [
-    "修复「重复账单更新后还在」的根因一：合并账单或重复导入时，同一笔微信/支付宝交易的第二行会被加上 #2 后缀（如 420000… 和 420000…#2），旧去重只按原单号或 #2 分别建键，两边永远匹配不上，旧清理一直漏掉这两条",
-    "修复根因二：v1.23 / v1.24 的历史重复清理只在升级后跑一次就写入完成标记；之后再次导入 2024–2026 账单 / 自动检测 / 合并产生的重复永远不会再清。v1.28 改为每次启动都自动检查并清理重复流水，重复导入和备份恢复也走同一套去重规则",
-    "新的去重口径：微信 / 支付宝按「平台 + 基础交易单号 + 金额 + 收支」判为同一笔，原单号、#2、#3 只保留一条（优先保留不带 #2 的原始单号行）；淘宝 / 京东 / 拼多多同一订单的多商品行仍会保留",
-    "安全边界不放宽：不同真实交易单号的同秒同额消费不合并、绝不自动删手动记账；覆盖安装保留全部已有数据，更新前仍自动备份当前账本",
-    "顺手修复首页左右滑动切月时列表内容可能透出到月份标题栏下方的裁剪问题（半截流水不再露在月份栏下）"
+    "v1.28 把重复账单清理改成每次启动都跑之后，如果导入过 2024–2026 多年账单、几千条同金额流水（比如食堂 9 元、12 元很多笔），逐对做单号正则和模糊匹配可能拖慢启动；v1.29 修复这个性能隐患",
+    "优化一：交易单号 #n 后缀正则改为预编译，不再每次比较都新建正则对象；优化二：先做一次零开销的时间判断，只有同金额、同收支且时间相差不超过 2 分钟的流水才进入模糊匹配，其余直接跳过",
+    "去重口径完全不变：v1.28 的微信 / 支付宝「基础交易单号 + 金额 + 收支」去重、每次启动自动清理、优先保留原始单号、保留淘宝/京东/拼多多同订单多商品行、保留不同真实单号消费，全部保留",
+    "多年账单自动导入 / 合并也共用同一去重器，因此大批量导入同样受益；覆盖安装保留数据，更新前自动备份"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.28/light-ledger-v1.28.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.28/light-ledger-v1.28.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.28/light-ledger-v1.28.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.28/light-ledger-v1.28.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.28/light-ledger-v1.28.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk"
   ],
   "apkSize": 35663664,
-  "sha256": "f0d29907dcb552480b4b1802b4001856f04d6613116f4efc54d352c607510b0b",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.28"
+  "sha256": "980e6c7a8c8f7e6d8cee839ffde17aa8e82755497c7f49e8c477a65e53ed3191",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.29"
 }
