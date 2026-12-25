@@ -43,11 +43,20 @@ object UpdateClient {
     const val REPO_URL = "https://github.com/$REPO_OWNER/$REPO_NAME"
     const val RELEASES_URL = "$REPO_URL/releases"
 
-    /** 依次尝试：GitHub Raw 主源 → jsDelivr 镜像（国内访问更稳） */
-    val updateJsonUrls: List<String> = listOf(
-        "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/update.json",
-        "https://cdn.jsdelivr.net/gh/$REPO_OWNER/$REPO_NAME@main/update.json",
-    )
+    /**
+     * v1.22：GitHub Raw 主源 + 多个 jsDelivr 节点并发请求。
+     * jsDelivr 对 @main 有 CDN 缓存，带 5 分钟粒度的时间戳参数可避免刚发布的新版本被旧缓存挡住。
+     */
+    private fun updateJsonUrls(): List<String> {
+        val bust = System.currentTimeMillis() / 300_000L
+        val path = "$REPO_OWNER/$REPO_NAME@main/update.json"
+        return listOf(
+            "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/update.json",
+            "https://cdn.jsdelivr.net/gh/$path?t=$bust",
+            "https://fastly.jsdelivr.net/gh/$path?t=$bust",
+            "https://gcore.jsdelivr.net/gh/$path?t=$bust",
+        )
+    }
 
     private const val CONNECT_TIMEOUT_MS = 4500
     private const val READ_TIMEOUT_MS = 6500
@@ -58,17 +67,18 @@ object UpdateClient {
 
     /** 并发请求所有更新源，谁先返回有效 JSON 就用谁，避免被慢源拖住 */
     suspend fun fetchLatest(): Result<RemoteRelease> = withContext(Dispatchers.IO) {
-        val pool = Executors.newFixedThreadPool(updateJsonUrls.size)
+        val urls = updateJsonUrls()
+        val pool = Executors.newFixedThreadPool(urls.size)
         try {
             val cs: CompletionService<Result<RemoteRelease>> = ExecutorCompletionService(pool)
-            updateJsonUrls.forEach { url ->
+            urls.forEach { url ->
                 cs.submit(Callable {
                     runCatching { parseRelease(httpGetText(url, READ_TIMEOUT_MS)) }
                 })
             }
             var lastError: Throwable? = null
             val deadline = System.currentTimeMillis() + 6000L
-            repeat(updateJsonUrls.size) {
+            repeat(urls.size) {
                 val left = deadline - System.currentTimeMillis()
                 if (left <= 0) return@repeat
                 val res = cs.poll(left, TimeUnit.MILLISECONDS)?.get() ?: return@repeat

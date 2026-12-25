@@ -35,24 +35,54 @@ object BillImporter {
     fun parse(fileName: String, bytes: ByteArray, categories: List<Category>): BillParseResult {
         if (bytes.isEmpty()) throw IllegalArgumentException("文件是空的")
 
-        // 1. 统一成行列表：xlsx 直接读第一张表；zip 里找表格文件解出来；否则按文本 csv 解析
+        val lowerName = fileName.lowercase()
+        // 先判断 xlsx：.xlsx 本身也是 zip，不能直接走压缩包解压分支
+        if (XlsxReader.tryRead(bytes) != null) return parseOne(fileName, bytes, categories)
+        if (isZip(bytes)) {
+            // v1.22：压缩包里可能有「支付明细 + 退款明细」多个表格，逐个尝试并选记录最多的那张，
+            // 不再盲目取第一个文件；加密压缩包给出明确提示。
+            val sheets = try {
+                readZipSheets(bytes)
+            } catch (_: Throwable) {
+                throw IllegalArgumentException("压缩包无法解压：如果是微信 / 支付宝带密码的压缩包，请先用解压码解压出 csv / xlsx 再导入（原压缩包会保留）")
+            }
+            if (sheets.isEmpty()) throw IllegalArgumentException("压缩包里没找到表格文件（csv / xlsx）")
+            var best: BillParseResult? = null
+            var firstErr: Throwable? = null
+            for ((entryName, data) in sheets) {
+                if (data.isEmpty()) continue
+                val r = try {
+                    parseOne("$fileName/$entryName", data, categories)
+                } catch (e: Throwable) {
+                    if (firstErr == null) firstErr = e
+                    null
+                }
+                if (r != null && (best == null || r.records.size > best!!.records.size)) best = r
+            }
+            if (best != null) return best
+            throw IllegalArgumentException(
+                "压缩包里的表格无法导入（${firstErr?.message ?: "没有可识别的表头"}）。" +
+                    "如果是带密码的微信 / 支付宝压缩包，请先解压出 csv / xlsx 再导入，原压缩包会保留。"
+            )
+        }
+        if (lowerName.endsWith(".xls")) {
+            throw IllegalArgumentException("这是旧版 .xls 表格，请用 WPS / Excel 打开后另存为 .xlsx 或 .csv 再导入")
+        }
+        return parseOne(fileName, bytes, categories)
+    }
+
+    private fun parseOne(fileName: String, bytes: ByteArray, categories: List<Category>): BillParseResult {
+        if (bytes.isEmpty()) throw IllegalArgumentException("文件是空的")
+        // 1. 统一成行列表：xlsx 直接读第一张表；否则按文本 csv 解析
         val rows: List<List<String>> = run {
             val xlsx = XlsxReader.tryRead(bytes)
             if (xlsx != null) {
                 xlsx.map { r -> r.map { clean(it) } }.filter { r -> r.any { it.isNotEmpty() } }
             } else {
-                val content = if (isZip(bytes)) {
-                    unzipFirstSheetFile(bytes) ?: throw IllegalArgumentException("压缩包里没找到表格文件（csv / xlsx）")
-                } else bytes
-                val xlsx2 = XlsxReader.tryRead(content)
-                if (xlsx2 != null) {
-                    xlsx2.map { r -> r.map { clean(it) } }.filter { r -> r.any { it.isNotEmpty() } }
-                } else {
-                    val text = decodeSmart(content)
-                    text.split(Regex("\r?\n"))
-                        .map { line -> parseCsvLine(line.trim().trimStart('`').trim()).map { clean(it) } }
-                        .filter { it.isNotEmpty() }
-                }
+                val text = decodeSmart(bytes)
+                text.split(Regex("\r?\n"))
+                    .map { line -> parseCsvLine(line.trim().trimStart('`').trim()).map { clean(it) } }
+                    .filter { it.isNotEmpty() }
             }
         }
 
@@ -192,7 +222,7 @@ object BillImporter {
         col: (List<String>) -> Int,
         resolve: (Int, String, String, String) -> Long,
     ): BillParseResult {
-        val iTime = col(listOf("订单提交时间", "下单时间", "订单创建时间", "创建时间", "下单日期", "订单时间", "成交时间", "付款时间", "时间"))
+        val iTime = col(listOf("订单提交时间", "下单时间", "订单创建时间", "创建时间", "下单日期", "订单时间", "成交时间", "订单成交时间", "付款时间", "支付时间", "时间"))
         val iAmount = col(listOf("实付金额", "实付款", "实付", "订单实付金额", "订单金额", "应付金额", "商品金额", "金额"))
         val iMerchant = col(listOf("店铺名称", "店铺", "卖家昵称", "卖家名称", "卖家", "商家名称", "商家"))
         val iGoods = col(listOf("商品名称", "商品标题", "宝贝标题", "宝贝名称", "商品明细", "商品"))
@@ -306,33 +336,51 @@ object BillImporter {
 
     private fun isZip(b: ByteArray): Boolean = b.size > 4 && b[0] == 0x50.toByte() && b[1] == 0x4B.toByte()
 
-    private fun unzipFirstSheetFile(zipBytes: ByteArray): ByteArray? {
+    private fun readZipSheets(zipBytes: ByteArray): List<Pair<String, ByteArray>> {
+        val out = ArrayList<Pair<String, ByteArray>>()
+        // v1.22：限制压缩包解压后的总内存（最多 12 张表、单张 15MB、合计 40MB），防止异常压缩包占满内存
+        var totalAll = 0L
+        val maxAll = 40L * 1024L * 1024L
         ZipInputStream(ByteArrayInputStream(zipBytes)).use { zis ->
             var entry = zis.nextEntry
-            var firstAny: ByteArray? = null
-            while (entry != null) {
+            while (entry != null && out.size < 12) {
                 if (!entry.isDirectory) {
-                    val out = ByteArrayOutputStream()
-                    val buf = ByteArray(8192)
-                    while (true) {
-                        val n = zis.read(buf)
-                        if (n <= 0) break
-                        out.write(buf, 0, n)
-                    }
-                    val data = out.toByteArray()
                     val lower = entry.name.lowercase()
-                    if (lower.endsWith(".csv") || lower.endsWith(".xlsx")) return data
-                    if (firstAny == null) firstAny = data
+                    if (lower.endsWith(".csv") || lower.endsWith(".xlsx")) {
+                        val bufOut = ByteArrayOutputStream()
+                        val buf = ByteArray(8192)
+                        var total = 0L
+                        var tooBig = false
+                        while (true) {
+                            val n = zis.read(buf)
+                            if (n <= 0) break
+                            total += n
+                            if (total > 15L * 1024L * 1024L || totalAll + total > maxAll) { tooBig = true; break }
+                            bufOut.write(buf, 0, n)
+                        }
+                        if (!tooBig) {
+                            val bytes = bufOut.toByteArray()
+                            totalAll += bytes.size
+                            out.add(entry.name to bytes)
+                        }
+                    }
                 }
                 entry = zis.nextEntry
             }
-            return firstAny
         }
+        return out
     }
 
     private fun decodeSmart(bytes: ByteArray): String {
         if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
             return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+        }
+        // v1.22：部分 Excel / 支付宝导出的 CSV 是 UTF-16LE / BE 带 BOM，直接按 UTF-8/GB18030 读会全是乱码
+        if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+        }
+        if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
         }
         return try {
             val dec = Charsets.UTF_8.newDecoder()

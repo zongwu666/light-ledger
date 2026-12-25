@@ -1,5 +1,6 @@
 package com.zhaoyao.lightledger.service
 
+import android.annotation.SuppressLint
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.accessibilityservice.GestureDescription
@@ -48,6 +49,7 @@ import com.zhaoyao.lightledger.util.AutoRecorder
 import com.zhaoyao.lightledger.util.BillAutoDiscovery
 import com.zhaoyao.lightledger.util.BillCandidate
 import com.zhaoyao.lightledger.util.BillImporter
+import com.zhaoyao.lightledger.util.BillInboxWatcher
 import com.zhaoyao.lightledger.util.BillScanner
 import com.zhaoyao.lightledger.util.BillVault
 import com.zhaoyao.lightledger.util.MergeSummary
@@ -275,6 +277,8 @@ class AutoBillAccessibilityService : AccessibilityService() {
     private fun cleanup() {
         scanJob?.cancel()
         scanJob = null
+        // v1.22：无障碍服务被系统解绑/关闭时，必须把常驻监听从「流程暂停」状态恢复，否则自动检测会一直停着
+        runCatching { BillInboxWatcher.setScanFlowActive(false) }
         pendingParse?.let { parseHandler.removeCallbacks(it) }
         pendingParse = null
         pendingParsePkg = null
@@ -330,7 +334,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         private var pendingScanSource: String? = null
         @Volatile
         private var mockBillBytes: ByteArray? = null
-        private const val WATCH_TIMEOUT_MS = 15 * 60_000L
+        private const val WATCH_TIMEOUT_MS = 30 * 60_000L
         private val pendingScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
         private val _state = MutableStateFlow(AutoScanState())
@@ -546,6 +550,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         }
     }
 
+    @SuppressLint("MissingPermission")
     private fun postScanNotification(text: String) {
         if (!Notifier.canPost(this)) return
         ensureScanChannel()
@@ -597,6 +602,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
     }
 
     /** 常驻低优先级通知：明确告知正在只读识别，并提供一键暂停（只关轻记自己的开关） */
+    @SuppressLint("MissingPermission")
     private fun syncPayWatchNotification() {
         if (!Notifier.canPost(this)) return
         ensurePayChannel()
@@ -1159,6 +1165,8 @@ class AutoBillAccessibilityService : AccessibilityService() {
         autoCancelled = false
         mockBillBytes = null
         flowStartWall = System.currentTimeMillis()
+        // v1.22：流程期间暂停常驻收件箱监听，避免和本流程同时搬移/合并同一个文件
+        runCatching { BillInboxWatcher.setScanFlowActive(true) }
         _state.value = AutoScanState(running = true, stage = "正在安全启动…", isMock = mock)
         postScanNotification(if (mock) "轻记演练：正在从模拟聊天页回到首页…" else "轻记正在打开微信/支付宝并回到首页…")
         scanJob = serviceScope.launch {
@@ -1168,7 +1176,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 withTimeoutOrNull(if (mock) 3 * 60_000L else WATCH_TIMEOUT_MS + 60_000L) {
                     runScanFlow(mock, prelaunchPkg, source)
                 }?.let { message = it } ?: run {
-                    message = "已到 15 分钟等待上限，自动结束（没有再做任何点击）。如果之后下载好了账单文件，可以到下方点「导入账单文件（备用）」。"
+                    message = "已到 30 分钟等待上限，自动结束（没有再做任何点击）。常驻自动检测会继续留意新账单；也可以到下方点「导入账单文件（备用）」。"
                 }
             } catch (e: CancellationException) {
                 if (!autoCancelled) stopRequested = true
@@ -1181,6 +1189,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
             if (stopRequested) message = "已手动停止（没有做任何多余操作）"
             Log.d("LightLedgerFlow", "flow done: $message")
             running = false
+            runCatching { BillInboxWatcher.setScanFlowActive(false) }
             _state.value = _state.value.copy(
                 running = false,
                 stage = "",
@@ -1214,6 +1223,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         stopRequested = true
         scanJob?.cancel()
         running = false
+        runCatching { BillInboxWatcher.setScanFlowActive(false) }
         _state.value = _state.value.copy(
             running = false,
             stage = "",
@@ -2412,7 +2422,8 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 }
                 for (c in safCandidates) {
                     val s = "saf:${sigOf(c)}"
-                    if (s !in baseline && c.lastModified >= flowStartWall - 180_000L) {
+                    // v1.22：与下载目录统一，不再要求修改时间必须晚于流程开始（解压保留旧时间戳也能识别）
+                    if (s !in baseline) {
                         fresh.add(WatchedBill("saf", c.name, c.lastModified, s, docUri = c.docUri))
                     }
                 }
@@ -2478,10 +2489,19 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 // v1.18：自动把下载目录 / 轻记账单 / 已授权文件夹里的旧账单一并合并成一份，删除旧文件腾出空间
                 if (diskAccess || treeUri != null) {
                     mergeSummary = runCatching {
-                        val (sum, recs) = BillVault.consolidate(
-                            this@AutoBillAccessibilityService, treeUri,
-                            repo.categories.value.ifEmpty { cats }, deleteSources = true,
-                        )
+                        val (sum, recs) = if (treeUri != null) {
+                            BillVault.consolidate(
+                                this@AutoBillAccessibilityService, treeUri,
+                                repo.categories.value.ifEmpty { cats }, deleteSources = true,
+                                includeDisk = false, safRootOnly = cand.origin == "disk",
+                            )
+                        } else {
+                            BillVault.consolidate(
+                                this@AutoBillAccessibilityService, null,
+                                repo.categories.value.ifEmpty { cats }, deleteSources = true,
+                                includeDisk = true, diskScope = BillAutoDiscovery.archiveDir(),
+                            )
+                        }
                         if (recs.isNotEmpty()) repo.addRecordsBulk(recs)
                         sum
                     }.getOrDefault(MergeSummary())
@@ -2505,7 +2525,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
             sb.append("\n回到「明细」就能看到新记的账。")
             return sb.toString()
         }
-        return "本次等待已到 15 分钟上限，自动结束（没有再做任何点击）。如果之后下载好了账单文件，可以重新点「微信 / 支付宝：一键下载并导入账单」，或到「我的 → 导入设置与安全规则」里手动导入。"
+        return "本次等待已到 30 分钟上限，自动结束（没有再做任何点击）。之后轻记的常驻自动检测会继续识别下载目录里的新账单；也可以重新点「微信 / 支付宝：下载并导入账单」。"
     }
 
     /** 把目标 App 调到前台；prelaunch 时说明界面刚拉起过它，只需确认是否在前台 + 必要时再拉一次 */

@@ -13,25 +13,50 @@ import java.util.zip.ZipInputStream
  */
 object XlsxReader {
 
-    /** 如果是合法的 xlsx 就返回第一个工作表的全部行，否则返回 null */
+    /**
+     * 如果是合法的 xlsx 就返回内容最多的一张工作表（若工作簿里同时有支付明细和退款明细，选记录更多的那张），否则返回 null。
+     * v1.22：限制解压内存并在解析异常时返回 null，避免损坏 / 异常 xlsx 让导入流程抛异常卡住。
+     */
     fun tryRead(bytes: ByteArray): List<List<String>>? {
         if (bytes.size < 4 || bytes[0] != 0x50.toByte() || bytes[1] != 0x4B.toByte()) return null
-        val entries = try {
-            zipEntries(bytes)
-        } catch (_: Exception) {
-            return null
+        return try {
+            val entries = zipEntries(bytes)
+            if (!entries.containsKey("xl/workbook.xml")) return null
+            val shared = entries["xl/sharedStrings.xml"]?.let { parseSharedStrings(it) } ?: emptyList()
+            val sheetNames = entries.keys
+                .filter { it.startsWith("xl/worksheets/") && it.endsWith(".xml") }
+                .sorted()
+                .take(10)
+            if (sheetNames.isEmpty()) return null
+            val parsed = LinkedHashMap<String, List<List<String>>>()
+            for (name in sheetNames) parsed[name] = parseSheet(entries[name] ?: continue, shared)
+            pickBestSheet(parsed)
+        } catch (_: Throwable) {
+            null
         }
-        if (!entries.containsKey("xl/workbook.xml")) return null
-        val shared = entries["xl/sharedStrings.xml"]?.let { parseSharedStrings(it) } ?: emptyList()
-        val sheetPath = entries.keys
-            .filter { it.startsWith("xl/worksheets/") && it.endsWith(".xml") }
-            .sorted()
-            .firstOrNull() ?: return null
-        return parseSheet(entries[sheetPath]!!, shared)
+    }
+
+    /** 从多张工作表里选非空单元格最多的一张（支付明细通常比退款明细 / 说明页记录更多） */
+    internal fun pickBestSheet(sheets: Map<String, List<List<String>>>): List<List<String>>? {
+        var best: List<List<String>>? = null
+        var bestScore = -1
+        for (name in sheets.keys.sorted()) {
+            val rows = sheets[name] ?: continue
+            val score = rows.sumOf { r -> r.count { it.isNotBlank() } }
+            if (score > bestScore) {
+                bestScore = score
+                best = rows
+            }
+        }
+        return best
     }
 
     private fun zipEntries(bytes: ByteArray): Map<String, ByteArray> {
         val out = HashMap<String, ByteArray>()
+        // 与压缩包导入保持一致：单张 XML ≤15MB、合计 ≤40MB，防止异常 xlsx 占满内存
+        val maxEntry = 15L * 1024 * 1024
+        val maxTotal = 40L * 1024 * 1024
+        var total = 0L
         ZipInputStream(ByteArrayInputStream(bytes)).use { zis ->
             var e = zis.nextEntry
             while (e != null) {
@@ -41,12 +66,23 @@ object XlsxReader {
                 ) {
                     val buf = ByteArrayOutputStream()
                     val tmp = ByteArray(8192)
+                    var entryBytes = 0L
+                    var tooBig = false
                     while (true) {
                         val n = zis.read(tmp)
                         if (n <= 0) break
+                        entryBytes += n
+                        if (entryBytes > maxEntry || total + entryBytes > maxTotal) {
+                            tooBig = true
+                            break
+                        }
                         buf.write(tmp, 0, n)
                     }
-                    out[name] = buf.toByteArray()
+                    if (!tooBig) {
+                        val data = buf.toByteArray()
+                        total += data.size
+                        out[name] = data
+                    }
                 }
                 e = zis.nextEntry
             }

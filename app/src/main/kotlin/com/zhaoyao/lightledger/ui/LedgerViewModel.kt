@@ -145,13 +145,18 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val msg = withContext(Dispatchers.IO) {
                 try {
-                    val files = BillScanner.findBills(getApplication(), treeUri)
-                    if (files.isEmpty()) {
-                        return@withContext tr("这个文件夹里没找到账单文件。\n\n支持：微信 / 支付宝 / 京东账单（csv、xlsx、zip）和淘宝等购物 App 的订单导出（xlsx、csv），文件名里要带「账单」「订单」「微信」「支付宝」「淘宝」「京东」等字样。\n\n换个文件夹试试，比如「下载」。")
-                    }
-                    val sb = StringBuilder()
+                    var fileCount = 0
                     var totalInserted = 0
                     var totalDup = 0
+                    val sb = StringBuilder()
+                    var pendingMsg: String? = null
+                    com.zhaoyao.lightledger.util.BillInboxWatcher.exclusive {
+                    val files = BillScanner.findBills(getApplication(), treeUri)
+                    fileCount = files.size
+                    if (files.isEmpty()) {
+                        pendingMsg = tr("这个文件夹里没找到账单文件。\n\n支持：微信 / 支付宝 / 京东账单（csv、xlsx、zip）和淘宝等购物 App 的订单导出（xlsx、csv），文件名里要带「账单」「订单」「微信」「支付宝」「淘宝」「京东」等字样。\n\n换个文件夹试试，比如「下载」。")
+                        return@exclusive
+                    }
                     for (f in files) {
                         try {
                             val res = BillImporter.parse(f.name, f.bytes, repo.categories.value)
@@ -193,7 +198,10 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                     } else if (files.size > 1) {
                         sb.append("· ").append(tr("暂时无法合并（文件夹没有写入/删除权限），原账单已保留；可到系统设置重新授权文件夹或开启自动识别。")).append("\n")
                     }
-                    tr("扫描到 ${files.size} 个账单文件：共新增 $totalInserted 笔，跳过重复 $totalDup 笔\n\n${sb.toString().trimEnd()}")
+                    }
+                    pendingMsg?.let { return@withContext it }
+                    runCatching { com.zhaoyao.lightledger.util.BillInboxWatcher.markCurrentAsKnown(getApplication()) }
+                    tr("扫描到 $fileCount 个账单文件：共新增 $totalInserted 笔，跳过重复 $totalDup 笔\n\n${sb.toString().trimEnd()}")
                 } catch (e: Exception) {
                     tr("扫描文件夹失败：${e.message ?: tr("没有读取权限，请在下方点「更换扫描文件夹」重新授权")}")
                 }
@@ -212,16 +220,31 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                 try {
                     val app = getApplication<Application>()
                     val prefs = app.getSharedPreferences("settings", android.content.Context.MODE_PRIVATE)
-                    val tree = prefs.getString("bill_tree_uri", null)?.let { Uri.parse(it) }
+                    val savedTree = prefs.getString("bill_tree_uri", null)?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                    val tree = savedTree?.takeIf { BillAutoDiscovery.hasTreeReadAccess(app, it) }
                     val disk = runCatching { BillAutoDiscovery.hasAccess(app) }.getOrDefault(false)
                     if (!disk && tree == null) {
-                        return@withContext tr("还没有开启「自动识别下载的账单」，也没有授权账单文件夹。请先在上面开启自动识别（系统设置里允许所有文件访问），或授权一个账单文件夹后再点自动导入。")
+                        return@withContext if (savedTree != null) {
+                            tr("之前选择的账单文件夹授权已失效，无法读取里面的账单。请在下方重新选择账单文件夹并允许修改内容，或开启自动识别后再试。")
+                        } else {
+                            tr("还没有开启「自动识别下载的账单」，也没有授权账单文件夹。请先在上面开启自动识别（系统设置里允许所有文件访问），或授权一个账单文件夹后再点自动导入。")
+                        }
                     }
-                    val (sum, records) = BillVault.consolidate(app, tree, repo.categories.value, deleteSources = true)
-                    if (records.isEmpty()) {
+                    val pair = com.zhaoyao.lightledger.util.BillInboxWatcher.exclusive {
+                        val (sum0, records0) = BillVault.consolidate(app, tree, repo.categories.value, deleteSources = true)
+                        if (records0.isEmpty()) {
+                            sum0 to (0 to 0)
+                        } else {
+                            sum0 to repo.addRecordsBulk(records0)
+                        }
+                    }
+                    val sum = pair.first
+                    val counts = pair.second
+                    if (counts.first == 0 && counts.second == 0 && !sum.mergedWritten) {
                         return@withContext tr("没有找到可合并的账单文件。\n\n轻记只识别文件名含「账单 / 订单 / 导出 / 微信 / 支付宝 / 淘宝 / 京东 / 拼多多」等关键词的 csv / xlsx / zip（≤15MB），其他文件不会动。")
                     }
-                    val (ins, dup) = repo.addRecordsBulk(records)
+                    val ins = counts.first
+                    val dup = counts.second
                     val sb = StringBuilder()
                     if (sum.mergedWritten) {
                         sb.append(tr("已自动导入并合并：{files} 份账单合并成一份「轻记合并账单.csv」，去重后共 {records} 笔（本次新增 {ins} 笔，跳过重复 {dup} 笔）；删除旧账单 {del} 个，释放 {freed}。")
@@ -246,6 +269,9 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                 } catch (e: Throwable) {
                     tr("自动导入并合并失败：{err}").fill("err" to (e.message ?: tr("未知错误")))
                 }
+            }
+            if (msg.startsWith("已自动导入并合并") || msg.startsWith("已识别") || msg.contains("暂时无法合并")) {
+                runCatching { com.zhaoyao.lightledger.util.BillInboxWatcher.markCurrentAsKnown(getApplication()) }
             }
             onDone(msg)
         }

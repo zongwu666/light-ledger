@@ -65,16 +65,25 @@ object BillVault {
         treeUri: Uri?,
         categories: List<Category>,
         deleteSources: Boolean = true,
+        /** v1.22：自动检测只合并目标文件夹时传 false，避免把下载目录里尚未处理的历史账单一起卷进来 */
+        includeDisk: Boolean = true,
+        /** 只合并这个硬盘目录（通常是「下载/轻记账单」）里的文件；null 表示全部扫描根目录 */
+        diskScope: File? = null,
+        /** 只合并授权文件夹根目录，不递归子目录（避免用户授权「下载」根目录时把历史子文件夹里的账单全卷进来） */
+        safRootOnly: Boolean = false,
     ): Pair<MergeSummary, List<TxRecord>> {
         val diskAccess = runCatching { BillAutoDiscovery.hasAccess(context) }.getOrDefault(false)
         val candidates = ArrayList<Candidate>()
         val seenMeta = HashSet<String>()
         val mergedFileDisk = File(BillAutoDiscovery.archiveDir(), MERGED_NAME)
 
-        if (diskAccess) {
+        if (diskAccess && includeDisk) {
             val archivePath = runCatching { mergedFileDisk.parentFile?.canonicalPath }.getOrNull()
+            val scopePath = diskScope?.let { runCatching { it.canonicalPath }.getOrNull() }
             for (d in runCatching { BillAutoDiscovery.listMatching() }.getOrDefault(emptyList())) {
-                val inArchive = runCatching { d.file.parentFile?.canonicalPath == archivePath }.getOrDefault(false)
+                val parentPath = runCatching { d.file.parentFile?.canonicalPath }.getOrNull()
+                if (scopePath != null && parentPath != scopePath) continue
+                val inArchive = parentPath == archivePath
                 val isMerged = d.file.name == MERGED_NAME && inArchive
                 // 已存在于 archiveDir 的合并账单也作为输入之一；其他同名文件不碰
                 if (d.file.name == MERGED_NAME && !isMerged) continue
@@ -83,7 +92,9 @@ object BillVault {
             }
         }
         if (treeUri != null) {
-            val saf = runCatching { BillScanner.listCandidates(context, treeUri) }.getOrDefault(emptyList())
+            val saf = runCatching {
+                BillScanner.listCandidates(context, treeUri, maxDepth = if (safRootOnly) 0 else 3)
+            }.getOrDefault(emptyList())
             for (c in saf) {
                 val key = "${c.name}|${c.size}|${c.lastModified}"
                 if (seenMeta.add(key)) candidates.add(Candidate(c.name, c.size, c.lastModified, docUri = c.docUri, origin = "saf"))
@@ -145,10 +156,12 @@ object BillVault {
 
         // 先写稳合并后的账单
         var mergedWritten = false
+        var wroteToTree = false
         var mergedLocation = ""
         // 优先写进用户选择的账单文件夹；没授权或写入失败再退回「下载/轻记账单」
         if (treeUri != null) {
             mergedWritten = writeSafMerged(context, treeUri, csv)
+            wroteToTree = mergedWritten
             if (mergedWritten) mergedLocation = "已授权账单文件夹/$MERGED_NAME"
         }
         if (!mergedWritten && diskAccess) {
@@ -166,6 +179,17 @@ object BillVault {
         // 合并账单写稳后再删除旧源文件；解析失败 / 无记录的文件已在 kept 里保持原样
         var deleted = 0
         var freed = 0L
+        // v1.22：已成功把新合并账单写进授权文件夹时，清掉「下载/轻记账单」里旧的合并账单，避免两份合并账单长期占双份空间。
+        // 如果授权文件夹本身就是「下载/轻记账单」（SAF 与磁盘是同一个文件），内容相同就保留不动。
+        if (wroteToTree && diskAccess && mergedFileDisk.exists()) {
+            val sameFile = runCatching {
+                mergedFileDisk.length() == csv.size.toLong() && mergedFileDisk.readBytes().contentEquals(csv)
+            }.getOrDefault(false)
+            if (!sameFile) {
+                val oldLen = mergedFileDisk.length()
+                if (runCatching { mergedFileDisk.delete() }.getOrDefault(false)) freed += oldLen
+            }
+        }
         val notDeleted = ArrayList<String>()
         if (deleteSources) {
             for (s in sources) {
@@ -278,7 +302,11 @@ object BillVault {
             }
             val out = target ?: DocumentsContract.createDocument(context.contentResolver, rootUri, "text/csv", MERGED_NAME)
             if (out == null) return false
-            context.contentResolver.openOutputStream(out, "wt")?.use { it.write(bytes) } ?: return false
+            // 少数文件管理器不支持 "wt"（截断写）模式，退回普通 "w"
+            val stream = runCatching { context.contentResolver.openOutputStream(out, "wt") }.getOrNull()
+                ?: runCatching { context.contentResolver.openOutputStream(out, "w") }.getOrNull()
+                ?: return false
+            stream.use { it.write(bytes) }
             true
         } catch (_: Throwable) {
             false
