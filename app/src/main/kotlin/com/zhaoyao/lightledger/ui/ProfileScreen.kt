@@ -82,11 +82,13 @@ import com.zhaoyao.lightledger.data.Template
 import com.zhaoyao.lightledger.service.AutoBillAccessibilityService
 import com.zhaoyao.lightledger.util.BackupCodec
 import com.zhaoyao.lightledger.util.BillAutoDiscovery
+import com.zhaoyao.lightledger.util.BillInboxWatcher
 import com.zhaoyao.lightledger.util.centsToPlain
 import com.zhaoyao.lightledger.util.centsToYuan
 import com.zhaoyao.lightledger.util.monthKeyOf
 import com.zhaoyao.lightledger.util.parseYuanToCents
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
@@ -147,14 +149,40 @@ fun ProfileScreen(
     var showA11yGuide by remember { mutableStateOf(false) }
     var showDiskGuide by remember { mutableStateOf(false) }
     var showImportSettings by remember { mutableStateOf(false) }
+    var showStabilityGuide by remember { mutableStateOf(false) }
     var showScanResult by remember { mutableStateOf(false) }
     var showAppearance by remember { mutableStateOf(false) }
     var showPayDialog by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
     var scanSourceChoice by remember { mutableStateOf("wechat") }
-    var billFolderAuthorized by remember { mutableStateOf(!prefs.getString("bill_tree_uri", null).isNullOrBlank()) }
+    var billFolderAuthorized by remember {
+        mutableStateOf(
+            prefs.getString("bill_tree_uri", null)?.takeIf { it.isNotBlank() }?.let {
+                BillAutoDiscovery.hasTreeReadAccess(context, Uri.parse(it))
+            } ?: false
+        )
+    }
+    var billFolderWritable by remember {
+        mutableStateOf(
+            BillAutoDiscovery.hasTreeWriteAccess(
+                context,
+                prefs.getString("bill_tree_uri", null)?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+            )
+        )
+    }
+    // v1.22：区分「从未选择文件夹」和「选过但授权已失效」
+    var savedFolderConfigured by remember {
+        mutableStateOf(!prefs.getString("bill_tree_uri", null).isNullOrBlank())
+    }
     val persistedScanMsg = prefs.getString("last_scan_message", "") ?: ""
     val shownScanMsg = scanState.message.ifBlank { persistedScanMsg }
+    // v1.22：常驻自动检测状态
+    val watcherMsg by BillInboxWatcher.lastMessage.collectAsState()
+    var persistedWatchMsg by remember { mutableStateOf(prefs.getString(BillInboxWatcher.KEY_LAST_MSG, "") ?: "") }
+    var persistedWatchAt by remember { mutableLongStateOf(prefs.getLong(BillInboxWatcher.KEY_LAST_AT, 0L)) }
+    val shownWatchMsg = watcherMsg.ifBlank { persistedWatchMsg }
+    val watchReady = diskAccess || billFolderAuthorized
+    val watchCanMove = diskAccess || billFolderWritable
 
     // 导出与备份
     var showExportDialog by remember { mutableStateOf(false) }
@@ -196,7 +224,14 @@ fun ProfileScreen(
                 listenerOn = isListenerEnabled(context)
                 a11yOn = AutoBillAccessibilityService.isServiceEnabled(context)
                 diskAccess = BillAutoDiscovery.hasAccess(context)
-                billFolderAuthorized = !prefs.getString("bill_tree_uri", null).isNullOrBlank()
+                val savedTree = prefs.getString("bill_tree_uri", null)?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
+                savedFolderConfigured = savedTree != null
+                billFolderAuthorized = savedTree != null && BillAutoDiscovery.hasTreeReadAccess(context, savedTree)
+                billFolderWritable = BillAutoDiscovery.hasTreeWriteAccess(context, savedTree)
+                persistedWatchMsg = prefs.getString(BillInboxWatcher.KEY_LAST_MSG, "") ?: ""
+                persistedWatchAt = prefs.getLong(BillInboxWatcher.KEY_LAST_AT, 0L)
+                // 用户可能刚从系统设置开启「所有文件访问」或去文件管理下载完账单回来，立刻重挂监听 + 扫一次
+                runCatching { BillInboxWatcher.refresh(context) }
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
@@ -206,41 +241,66 @@ fun ProfileScreen(
     val billPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
+                var err: String? = null
                 val (name, bytes) = withContext(Dispatchers.IO) {
                     val n = queryDisplayName(context, uri)
                     val b = try {
-                        context.contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
-                    } catch (_: Exception) {
+                        BillAutoDiscovery.readUriBytesLimited(context, uri)
+                    } catch (e: Exception) {
+                        err = e.message
                         ByteArray(0)
                     }
                     n to b
                 }
-                if (bytes.isEmpty()) resultMsg = tr("读取文件失败") else vm.importBill(name, bytes) { msg -> resultMsg = msg }
+                if (bytes.isEmpty()) {
+                    resultMsg = tr("读取文件失败") + (err?.takeIf { it.isNotBlank() }?.let { "：$it" } ?: "")
+                } else {
+                    vm.importBill(name, bytes) { msg -> resultMsg = msg }
+                }
             }
         }
     }
 
-    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
-        if (uri != null) {
+    fun persistFolderGrant(uri: Uri, refreshWatcher: Boolean = true) {
+        try {
+            // v1.22 修复：必须同时申请持久「读写」权限，只拿读权限会导致之后自动移动 / 合并写入静默失败
+            context.contentResolver.takePersistableUriPermission(
+                uri,
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+            )
+        } catch (_: Exception) {
+            // 少数文件管理器只授予读权限：退回只申请读，至少保证能读取/导入；页面会提示只读需重新授权
             try {
                 context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
             } catch (_: Exception) {
             }
-            prefs.edit().putString("bill_tree_uri", uri.toString()).apply()
-            billFolderAuthorized = true
-            vm.importBillsFromFolder(uri) { msg -> resultMsg = msg }
+        }
+        prefs.edit().putString("bill_tree_uri", uri.toString()).apply()
+        savedFolderConfigured = true
+        billFolderAuthorized = BillAutoDiscovery.hasTreeReadAccess(context, uri)
+        billFolderWritable = BillAutoDiscovery.hasTreeWriteAccess(context, uri)
+        if (refreshWatcher) runCatching { BillInboxWatcher.refresh(context) }
+    }
+
+    val folderPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
+        if (uri != null) {
+            // v1.22：先完成本次文件夹导入再启动常驻监听，避免后台扫描和手动导入同时处理刚选的文件夹、提示重复或相互抢文件
+            persistFolderGrant(uri, refreshWatcher = false)
+            vm.importBillsFromFolder(uri) { msg ->
+                resultMsg = msg
+                runCatching { BillInboxWatcher.refresh(context) }
+            }
         }
     }
 
     val folderAuthPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri: Uri? ->
         if (uri != null) {
-            try {
-                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            } catch (_: Exception) {
+            persistFolderGrant(uri)
+            resultMsg = if (billFolderWritable) {
+                tr("账单文件夹已授权（可读写）：自动检测到的账单会直接移动到所选文件夹；合并后只保留「轻记合并账单.csv」。")
+            } else {
+                tr("文件夹只拿到了只读权限：自动移动/合并可能失败。请重新选择该文件夹，并在系统弹窗里点「允许修改」或换一个文件夹。")
             }
-            prefs.edit().putString("bill_tree_uri", uri.toString()).apply()
-            billFolderAuthorized = true
-            resultMsg = tr("账单文件夹已授权：自动检测到的账单会直接移动到所选文件夹；合并后只保留「轻记合并账单.csv」。")
         }
     }
 
@@ -302,7 +362,10 @@ fun ProfileScreen(
             appendLine("系统：Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）/ ${Build.MANUFACTURER} ${Build.MODEL} / ${Build.DISPLAY}")
             appendLine("无障碍开关：${if (a11yOn) "已开启" else "未开启"}（isServiceEnabled=${AutoBillAccessibilityService.isServiceEnabled(context)}）")
             appendLine("下载目录自动识别：${if (diskAccess) "已开启" else "未开启"}")
-            appendLine("账单文件夹：${if (billFolderAuthorized) "已授权" else "未授权"}")
+            appendLine("账单文件夹：${if (billFolderAuthorized) "已授权" else "未授权"}（可写=$billFolderWritable）")
+            appendLine("常驻自动检测：${if (watchReady) "运行中（4秒轮询 + FileObserver）" else "未就绪"}")
+            appendLine("最近自动检测：${if (shownWatchMsg.isBlank()) "（尚无）" else shownWatchMsg.replace("\n", " / ")}")
+            if (persistedWatchAt > 0L) appendLine("最近检测时间：${SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date(persistedWatchAt))}")
             appendLine("流程状态：running=${scanState.running} stage=${scanState.stage} imported=${scanState.imported} skipped=${scanState.skipped}")
             appendLine("结果：${shownScanMsg.ifBlank { "（无）" }}")
             if (scanState.actions.isNotEmpty()) {
@@ -438,17 +501,21 @@ fun ProfileScreen(
     val backupOpen = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
+                var readErr: String? = null
                 val (name, text) = withContext(Dispatchers.IO) {
                     val n = queryDisplayName(context, uri)
                     val t = try {
-                        context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
-                    } catch (_: Exception) {
+                        // v1.22：限制备份文件大小（20MB），避免误选大文件时把内存撑爆闪退
+                        val bytes = BillAutoDiscovery.readUriBytesLimited(context, uri, 20 * 1024 * 1024)
+                        String(bytes, Charsets.UTF_8)
+                    } catch (e: Exception) {
+                        readErr = e.message
                         ""
                     }
                     n to t
                 }
                 if (text.isBlank()) {
-                    resultMsg = tr("读取备份文件失败")
+                    resultMsg = tr("读取备份文件失败") + (readErr?.takeIf { it.isNotBlank() }?.let { "：$it" } ?: "")
                 } else if (!BackupCodec.looksLikeBackup(text)) {
                     resultMsg = tr("这不是轻记的备份文件（需要「导出备份」生成的 .json 文件）")
                 } else {
@@ -561,7 +628,79 @@ fun ProfileScreen(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatusChip(a11yOn, if (a11yOn) tr("无障碍已开") else tr("无障碍未开"))
                 StatusChip(diskAccess, if (diskAccess) tr("下载目录自动识别已开") else tr("下载目录自动识别未开"))
-                if (billFolderAuthorized) StatusChip(true, tr("账单文件夹已授权"))
+                if (billFolderAuthorized) {
+                    StatusChip(billFolderWritable, if (billFolderWritable) tr("账单文件夹可读写") else tr("账单文件夹只读，需重新授权"))
+                } else if (savedFolderConfigured) {
+                    StatusChip(false, tr("账单文件夹授权已失效"))
+                }
+            }
+            // v1.22：真正持续运行的账单自动检测状态
+            if (watchReady) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                        Text(
+                            tr("✅ 自动检测运行中"),
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            if (watchCanMove) tr("轻记运行期间会持续监听「下载 / 文档」和已授权账单文件夹，检测到新账单自动导入并移入所选文件夹，不再只在点「下载并导入账单」时临时等待。")
+                            else tr("轻记正在监听已授权的只读账单文件夹：检测到新账单会自动导入账本；当前文件夹没有写权限，无法自动移动或合并，请按下方提示重新授权可写文件夹。"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        if (shownWatchMsg.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                tr("上次自动检测：") + shownWatchMsg,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            } else {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    tr("自动检测未开启：开启「下载目录自动识别」或授权可写的账单文件夹后，轻记会在后台持续检测新账单。"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (savedFolderConfigured && !billFolderWritable) {
+                Spacer(Modifier.height(8.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 10.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                if (billFolderAuthorized) tr("账单文件夹只有只读权限") else tr("账单文件夹授权已失效"),
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                            )
+                            Text(
+                                if (billFolderAuthorized) tr("自动移动和合并写不进去。请重新选择该文件夹，并在系统弹窗里允许修改内容。")
+                                else tr("之前选择的账单文件夹已无法读写（可能被清理或权限已回收），无法自动移入账单。请重新选择文件夹并允许修改内容。"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = { folderAuthPicker.launch(null) }) {
+                            Text(if (billFolderAuthorized) tr("重新授权") else tr("重新选择"))
+                        }
+                    }
+                }
             }
             if (!diskAccess) {
                 Spacer(Modifier.height(8.dp))
@@ -576,7 +715,7 @@ fun ProfileScreen(
                         Column(Modifier.weight(1f)) {
                             Text(tr("免手动移动：自动识别下载的账单"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                             Text(
-                                tr("开启后只扫描「下载 / 文档」里的账单文件，识别到就自动导入并直接移动到所选账单文件夹（未选择则移到「下载/轻记账单」）。" ),
+                                tr("开启后常驻检测「下载 / 文档」里的账单文件，识别到就自动导入并直接移动到所选账单文件夹（未选择则移到「下载/轻记账单」）。你自己从邮箱/浏览器下载的账单也会自动处理。"),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
@@ -620,10 +759,14 @@ fun ProfileScreen(
                 Button(
                     onClick = {
                         resultMsg = tr("正在扫描并合并账单，请稍候…")
-                        vm.autoImportAndMerge { msg -> resultMsg = msg }
+                        vm.autoImportAndMerge { msg ->
+                            resultMsg = msg
+                            runCatching { BillInboxWatcher.refresh(context) }
+                            persistedWatchMsg = prefs.getString(BillInboxWatcher.KEY_LAST_MSG, "") ?: ""
+                        }
                     },
                     modifier = Modifier.fillMaxWidth(),
-                ) { Text(tr("自动导入并合并账单（去重、删旧文件）")) }
+                ) { Text(tr("立即扫描并合并账单（下载 / 文档 + 文件夹）")) }
                 Spacer(Modifier.height(6.dp))
                 OutlinedButton(
                     onClick = { billPicker.launch(arrayOf("*/*")) },
@@ -655,7 +798,31 @@ fun ProfileScreen(
                     }
                 }
             }
-            Spacer(Modifier.height(4.dp))
+            Spacer(Modifier.height(2.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                TextButton(onClick = { folderAuthPicker.launch(null) }) {
+                    Text(if (billFolderAuthorized) tr("更换账单文件夹") else tr("选择账单文件夹（识别后自动移入）"))
+                }
+                if (shownWatchMsg.isNotBlank()) {
+                    TextButton(onClick = { resultMsg = tr("最近自动检测结果：") + "\n" + shownWatchMsg }) { Text(tr("检测详情")) }
+                }
+                TextButton(onClick = { showStabilityGuide = true }) { Text(tr("后台稳定运行设置")) }
+                TextButton(onClick = {
+                    scope.launch {
+                        if (!diskAccess && !billFolderAuthorized) {
+                            resultMsg = tr("自动检测未开启：开启「下载目录自动识别」或授权可写的账单文件夹后，轻记会在后台持续检测新账单。")
+                        } else {
+                            var msg = runCatching { BillInboxWatcher.scanNow(context, includeKnown = false, notify = true) }.getOrDefault("")
+                            if (msg.isBlank()) {
+                                // 新文件第一次扫描要先记录「首次发现」并等待 0.9 秒确认写完，所以再补扫一次
+                                delay(1000)
+                                msg = runCatching { BillInboxWatcher.scanNow(context, includeKnown = false, notify = true) }.getOrDefault("")
+                            }
+                            resultMsg = if (msg.isBlank()) tr("刚刚检测过：没有发现新账单") else tr("立即检测结果：") + "\n" + msg
+                        }
+                    }
+                }) { Text(tr("立即检测")) }
+            }
             TextButton(onClick = { showImportSettings = true }) {
                 Text(tr("导入设置与安全规则（文件夹 / 单个文件 / 演练 / 诊断）"))
             }
@@ -1234,7 +1401,7 @@ fun ProfileScreen(
             text = {
                 Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        tr("开启后，轻记在「下载并导入账单」等待期间只扫描手机「下载 / 文档」里新出现的账单文件（csv / xlsx / zip，≤15MB），识别到就自动导入，并直接移动到所选账单文件夹（未选择则移到「下载 / 轻记账单」），原位置不留重复文件。\n\n") +
+                        tr("开启后，轻记运行期间会持续监听手机「下载 / 文档」里的新账单文件（csv / xlsx / zip，≤15MB），也会兜底每 4 秒检查一次；识别到就自动导入，并直接移动到所选账单文件夹（未选择则移到「下载 / 轻记账单」），合并后只保留一份「轻记合并账单.csv」。\n\n") +
                             tr("· 只按文件名匹配「账单 / 微信 / 支付宝 / 订单 / 导出」等关键词，不读相册、聊天记录或其他应用数据；\n") +
                             tr("· 不自动改任何系统设置；权限随时可以在系统设置里收回；\n") +
                             tr("· 不填写邮箱 / 密码 / 验证码，不点发送，不碰付款转账。"),
@@ -1270,7 +1437,7 @@ fun ProfileScreen(
                         tr("1. 打开微信 / 支付宝（支付宝优先用官方「开具交易流水证明」入口直达）；若停在聊天页，只用系统「返回」回到首页（最多 5 次，绝不点聊天内容）；\n") +
                             tr("2. 只点白名单导航并逐页校验锚点：微信「我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账」；支付宝「选择申请用途 → 用于个人对账 → 申请 → 全部交易 → 自定义」；每一步核对页面锚点；\n") +
                             tr("3. 时间范围自动设为近一年：结束 = 当天、开始 = 去年今天（正好一年）；微信设完即停，支付宝到「交易流水范围」后停下，由你自己确认日期 / 点下一步 / 填邮箱完成申请；\n") +
-                            tr("4. 等待期间自动识别手机「下载 / 文档」和已授权文件夹里的新账单：解析 → 分类去重 → 写入账本，并直接移动到所选账单文件夹（未选择则移到「轻记账单」），原位置不留重复文件。"),
+                            tr("4. 下载期间以及之后轻记运行期间都会持续自动识别手机「下载 / 文档」和已授权文件夹里的新账单：解析 → 分类去重 → 写入账本 → 合并为一份，并直接移动到所选账单文件夹（未选择则移到「轻记账单」），原位置不留重复文件。"),
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(
@@ -1283,6 +1450,43 @@ fun ProfileScreen(
             },
             confirmButton = { Button(onClick = { beginAutoScan(mock = false, source = scanSourceChoice) }) { Text(tr("我了解，开始")) } },
             dismissButton = { TextButton(onClick = { showScanConfirm = false }) { Text(tr("取消")) } },
+        )
+    }
+
+    // ------------------------------------------------------------ v1.22：小米 / 红米等机型后台稳定运行引导（只解释 + 打开本应用信息，不改系统开关）
+    if (showStabilityGuide) {
+        AlertDialog(
+            onDismissRequest = { showStabilityGuide = false },
+            title = { Text(tr("让自动检测在后台稳定运行")) },
+            text = {
+                Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        tr("小米 / 红米（MIUI、澎湃 OS）默认会限制后台应用：如果轻记被系统清理，「下载账单后自动导入」要等下次打开轻记才触发。按下面 4 步设置后，轻记被切到后台也能及时识别："),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                    Text(tr("1. 自启动：应用信息 → 自启动 → 打开"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Text(tr("2. 省电策略：应用信息 → 电量消耗 / 省电策略 → 选「无限制」（澎湃 OS 2.0 在「应用信息 → 电量消耗」里）"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Text(tr("3. 最近任务锁定：打开多任务界面，长按轻记卡片 → 点锁图标锁定，清理后台时就不会被清掉"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Text(tr("4. 无障碍保活：应用信息 → 允许受限制的设置 → 打开（若为灰色），并在无障碍里保持「轻记 · 下载并导入账单」开启"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        tr("轻记不会自己修改任何系统设置；这 4 步需要你在系统界面手动点一下。设置后回到轻记，常驻检测和每 15 分钟一次的后台兜底扫描都会更稳定。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                    )
+                }
+            },
+            confirmButton = {
+                Button(onClick = {
+                    try {
+                        context.startActivity(
+                            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}"))
+                                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        )
+                    } catch (_: Throwable) {
+                    }
+                }) { Text(tr("打开轻记应用信息")) }
+            },
+            dismissButton = { TextButton(onClick = { showStabilityGuide = false }) { Text(tr("知道了")) } },
         )
     }
 

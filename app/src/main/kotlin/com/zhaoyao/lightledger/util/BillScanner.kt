@@ -18,13 +18,15 @@ data class BillCandidate(
 object BillScanner {
 
     private val KEYWORDS = listOf(
-        "微信", "wechat", "weixin", "支付宝", "alipay", "交易流水", "账单", "订单", "导出",
-        "淘宝", "taobao", "天猫", "tmall", "京东", "jd", "拼多多", "pdd", "美团", "meituan", "已买到"
+        "微信", "wechat", "weixin", "支付宝", "alipay", "交易流水", "交易明细", "交易记录", "消费记录",
+        "账单", "账单流水", "支付账单", "对账", "流水", "明细", "订单", "订单导出", "导出", "export",
+        "淘宝", "taobao", "天猫", "tmall", "京东", "jd", "拼多多", "pdd", "美团", "meituan", "已买到",
+        "record", "bill", "order"
     )
     private val EXTS = listOf("csv", "xlsx", "zip")
     private const val MAX_SIZE = 15 * 1024 * 1024L
     private const val MAX_DEPTH = 3
-    private const val MAX_FILES = 20
+    private const val MAX_FILES = 60
 
     fun findBills(context: Context, treeUri: Uri): List<FoundBill> {
         return listCandidates(context, treeUri).mapNotNull { c ->
@@ -33,21 +35,37 @@ object BillScanner {
         }
     }
 
-    /** 只列元数据：匹配账单文件名、大小在限制内的文件，按修改时间倒序，最多 MAX_FILES 个 */
-    fun listCandidates(context: Context, treeUri: Uri): List<BillCandidate> {
+    /**
+     * 只列元数据：匹配账单文件名、大小在限制内的文件，按修改时间倒序，最多 MAX_FILES 个。
+     * maxDepth=0 只看所选文件夹根目录，不递归子目录（v1.22 自动合并移动到根目录的文件时用）。
+     */
+    fun listCandidates(context: Context, treeUri: Uri, maxDepth: Int = MAX_DEPTH): List<BillCandidate> {
         val out = ArrayList<BillCandidate>()
         val rootDocId = runCatching { DocumentsContract.getTreeDocumentId(treeUri) }.getOrNull() ?: return emptyList()
-        runCatching { collectMeta(context, treeUri, rootDocId, 0, out) }
+        runCatching { collectMeta(context, treeUri, rootDocId, 0, out, maxDepth) }
         return out.sortedByDescending { it.lastModified }.take(MAX_FILES)
     }
 
+    /** v1.22：读取时也按 15MB 上限截断保护（个别文件管理器返回的大小不可靠，防止读入超大文件导致内存溢出） */
     fun readBytes(context: Context, docUri: Uri): ByteArray? {
         return runCatching {
-            context.contentResolver.openInputStream(docUri)?.use { it.readBytes() }
+            context.contentResolver.openInputStream(docUri)?.use { inp ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_SIZE) return@use null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
         }.getOrNull()
     }
 
-    private fun collectMeta(context: Context, treeUri: Uri, parentDocId: String, depth: Int, out: MutableList<BillCandidate>) {
+    private fun collectMeta(context: Context, treeUri: Uri, parentDocId: String, depth: Int, out: MutableList<BillCandidate>, maxDepth: Int = MAX_DEPTH) {
         val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
         val projection = arrayOf(
             DocumentsContract.Document.COLUMN_DOCUMENT_ID,
@@ -64,8 +82,8 @@ object BillScanner {
                 val lastMod = c.getLong(3)
                 val size = c.getLong(4)
                 if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {
-                    if (depth < MAX_DEPTH && !name.startsWith(".") && name != "Android" && name != "DCIM" && name != "Music" && name != "Movies") {
-                        runCatching { collectMeta(context, treeUri, docId, depth + 1, out) }
+                    if (depth < maxDepth && !name.startsWith(".") && name != "Android" && name != "DCIM" && name != "Music" && name != "Movies") {
+                        runCatching { collectMeta(context, treeUri, docId, depth + 1, out, maxDepth) }
                     }
                 } else {
                     if (!matches(name) || size <= 0 || size > MAX_SIZE) continue

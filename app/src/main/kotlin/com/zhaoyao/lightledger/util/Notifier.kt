@@ -36,7 +36,9 @@ data class QuickAddPrefill(
 
 object Notifier {
     const val CHANNEL_ID = "budget_alerts"
+    const val BILL_CHANNEL_ID = "bill_import"
     const val PAY_CHANNEL_ID = "pay_confirm"
+    const val BILL_IMPORT_NOTIFICATION_ID = 7401
     const val PROMPT_NOTIFICATION_ID = 7101
     const val ACTION_DISMISS_PROMPT = "com.zhaoyao.lightledger.action.DISMISS_PAY_PROMPT"
     const val ACTION_UNDO_AUTO_RECORD = "com.zhaoyao.lightledger.action.UNDO_AUTO_RECORD"
@@ -48,6 +50,12 @@ object Notifier {
             mgr.createNotificationChannel(
                 NotificationChannel(CHANNEL_ID, "预算提醒", NotificationManager.IMPORTANCE_DEFAULT).apply {
                     description = "月度预算接近或超支时的提醒"
+                }
+            )
+            mgr.createNotificationChannel(
+                NotificationChannel(BILL_CHANNEL_ID, "账单自动导入", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "自动检测到下载目录里的微信 / 支付宝 / 购物订单账单并完成导入时提醒"
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                 }
             )
             mgr.createNotificationChannel(
@@ -67,6 +75,32 @@ object Notifier {
                 PackageManager.PERMISSION_GRANTED
         }
         return NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    /** v1.22：自动检测到新账单并导入后的提醒，点击打开轻记；只展示摘要，不展示账单明细 */
+    fun notifyBillImport(context: Context, title: String, text: String) {
+        if (!canPost(context)) return
+        ensureChannel(context)
+        val pi = PendingIntent.getActivity(
+            context, 7401, Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = NotificationCompat.Builder(context, BILL_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_input_add)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .setTimeoutAfter(8 * 60 * 1000L)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(BILL_IMPORT_NOTIFICATION_ID, n)
+        } catch (_: SecurityException) {
+        }
     }
 
     fun notifyBudget(context: Context, title: String, text: String) {

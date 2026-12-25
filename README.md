@@ -26,6 +26,12 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
+- **v1.22 自动检测账单修复 + 后台兜底 + 合并/解析加固**：
+  - **常驻自动检测**：轻记运行期间持续监听「下载 / 文档」及子目录（FileObserver + MediaStore 下载索引 + 每 4 秒兜底轮询），你自己从邮箱 / 浏览器 / 微信下载的账单写稳后自动识别、导入并移动到所选账单文件夹；不再只在「下载并导入账单」流程里临时等 15 分钟；首次升级只把 14 天前的旧文件当基线，去掉修改时间门槛，解压保留旧时间戳也能识别
+  - **后台兜底**：JobScheduler 约每 15 分钟扫描一次，即使轻记进程被系统清理，也会在系统允许时拉起进程识别新账单；「我的 → 账单自动导入」新增「后台稳定运行设置」4 步引导（自启动 / 省电无限制 / 最近任务锁定 / 无障碍保活）和一键打开本应用信息，轻记不会自己修改任何系统设置
+  - **权限 / 合并修复**：授权账单文件夹同时持久申请读写权限，只读时红色提示重新授权；子文件夹里的账单会移动到所选文件夹根目录；自动检测触发的合并只合并目标文件夹；合并成功后清理旧的「下载/轻记账单/轻记合并账单.csv」；同名同大小但内容不同不再误删
+  - **解析与稳定性**：压缩包多表格选记录最多的一张；加密压缩包 / 旧版 .xls 明确提示；支持 UTF-16 BOM CSV；限制解压总内存 40MB、文件选择/分享读取 15MB；兼容 clipData 分享；左滑删除拖动更跟手；更新检查新增 fastly / gcore jsDelivr 节点与缓存穿透
+  - 沿用同一包名 / 签名 / 数据库结构，覆盖安装保留全部账单、分类、模板、预算和设置；更新前仍自动备份到「下载/轻记备份」
 - **v1.21 删除手势方向修正**：
   - 明细列表改为**手指向左滑**，卡片向左移开、右侧露出红色「删除」按钮；不会直接删，必须再点按钮才删除（可撤销）；向右滑只收起按钮
   - 保留 v1.20 的更新弹窗可滚动 + 底部按钮固定、无障碍未开启红色提示，覆盖安装不丢账单
@@ -56,13 +62,13 @@
 
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
-- v1.21 APK：[GitHub Release v1.21](https://github.com/zongwu666/light-ledger/releases/tag/v1.21)
+- v1.22 APK：[GitHub Release v1.22](https://github.com/zongwu666/light-ledger/releases/tag/v1.22)
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.21-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.21-调试版.apk`。
+1. 把 `轻记-v1.22-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.22-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
 4. 想让应用显示其他语言：**我的 → 外观与语言**，选择后立即生效，下次启动自动记住。
@@ -105,6 +111,12 @@
 - **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
 - **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
 - **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
+- **v1.22 bill auto-detection fix + background fallback + merge/parser hardening**:
+  - **Always-on detection**: while LightLedger is running it keeps watching Download / Documents and their subfolders (FileObserver + MediaStore downloads index + a light 4-second fallback poll). Bills you download yourself from email, a browser or WeChat are imported automatically once the file settles and moved into your chosen bill folder — no longer only during the 15-minute “Download & import bills” flow. On first launch after upgrading, only files older than 14 days are treated as baseline, and the old modified-time gate is removed so unzipped bills that keep an old timestamp are still detected
+  - **Background fallback**: a JobScheduler job scans roughly every 15 minutes, so even if the system clears LightLedger’s process it can be woken to detect new bills; Me → Bill auto import adds a “Background reliability settings” 4-step guide (autostart / no battery restrictions / lock in Recents / keep accessibility on) and a shortcut to this app’s info page. LightLedger never changes system settings itself
+  - **Permission / merge fixes**: the bill folder is persisted with both read and write grants, and a red notice asks you to re-authorize when it is read-only; bills in subfolders are moved to the chosen folder’s root; auto-detection merges only the target folder; the old Download/轻记账单/轻记合并账单.csv is cleaned up after a successful merge into the authorised folder; files with the same name and size but different content are no longer deleted by mistake
+  - **Parser & stability**: archives with multiple sheets pick the sheet with the most records; encrypted zips and legacy .xls give a clear message; UTF-16 BOM CSV is supported; unzip memory is capped at 40 MB and file-picker/share reads at 15 MB; clipData shares are handled; the swipe-to-delete drag is smoother; update checks add fastly / gcore jsDelivr nodes with cache-busting
+  - Same package name, signing key and database schema — installing over an older build keeps every record, category, template, budget and setting; a backup is still saved automatically to Download/轻记备份 before updating
 - **v1.21 swipe direction fix**:
   - Home entries now **swipe left** to shift the card left and reveal the red Delete button on the right; nothing is deleted until you tap it (undo still available), and swiping right just closes it
   - Keeps v1.20's scrollable update dialog with pinned bottom buttons, red warning when accessibility is off, and data-safe in-place updates
@@ -133,13 +145,13 @@
 
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
-- v1.21 APK: [GitHub Release v1.21](https://github.com/zongwu666/light-ledger/releases/tag/v1.21)
+- v1.22 APK: [GitHub Release v1.22](https://github.com/zongwu666/light-ledger/releases/tag/v1.22)
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.21-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.21-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.22-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.22-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
 3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.
 

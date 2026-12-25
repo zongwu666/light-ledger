@@ -67,7 +67,7 @@ object BillAutoDiscovery {
         }
     }
 
-    private fun roots(): List<File> {
+    internal fun roots(): List<File> {
         val ext = Environment.getExternalStorageDirectory()
         val list = ArrayList<File>()
         list.add(downloadsDir())
@@ -78,10 +78,86 @@ object BillAutoDiscovery {
         list.add(File(ext, "BaiduNetdiskDownload"))
         list.add(File(ext, "WeiXin"))
         list.add(File(ext, "Tencent/QQfile_recv"))
+        list.add(File(ext, "MobileQQ/Tencent/QQfile_recv"))
         return list.filter { it.exists() && it.isDirectory }.distinctBy { it.absolutePath }
     }
 
-    private fun looksLikeBillFile(name: String): Boolean {
+    /**
+     * v1.22：从系统文件选择器 / 其他 App 分享的 Uri 读取内容，严格限制大小（默认 15MB）防止选错大文件导致内存溢出。
+     * @throws java.io.IOException 文件打不开或超过上限时抛出，message 可直接展示给用户。
+     */
+    fun readUriBytesLimited(context: Context, uri: Uri, maxBytes: Int = MAX_SIZE.toInt()): ByteArray {
+        val input = context.contentResolver.openInputStream(uri) ?: throw java.io.IOException("无法打开所选文件")
+        input.use { inp ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(64 * 1024)
+            var total = 0
+            while (true) {
+                val n = inp.read(buf)
+                if (n < 0) break
+                total += n
+                if (total > maxBytes) throw java.io.IOException("文件超过 ${maxBytes / (1024 * 1024)}MB 上限，已取消读取")
+                out.write(buf, 0, n)
+            }
+            return out.toByteArray()
+        }
+    }
+
+    /**
+     * v1.22：给 FileObserver 用的目录列表（只监听下载/文档及其常见子目录，不碰相册/聊天目录）。
+     * 最多下探 2 层，足够覆盖 Download/WeiXin、Download/QQMail、Download/轻记账单 等。
+     */
+    fun watchDirs(): List<File> {
+        val out = ArrayList<File>()
+        fun add(dir: File, depth: Int) {
+            if (depth > 2) return
+            if (!dir.exists() || !dir.isDirectory) return
+            if (dir.name in SKIP_DIR_NAMES || dir.name.startsWith(".")) return
+            if (out.none { it.absolutePath == dir.absolutePath }) out.add(dir)
+            if (depth == 2) return
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+            var n = 0
+            for (c in children) {
+                if (++n > 120) break
+                if (c.isDirectory && !c.name.startsWith(".") && c.name !in SKIP_DIR_NAMES) add(c, depth + 1)
+            }
+        }
+        for (r in roots()) add(r, 0)
+        return out
+    }
+
+    /** 判断用户是否真的还持有这个 SAF 文件夹的持久读写权限（避免“显示已授权但写入失败”） */
+    fun hasTreeWriteAccess(context: Context, treeUri: Uri?): Boolean {
+        if (treeUri == null) return false
+        return try {
+            context.contentResolver.persistedUriPermissions.any { p ->
+                p.uri == treeUri && p.isWritePermission
+            }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun hasTreeReadAccess(context: Context, treeUri: Uri?): Boolean {
+        if (treeUri == null) return false
+        return try {
+            context.contentResolver.persistedUriPermissions.any { p -> p.uri == treeUri && (p.isReadPermission || p.isWritePermission) }
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** 只检查当前文件系统里可访问的候选（纯函数式，供单测使用） */
+    internal fun listMatchingIn(roots: List<File>): List<DiskBill> {
+        val out = ArrayList<DiskBill>()
+        val seen = HashSet<String>()
+        for (root in roots) {
+            walk(root, 0, out, seen)
+        }
+        return out.sortedByDescending { it.lastModified }
+    }
+
+    internal fun looksLikeBillFile(name: String): Boolean {
         val lower = name.lowercase()
         if (lower.startsWith(".")) return false
         if (TEMP_SUFFIXES.any { lower.endsWith(it) }) return false
@@ -89,22 +165,18 @@ object BillAutoDiscovery {
     }
 
     /** 列出当前所有匹配的账单文件（只读文件名/大小/修改时间，不读内容） */
-    fun listMatching(): List<DiskBill> {
-        val out = ArrayList<DiskBill>()
-        val seen = HashSet<String>()
-        for (root in roots()) {
-            walk(root, 0, out, seen)
-        }
-        return out.sortedByDescending { it.lastModified }
-    }
+    fun listMatching(): List<DiskBill> = listMatchingIn(roots())
 
     fun baselineSignatures(): Set<String> = listMatching().map { it.sig }.toSet()
 
-    /** 刚出现（修改时间不早于开始扫描前 2 分钟）且不在基线里的新账单文件 */
+    /**
+     * v1.22：真正的新文件只看「是否在基线里」，不再要求修改时间必须晚于开始扫描。
+     * 因为从邮箱/网盘解压出来的账单可能保留旧修改时间，v1.17 的时间门槛会让它永远检测不到。
+     */
     fun listNew(freshSinceWall: Long, baseline: Set<String>): List<DiskBill> {
         if (!hasAccessSafe()) return emptyList()
         return listMatching().filter { b ->
-            b.sig !in baseline && b.lastModified >= freshSinceWall - 120_000L && b.size in 1..MAX_SIZE
+            b.sig !in baseline && b.size in 1..MAX_SIZE
         }
     }
 
@@ -146,7 +218,19 @@ object BillAutoDiscovery {
     fun readBytes(file: File): ByteArray? {
         return runCatching {
             if (!file.exists() || file.length() <= 0 || file.length() > MAX_SIZE) return null
-            FileInputStream(file).use { it.readBytes() }
+            FileInputStream(file).use { inp ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val n = inp.read(buf)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_SIZE) return@use null
+                    out.write(buf, 0, n)
+                }
+                out.toByteArray()
+            }
         }.getOrNull()
     }
 
@@ -157,9 +241,9 @@ object BillAutoDiscovery {
 
         // 优先：移入用户选择的账单文件夹
         if (treeUri != null) {
-            if (source != null && isSourceInsideTree(treeUri, source)) return null
+            if (source != null && isSourceDirectlyInsideTree(treeUri, source)) return null
             val targetName = uniqueTreeName(context, treeUri, safeName, bytes.size.toLong())
-            val alreadyExists = targetName == safeName && treeHasSameFile(context, treeUri, safeName, bytes.size.toLong())
+            val alreadyExists = targetName == safeName && treeHasSameFile(context, treeUri, safeName, bytes)
             val ok = alreadyExists || archiveToTree(context, treeUri, targetName, bytes)
             if (ok) {
                 val deleted = if (source != null && source.exists()) runCatching { source.delete() }.getOrDefault(false) else true
@@ -177,7 +261,10 @@ object BillAutoDiscovery {
             var dst = File(dir, safeName)
             var sameExists = false
             if (dst.exists()) {
-                if (dst.length() == bytes.size.toLong()) {
+                // v1.22：同名同大小也要比内容，避免“大小碰巧一样但内容不同”的旧账单被当成重复删掉
+                val sameContent = dst.length() == bytes.size.toLong() &&
+                    runCatching { dst.readBytes().contentEquals(bytes) }.getOrDefault(false)
+                if (sameContent) {
                     sameExists = true
                 } else {
                     dst = File(dir, "${safeName.substringBeforeLast('.')}_${System.currentTimeMillis()}.${safeName.substringAfterLast('.')}")
@@ -213,8 +300,11 @@ object BillAutoDiscovery {
         return src == dst || src.startsWith("$dst${File.separator}")
     }
 
-    /** 源文件是否已经在用户选择的 SAF 文件夹里（避免同目录复制后再删除把文件弄丢） */
-    private fun isSourceInsideTree(treeUri: Uri, source: File): Boolean {
+    /**
+     * 源文件是否已经「直接」位于用户选择的 SAF 文件夹根目录。
+     * v1.22 修复：之前把子文件夹也算作“已在所选文件夹”，导致 Download/WeiXin/账单.csv 不会移动到所选文件夹根目录。
+     */
+    private fun isSourceDirectlyInsideTree(treeUri: Uri, source: File): Boolean {
         return try {
             val treeId = DocumentsContract.getTreeDocumentId(treeUri)
             val volume = treeId.substringBefore(':', "").lowercase()
@@ -227,29 +317,38 @@ object BillAutoDiscovery {
             val parent = rel.substringBeforeLast('/', "")
             // 只对主存储卷（primary 或空卷标）做路径比对
             if (volume.isNotEmpty() && volume != "primary") return false
-            parent == treePath || parent.startsWith("$treePath/")
+            parent == treePath
         } catch (_: Throwable) {
             false
         }
     }
 
-    private fun treeHasSameFile(context: Context, treeUri: Uri, name: String, size: Long): Boolean {
+    private fun treeHasSameFile(context: Context, treeUri: Uri, name: String, bytes: ByteArray): Boolean {
         return try {
+            val size = bytes.size.toLong()
             val rootId = DocumentsContract.getTreeDocumentId(treeUri)
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootId)
             var found = false
             context.contentResolver.query(
                 children,
                 arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                     DocumentsContract.Document.COLUMN_SIZE,
                 ),
                 null, null, null,
             )?.use { c ->
                 while (c.moveToNext()) {
-                    if (c.getString(0) == name && c.getLong(1) == size) {
-                        found = true
-                        break
+                    if (c.getString(1) == name && c.getLong(2) == size) {
+                        val docId = c.getString(0)
+                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                        val existing = runCatching {
+                            context.contentResolver.openInputStream(docUri)?.use { it.readBytes() }
+                        }.getOrNull()
+                        if (existing != null && existing.contentEquals(bytes)) {
+                            found = true
+                            break
+                        }
                     }
                 }
             }

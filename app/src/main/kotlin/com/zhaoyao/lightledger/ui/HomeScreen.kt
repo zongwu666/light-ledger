@@ -55,6 +55,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -582,17 +583,22 @@ private fun SwipeToDeleteRecord(
     val density = LocalDensity.current
     val revealPx = with(density) { 92.dp.toPx() }
     var expanded by remember(rec.id) { mutableStateOf(false) }
-    val offsetX = remember(rec.id) { Animatable(0f) }
+    // v1.22：拖动时用单个 Float 状态同步更新（每个像素都 launch 协程会互相抢 Animatable，手感发涩）
+    var offsetX by remember(rec.id) { mutableFloatStateOf(0f) }
+    val settleJob = remember(rec.id) { mutableStateOf<kotlinx.coroutines.Job?>(null) }
     val scope = rememberCoroutineScope()
     val snapSpec = spring<Float>(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
-
-    LaunchedEffect(expanded, revealPx) {
-        offsetX.animateTo(if (expanded) -revealPx else 0f, snapSpec)
+    fun settle(open: Boolean) {
+        expanded = open
+        val target = if (open) -revealPx else 0f
+        settleJob.value?.cancel()
+        settleJob.value = scope.launch {
+            Animatable(offsetX).animateTo(target, snapSpec) { offsetX = value }
+        }
     }
     val dragState = rememberDraggableState { delta ->
-        scope.launch {
-            offsetX.snapTo(swipeDeleteDragOffset(offsetX.value, delta, revealPx))
-        }
+        settleJob.value?.cancel()
+        offsetX = swipeDeleteDragOffset(offsetX, delta, revealPx)
     }
 
     Box(
@@ -613,7 +619,7 @@ private fun SwipeToDeleteRecord(
                     .width(92.dp)
                     .background(scheme.error)
                     .clickable(enabled = expanded) {
-                        expanded = false
+                        settle(false)
                         onDelete(rec)
                     },
                 contentAlignment = Alignment.Center,
@@ -634,24 +640,19 @@ private fun SwipeToDeleteRecord(
         Box(
             Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offsetX.value.roundToInt(), 0) }
+                .offset { IntOffset(offsetX.roundToInt(), 0) }
                 .background(scheme.surface)
                 .draggable(
                     state = dragState,
                     orientation = Orientation.Horizontal,
                     onDragStopped = { velocity ->
                         // 向左滑 delta/velocity 为负：滑过阈值或快速左滑才展开；向右滑收回
-                        val open = swipeDeleteShouldOpen(offsetX.value, velocity, revealPx)
-                        if (open != expanded) {
-                            expanded = open
-                        } else {
-                            scope.launch { offsetX.animateTo(if (open) -revealPx else 0f, snapSpec) }
-                        }
+                        settle(swipeDeleteShouldOpen(offsetX, velocity, revealPx))
                     },
                 ),
         ) {
             TxItem(rec, category) {
-                if (expanded) expanded = false else onEdit(rec)
+                if (expanded) settle(false) else onEdit(rec)
             }
         }
     }
