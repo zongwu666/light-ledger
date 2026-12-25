@@ -343,7 +343,17 @@ object BillAutoDiscovery {
                         val docId = c.getString(0)
                         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                         val existing = runCatching {
-                            context.contentResolver.openInputStream(docUri)?.use { it.readBytes() }
+                            context.contentResolver.openInputStream(docUri)?.use { input ->
+                                // 只读到 bytes.size + 1，避免同名大文件整份读入内存
+                                val buf = ByteArray(bytes.size + 1)
+                                var off = 0
+                                while (off < buf.size) {
+                                    val n = input.read(buf, off, buf.size - off)
+                                    if (n < 0) break
+                                    off += n
+                                }
+                                if (off == bytes.size) buf.copyOf(off) else null
+                            }
                         }.getOrNull()
                         if (existing != null && existing.contentEquals(bytes)) {
                             found = true

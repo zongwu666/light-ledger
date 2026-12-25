@@ -12,6 +12,7 @@ import com.zhaoyao.lightledger.data.TYPE_EXPENSE
 import com.zhaoyao.lightledger.util.AutoRecorder
 import com.zhaoyao.lightledger.util.Notifier
 import com.zhaoyao.lightledger.util.QuickAddPrefill
+import com.zhaoyao.lightledger.util.RecordDedupe
 import com.zhaoyao.lightledger.util.parseYuanToCents
 
 /**
@@ -39,6 +40,8 @@ class PayNotificationListener : NotificationListenerService() {
         val label = APP_LABELS[pkg] ?: if (debuggable && pkg == "com.android.shell") "测试支付" else return
         val isShopping = pkg in SHOPPING_APPS
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
+        // v1.24：总开关关闭后完全不读支付通知；自动入账关闭时不走通知直接入账
+        if (!prefs.getBoolean("pay_watch_enabled", true)) return
         if (!prefs.getBoolean("auto_record", true)) return
         val app = applicationContext as? LightLedgerApp ?: return
 
@@ -55,13 +58,6 @@ class PayNotificationListener : NotificationListenerService() {
 
         val amount = extractAmount(combined) ?: return
 
-        // 同一笔付款可能被支付 App 和购物 App 各推一次：60 秒内同金额只记一次
-        val now = System.currentTimeMillis()
-        val lastTime = prefs.getLong("last_notify_time", 0L)
-        val lastAmount = prefs.getLong("last_notify_amount", -1L)
-        if (now - lastTime < 60_000 && lastAmount == amount) return
-        prefs.edit().putLong("last_notify_time", now).putLong("last_notify_amount", amount).apply()
-
         // 商户名：购物 App 直接用平台名；微信 / 支付宝等若通知标题是商户名（不是「微信支付」「支付宝」）就用标题
         val merchant = if (isShopping) {
             label
@@ -70,6 +66,20 @@ class PayNotificationListener : NotificationListenerService() {
         } else {
             label
         }
+
+        // 同一笔付款可能被支付 App 和购物 App 各推一次：60 秒内同金额且商户匹配只记一次（v1.24：不同商户不再误合并）
+        val now = System.currentTimeMillis()
+        val lastTime = prefs.getLong("last_notify_time", 0L)
+        val lastAmount = prefs.getLong("last_notify_amount", -1L)
+        val lastMerchant = prefs.getString("last_notify_merchant", "").orEmpty()
+        val sameBill = now - lastTime < 60_000 && lastAmount == amount &&
+            (lastMerchant.isBlank() || merchant.isBlank() || RecordDedupe.merchantCompatible(lastMerchant, merchant))
+        if (sameBill) return
+        prefs.edit()
+            .putLong("last_notify_time", now)
+            .putLong("last_notify_amount", amount)
+            .putString("last_notify_merchant", merchant)
+            .apply()
 
         // 数据库初始化和分类读取放到后台线程，避免通知回调阻塞主线程
         Thread({

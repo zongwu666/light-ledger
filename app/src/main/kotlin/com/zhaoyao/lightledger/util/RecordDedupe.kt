@@ -22,6 +22,8 @@ object RecordDedupe {
     const val BILL_FUZZY_WINDOW_MS = 90_000L
     /** 清理历史重复时，两份完全没有交易单号的账单要求更严格的时间窗口 */
     const val CLEANUP_BLANK_EXT_WINDOW_MS = 60_000L
+    /** 两条自动记账记录来自不同入口（支付页 / 通知）时，商户名可能一个是平台名、一个是店名；只有极短时间内才视为同一笔 */
+    const val AUTO_CROSS_SOURCE_WINDOW_MS = 15_000L
 
     data class NormalizedExt(
         val base: String,
@@ -80,12 +82,18 @@ object RecordDedupe {
         return NormalizedExt(base = base, numbered = numbered, family = family(r.source))
     }
 
+    /** 真实交易单号（不是 auto-pay-… 这类自动生成的辅助单号） */
+    fun genuineExt(r: TxRecord): NormalizedExt? =
+        normalizeExt(r)?.takeUnless { isAutoExtBase(it.base) }
+
     fun normalizeText(s: String): String =
         s.trim().lowercase().replace(Regex("\\s+"), " ")
 
-    private fun merchantCompatible(a: TxRecord, b: TxRecord): Boolean {
-        val x = normalizeText(a.merchant)
-        val y = normalizeText(b.merchant)
+    fun merchantCompatible(a: TxRecord, b: TxRecord): Boolean = merchantCompatible(a.merchant, b.merchant)
+
+    fun merchantCompatible(merchantA: String, merchantB: String): Boolean {
+        val x = normalizeText(merchantA)
+        val y = normalizeText(merchantB)
         if (x.isBlank() || y.isBlank()) return false
         return x == y || x.contains(y) || y.contains(x)
     }
@@ -106,40 +114,49 @@ object RecordDedupe {
     }
 
     /**
-     * 强去重键：
+     * 强去重键（只针对真实交易单号）：
      *  - 普通交易单号（无 #n 后缀）：平台族 + 单号（同一笔交易无论时间差几秒、来自哪个年度文件都算同一笔）；
-     *  - `#n` 后缀的单号：平台族 + 基础单号 + 金额 + 时间 + 收支，既允许跨文件去重，也保留同一订单的多个商品行；
-     *  - 时间 + 金额 + 收支类型：精确重复（旧版一直使用的规则）。
+     *  - `#n` 后缀的单号：平台族 + 基础单号 + 金额 + 时间 + 收支，既允许跨文件去重，也保留同一订单的多个商品行。
+     *
+     * v1.24：不再把「时间 + 金额 + 收支」放进强键。
+     * 旧实现里两条都有真实交易单号、但单号不同的账单只要同一秒同金额（例如一次买两份同价商品、
+     * 同一秒两笔订单）就会被当成重复删掉一条；现在双方都有真实单号时只认交易单号本身。
      */
     fun strongKeys(r: TxRecord): List<String> {
-        val out = ArrayList<String>(2)
-        normalizeExt(r)?.let { ne ->
+        val out = ArrayList<String>(1)
+        genuineExt(r)?.let { ne ->
             if (ne.numbered) {
                 out.add("e2|${ne.family}|${ne.base}|${r.amountCents}|${r.timeMillis}|${r.type}")
             } else {
                 out.add("e1|${ne.family}|${ne.base}")
             }
         }
-        out.add("t|${r.timeMillis}|${r.amountCents}|${r.type}")
         return out
     }
 
     /**
-     * 导入时的模糊判重（只在双方金额、收支类型相同时比较）：
-     *  1. 有一方是自动记账（通知/支付页）：时间差 ≤ 2 分钟 → 同一笔；
-     *  2. 一方有交易单号、一方没有（自动记账常见 extId 缺失/不同）：时间差 ≤ 90 秒且商户或商品说明匹配 → 同一笔；
-     *  3. 双方都没有交易单号：时间差 ≤ 90 秒且商户匹配 → 同一笔；
-     *  4. 双方都有真实交易单号：只认强去重键，不模糊合并（避免把同一分钟两笔真实消费误删）。
+     * 导入时的判重（只在双方金额、收支类型相同时比较）：
+     *  1. 两条都是自动记账（支付页 / 通知 / 屏幕解析）：时间差 ≤ 2 分钟，并且要么 15 秒内（同一笔付款被不同入口各记一次，
+     *     商户名可能一个是平台名、一个是店名），要么商户名匹配；
+     *  2. 一方是自动记账、一方是正式账单 / 手动记录：时间差 ≤ 2 分钟 → 同一笔；
+     *  3. 双方都有真实交易单号：只认强去重键（同单号或同 #n 行），即使同一秒同金额但单号不同也绝不合并；
+     *  4. 一方有交易单号、一方没有：时间差 ≤ 90 秒且商户或商品说明匹配 → 同一笔；
+     *  5. 双方都没有交易单号：时间差 ≤ 90 秒且商户匹配（或者时间完全相同）→ 同一笔。
      */
     fun isImportDuplicate(a: TxRecord, b: TxRecord): Boolean {
         if (a.amountCents != b.amountCents || a.type != b.type) return false
-        if (a.timeMillis == b.timeMillis) return true
         val diff = abs(a.timeMillis - b.timeMillis)
         val ea = normalizeExt(a)
         val eb = normalizeExt(b)
-        val auto = isAutoLike(a) || isAutoLike(b)
-        if (auto) return diff <= AUTO_BILL_WINDOW_MS
-        if (ea != null && eb != null) return false
+        val autoA = isAutoLike(a)
+        val autoB = isAutoLike(b)
+        if (autoA && autoB) {
+            return diff <= AUTO_BILL_WINDOW_MS &&
+                (diff <= AUTO_CROSS_SOURCE_WINDOW_MS || merchantCompatible(a, b))
+        }
+        if (autoA || autoB) return diff <= AUTO_BILL_WINDOW_MS
+        if (ea != null && eb != null) return false // 真实单号已由 strongKeys 处理
+        if (a.timeMillis == b.timeMillis) return true
         if ((ea != null) != (eb != null)) {
             return diff <= BILL_FUZZY_WINDOW_MS && (merchantCompatible(a, b) || noteCompatible(a, b))
         }
@@ -148,22 +165,29 @@ object RecordDedupe {
 
     /**
      * 清理已经写进数据库的历史重复时更保守：
-     *  - 有自动记账一方：时间差 ≤ 2 分钟即视为同一笔（与旧 AutoRecorder 的 90 秒防重口径一致，稍放宽到 2 分钟）；
-     *  - 一方有单号一方没有：要求时间差 ≤ 90 秒且商户匹配（例如无障碍自动记的分钟时间 vs 账单的秒级时间）；
-     *  - 双方都没单号：要求同商户、同商品说明且时间差 ≤ 60 秒；
-     *  - 双方都有真实单号：只由强 key 处理，绝不模糊删除。
+     *  - 双方都是自动记账：时间差 ≤ 2 分钟且（15 秒内或商户匹配）；
+     *  - 一方自动记账、一方正式账单：时间差 ≤ 2 分钟即视为同一笔（自动记的分钟时间 vs 账单秒级时间）；
+     *  - 双方都有真实交易单号：只由强 key 处理，绝不因同一秒同金额而模糊删除（不同单号保留）；
+     *  - 一方有单号一方没有：要求时间差 ≤ 90 秒且商户匹配；
+     *  - 双方都没单号：要求同商户、同商品说明且时间差 ≤ 60 秒（或者时间完全相同）。
      */
     fun isCleanupFuzzyDuplicate(a: TxRecord, b: TxRecord): Boolean {
         if (a.amountCents != b.amountCents || a.type != b.type) return false
-        if (a.timeMillis == b.timeMillis) return true
         val diff = abs(a.timeMillis - b.timeMillis)
         val ea = normalizeExt(a)
         val eb = normalizeExt(b)
-        if (isAutoLike(a) || isAutoLike(b)) return diff <= AUTO_BILL_WINDOW_MS
+        val autoA = isAutoLike(a)
+        val autoB = isAutoLike(b)
+        if (autoA && autoB) {
+            return diff <= AUTO_BILL_WINDOW_MS &&
+                (diff <= AUTO_CROSS_SOURCE_WINDOW_MS || merchantCompatible(a, b))
+        }
+        if (autoA || autoB) return diff <= AUTO_BILL_WINDOW_MS
+        if (ea != null && eb != null) return false // 真实单号已由 strongKeys 处理
+        if (a.timeMillis == b.timeMillis) return true
         if ((ea != null) != (eb != null)) {
             return diff <= BILL_FUZZY_WINDOW_MS && merchantCompatible(a, b)
         }
-        if (ea != null && eb != null) return false
         return diff <= CLEANUP_BLANK_EXT_WINDOW_MS && sameNonBlankMerchantAndNote(a, b)
     }
 

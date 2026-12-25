@@ -59,6 +59,7 @@ import com.zhaoyao.lightledger.util.ParsedBill
 import com.zhaoyao.lightledger.util.PayPageParser
 import com.zhaoyao.lightledger.util.ScreenOcr
 import com.zhaoyao.lightledger.util.QuickAddPrefill
+import com.zhaoyao.lightledger.util.RecordDedupe
 import com.zhaoyao.lightledger.util.centsToYuan
 import java.time.format.DateTimeFormatter
 import kotlinx.coroutines.CancellationException
@@ -844,7 +845,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         if (parsed.kind == PayPageParser.KIND_DETAIL) {
             // 详情页只补录 24 小时内的新账单；更早的旧账单直接忽略，不打扰
             if (now - parsed.timeMillis > 24 * 3600_000L || parsed.timeMillis > now + 5 * 60_000L) return
-            if (repo.recentSimilar(parsed.amountCents, parsed.type, parsed.timeMillis, 120_000L)) {
+            if (repo.recentSimilar(parsed.amountCents, parsed.type, parsed.timeMillis, 120_000L, parsed.merchant)) {
                 _payState.value = _payState.value.copy(
                     lastHeadline = headlineOf(parsed, sourceLabel, repo.categoryForAuto(parsed.merchant, parsed.note, parsed.type)?.name ?: "其他"),
                     lastAction = "账单详情在账本里已有同金额记录，静默跳过",
@@ -854,16 +855,25 @@ class AutoBillAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 同一页面 10 分钟内不重复提醒；120 秒内同金额同类型不重复弹卡（防止成功页 → 详情页渐变触发两次）
+        // 同一页面重渲染（成功页 → 详情页渐变）只需短时抑制：v1.24 从 10 分钟缩到 45 秒，
+        // 真正防重复由账本 120 秒同金额同商户判重兜底；否则同店同价买第二笔会被误当成旧页面跳过。
+        // 用户手动点「不记」的页面单独用 watch_skip_* 抑制 10 分钟，不影响同店同价的新付款。
+        val skipSig = prefs.getString("watch_skip_sig", "").orEmpty()
+        val skipAt = prefs.getLong("watch_skip_at", 0L)
+        if (skipSig == parsed.signature && now - skipAt < 600_000L) return
         val lastSig = prefs.getString("watch_last_sig", "").orEmpty()
         val lastAt = prefs.getLong("watch_last_at", 0L)
-        if (lastSig == parsed.signature && now - lastAt < 600_000L) return
+        if (lastSig == parsed.signature && now - lastAt < 45_000L) return
         val recentAmt = prefs.getLong("watch_recent_amount", -1L)
         val recentType = prefs.getInt("watch_recent_type", -1)
         val recentAt = prefs.getLong("watch_recent_at", 0L)
-        if (recentAmt == parsed.amountCents && recentType == parsed.type && now - recentAt < 120_000L) return
+        val recentMerchant = prefs.getString("watch_recent_merchant", "").orEmpty()
+        // v1.24：商户名明显不同（例如刚在食堂花 9 元、又在另一家店花 9 元）不再被同金额窗口误拦
+        val recentMerchantSame = recentMerchant.isBlank() || parsed.merchant.isBlank() ||
+            RecordDedupe.merchantCompatible(recentMerchant, parsed.merchant)
+        if (recentAmt == parsed.amountCents && recentType == parsed.type && recentMerchantSame && now - recentAt < 120_000L) return
 
-        val duplicatePossible = repo.recentSimilar(parsed.amountCents, parsed.type, parsed.timeMillis, 120_000L)
+        val duplicatePossible = repo.recentSimilar(parsed.amountCents, parsed.type, parsed.timeMillis, 120_000L, parsed.merchant)
         val cat = repo.categoryForAuto(parsed.merchant, parsed.note, parsed.type)
         val categoryId = cat?.id ?: -1L
         val categoryName = cat?.name ?: "其他"
@@ -883,6 +893,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
             .putLong("watch_recent_amount", parsed.amountCents)
             .putInt("watch_recent_type", parsed.type)
             .putLong("watch_recent_at", now)
+            .putString("watch_recent_merchant", parsed.merchant)
             .apply()
 
         // v1.18：真实付款默认直接自动入账（不再等用户点「记一笔」），通知里可以一键「撤销」；演练页仍走确认卡
@@ -1118,8 +1129,13 @@ class AutoBillAccessibilityService : AccessibilityService() {
         dismissOverlay()
         Notifier.cancelPayPrompt(this)
         val now = System.currentTimeMillis()
-        // 延长同页面抑制时间：10 分钟内不再为这页弹卡
-        getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putLong("watch_last_at", now).apply()
+        // v1.24：只把这一个页面签名记入单独的「不记」抑制，10 分钟内不再为这页弹卡；
+        // 不再拉长通用 watch_last_at，避免同店同价的下一笔新付款被一起拦掉
+        val sig = getSharedPreferences("settings", Context.MODE_PRIVATE).getString("watch_last_sig", "").orEmpty()
+        getSharedPreferences("settings", Context.MODE_PRIVATE).edit()
+            .putString("watch_skip_sig", sig)
+            .putLong("watch_skip_at", now)
+            .apply()
         _payState.value = _payState.value.copy(
             lastAction = "你选了「不记」，10 分钟内不再提醒同一页面",
             lastAt = now,
