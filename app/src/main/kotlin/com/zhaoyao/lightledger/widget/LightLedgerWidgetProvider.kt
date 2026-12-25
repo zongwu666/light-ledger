@@ -29,6 +29,17 @@ class LightLedgerWidgetProvider : AppWidgetProvider() {
         for (id in appWidgetIds) appWidgetManager.updateAppWidget(id, views)
     }
 
+    /** v1.26：跨天 / 跨月 / 改时间或时区后刷新「今日支出」「本月支出」，避免小组件一直显示昨天的数据 */
+    override fun onReceive(context: Context, intent: Intent) {
+        super.onReceive(context, intent)
+        when (intent.action) {
+            Intent.ACTION_DATE_CHANGED,
+            Intent.ACTION_TIME_CHANGED,
+            Intent.ACTION_TIMEZONE_CHANGED,
+            -> refreshAll(context)
+        }
+    }
+
     companion object {
         /** 数据变化后调用：刷新桌面上所有轻记小组件 */
         fun refreshAll(context: Context) {
@@ -88,6 +99,8 @@ class LightLedgerWidgetProvider : AppWidgetProvider() {
 
             val intent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                // v1.26：点小组件直接打开「记一笔」面板，而不是只停在首页
+                putExtra(MainActivity.EXTRA_OPEN_ADD, true)
             }
             val pi = PendingIntent.getActivity(
                 context, 0, intent,

@@ -177,6 +177,15 @@ fun AppRoot(
         sheetOpen = true
     }
 
+    // v1.26：桌面小组件点击 → 直接打开记一笔面板
+    val openAddReq by vm.openAddRequest.collectAsStateWithLifecycle()
+    LaunchedEffect(openAddReq) {
+        if (openAddReq > 0L) {
+            openAdd(System.currentTimeMillis())
+            vm.consumeOpenAdd()
+        }
+    }
+
     val tabs = listOf(
         TabItem(tr("明细"), Icons.Default.ReceiptLong),
         TabItem(tr("统计"), Icons.Default.PieChart),
