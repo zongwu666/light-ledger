@@ -267,11 +267,28 @@ class LedgerRepository(context: Context) {
         settingsPrefs.edit().putBoolean("auto_category_v118b_done", true).apply()
     }
 
-    /** 支付成功页 / 账单详情页识别用：账本里是否已有同金额、同类型、时间相近的一笔 */
-    fun recentSimilar(amountCents: Long, type: Int, timeMillis: Long, windowMs: Long = 120_000L): Boolean =
-        _records.value.any {
-            it.amountCents == amountCents && it.type == type && kotlin.math.abs(it.timeMillis - timeMillis) <= windowMs
+    /**
+     * 支付成功页 / 账单详情页识别用：账本里是否已有同金额、同类型、时间相近的一笔。
+     * v1.24：如果两边都有商户名且明显不是同一家店，只在极短时间（20 秒内，通常是同一笔付款被不同入口触发）内判重，
+     * 避免「同一家店一次买两份、或相邻两家店同价」在 2 分钟内被误跳过。
+     */
+    fun recentSimilar(
+        amountCents: Long,
+        type: Int,
+        timeMillis: Long,
+        windowMs: Long = 120_000L,
+        merchant: String = "",
+    ): Boolean {
+        val probe = merchant.trim()
+        return _records.value.any {
+            if (it.amountCents != amountCents || it.type != type) return@any false
+            val diff = kotlin.math.abs(it.timeMillis - timeMillis)
+            if (diff > windowMs) return@any false
+            if (probe.isBlank() || it.merchant.isBlank()) return@any true
+            if (RecordDedupe.merchantCompatible(probe, it.merchant)) return@any true
+            diff <= 20_000L
         }
+    }
 
     /** 自动识别选分类：优先用你以前给这个商户改过的分类（商户记忆），其次关键词猜，最后「其他」 */
     fun categoryForAuto(merchant: String, note: String, type: Int): Category? {
@@ -401,10 +418,16 @@ class LedgerRepository(context: Context) {
      * 只删多余副本，保留带真实交易单号的账单原记录；真实的两笔同额消费（单号不同）不会误删。
      */
     private fun cleanupDuplicatesIfNeededV123() {
-        if (settingsPrefs.getBoolean("dedupe_v123_done", false)) return
+        // v1.23 首次清理；v1.24 收紧「不同真实交易单号不能因同一秒同金额被误删」后，用新规则再补清一次
+        val doneV124 = settingsPrefs.getBoolean("dedupe_v124_done", false)
+        val doneV123 = settingsPrefs.getBoolean("dedupe_v123_done", false)
+        if (doneV124 && doneV123) return
         val removed = cleanupDuplicatesInternal()
-        settingsPrefs.edit().putBoolean("dedupe_v123_done", true).apply()
-        if (removed > 0) Log.i("LedgerRepository", "v1.23 已清理历史重复流水：$removed 条")
+        settingsPrefs.edit()
+            .putBoolean("dedupe_v123_done", true)
+            .putBoolean("dedupe_v124_done", true)
+            .apply()
+        if (removed > 0) Log.i("LedgerRepository", "已清理历史重复流水：$removed 条")
     }
 
     private fun cleanupDuplicatesInternal(): Int {
@@ -774,15 +797,19 @@ class LedgerRepository(context: Context) {
         for (i in 0 until txArray.length()) {
             val o = txArray.optJSONObject(i) ?: continue
             val type = o.optInt("type")
+            val amount = o.optLong("amountCents")
+            val time = o.optLong("timeMillis")
+            // v1.24：损坏或被手工改坏的备份里可能有 0/负金额、非法收支类型或非法时间，直接跳过而不是写进账本
+            if ((type != TYPE_EXPENSE && type != TYPE_INCOME) || amount <= 0L || time <= 0L) continue
             incoming.add(
                 TxRecord(
                     type = type,
-                    amountCents = o.optLong("amountCents"),
+                    amountCents = amount,
                     categoryId = resolveCat(o.optLong("categoryId"), type, o.optString("categoryName")),
                     note = o.optString("note"),
                     merchant = o.optString("merchant"),
-                    timeMillis = o.optLong("timeMillis"),
-                    source = o.optString("source", "manual"),
+                    timeMillis = time,
+                    source = o.optString("source", "manual").ifBlank { "manual" },
                     extId = o.optString("extId"),
                 )
             )

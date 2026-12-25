@@ -1,22 +1,24 @@
 {
-  "versionCode": 24,
-  "versionName": "1.23",
+  "versionCode": 25,
+  "versionName": "1.24",
   "date": "2026-12-25",
-  "title": "修复分年度导入账单重复：自动记账 / 跨年重叠 / 合并账单统一去重 + 自动清理旧重复",
+  "title": "全面体检修复：同秒不同单号的真实消费不再误删、账单自动检测/合并/自动记账与更新下载加固",
   "points": [
-    "修复分年度导入 2024–2026 账单仍出现重复：根因是付款时无障碍 / 通知监听已自动记一笔（交易单号 auto-pay-… / notify-…、时间与账单差几秒），之后导入年度账单时同一笔又被写一次，旧版只认「交易单号完全相同」或「毫秒时间完全相同」，两边都对不上；新版导入时自动记账与账单金额、收支相同且时间差 ≤ 2 分钟即判为同一笔，真实交易单号按平台规范化匹配（兼容 Excel 包裹符、空白和合并账单 #2 后缀），跨年度重叠导入 / 合并账单回读也能识别；双方都有真实且不同的交易单号时绝不模糊合并（同一分钟两笔真实消费会保留）",
-    "升级后首次启动自动清理账本里已经存在的重复流水：优先保留带真实交易单号的账单原记录、删掉自动记账或重复导入的副本（三条以上重复也处理）；手动记的流水绝不自动删除；清理失败下次启动自动重试",
-    "账单合并与自动记账加固：「自动导入并合并账单」与账本共用同一套去重规则，合并后的「轻记合并账单.csv」不再残留重复；付款自动记账防重窗口统一为 2 分钟",
-    "数据安全：沿用同一包名、签名与数据库结构，直接覆盖安装即可保留全部已有账单、分类、模板、预算和设置，请勿先卸载旧版；更新前仍会自动把当前账本备份到「下载/轻记备份」"
+    "去重更安全：修复两条都有真实交易单号、但单号不同的消费若恰好「同一秒、同金额、同收支」会被当成重复删掉的问题（例如一次买了多份同价商品）；现在不同交易单号一定保留；升级后按新规则再自动补清一次历史重复",
+    "自动检测账单：修复账单被移入授权文件夹或「下载/轻记账单」后因路径变化被再次当成新账单重复检测的问题；目录扫描、FileObserver 注册与写入全部移出主线程，避免打开 App / 返回前台卡顿；自动检测、FileObserver、文件夹扫描线程安全加固",
+    "账单合并：自动检测合并时会把「下载/轻记账单」里的旧合并账单历史一并带入新合并文件，避免切换授权文件夹后历史记录从合并 CSV 里消失；读取已有文件改为限长读取，避免同名大文件占满内存；修复「自动导入并合并」在非中文界面下不标记已处理文件的问题",
+    "付款自动记账：修复「付款后自动识别」总开关关闭后通知监听仍会读支付通知的问题；同一金额 2 分钟内不同商户的真实消费不再被误跳过（无障碍支付页 / 通知 / 账本去重都加商户判断），账单导入时自动记账与正式账单仍按 2 分钟对齐；支付页防重复渲染的抑制从 10 分钟缩短到 45 秒（「不记」按钮单独生效 10 分钟），同店同价连着买两次时第二笔不再被误当成旧页面跳过",
+    "更新与备份：修复多线程分段下载写文件时可能被截断的问题并延长慢网超时；缓存 APK 的 SHA-256 校验移到后台线程；分享/打开收到的备份读取上限统一为 20MB 并在后台识别；恢复备份时校验金额/收支类型/时间，损坏条目直接跳过；备份文件/小组件月份格式加固",
+    "数据安全：沿用同一包名、签名与数据库结构，直接覆盖安装即可保留全部已有账单、分类、模板、预算和设置，请勿先卸载旧版；更新前仍会自动备份当前账本"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.23/light-ledger-v1.23.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.24/light-ledger-v1.24.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.23/light-ledger-v1.23.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.23/light-ledger-v1.23.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.23/light-ledger-v1.23.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.23/light-ledger-v1.23.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.24/light-ledger-v1.24.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.24/light-ledger-v1.24.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.24/light-ledger-v1.24.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.24/light-ledger-v1.24.apk"
   ],
-  "apkSize": 35647196,
-  "sha256": "38b01914ee1be7be0790f3c640a06e9caf689aabb135c9a1248db5694f2d48e7",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.23"
+  "apkSize": 35947631,
+  "sha256": "3b91a20881f925fe352a8f626eeba8ed03d15adcb34f10d39c37b37e2c979d0c",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.24"
 }

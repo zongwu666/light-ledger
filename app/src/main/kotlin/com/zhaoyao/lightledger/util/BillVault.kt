@@ -92,6 +92,17 @@ object BillVault {
             }
         }
         if (treeUri != null) {
+            // v1.24：自动检测只合并授权文件夹时，也要把「下载/轻记账单/轻记合并账单.csv」里的历史合并记录带上，
+            // 否则合并结果写进授权文件夹后，旧合并账单会被删掉，里面的历史行就丢出合并文件了（账本数据库不受影响）
+            if (diskAccess && !includeDisk && mergedFileDisk.isFile) {
+                val len = runCatching { mergedFileDisk.length() }.getOrDefault(-1L)
+                val key = "${MERGED_NAME}|$len|${mergedFileDisk.lastModified()}"
+                if (len in 1..(15L * 1024 * 1024) && seenMeta.add(key)) {
+                    candidates.add(
+                        Candidate(MERGED_NAME, len, mergedFileDisk.lastModified(), file = mergedFileDisk, origin = "disk")
+                    )
+                }
+            }
             val saf = runCatching {
                 BillScanner.listCandidates(context, treeUri, maxDepth = if (safRootOnly) 0 else 3)
             }.getOrDefault(emptyList())
