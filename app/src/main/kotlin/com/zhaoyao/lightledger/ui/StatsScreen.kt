@@ -159,6 +159,7 @@ fun StatsScreen(records: List<TxRecord>, categories: List<Category>) {
 private fun WeeklyReport(records: List<TxRecord>, catMap: Map<Long, Category>, today: LocalDate, use3D: Boolean) {
     val start = weekStart(today)
     val curStart = start.startMillis()
+    val hidden = LocalHideAmounts.current
     val curEnd = start.plusDays(7).startMillis()
     val prevStart = start.minusWeeks(1).startMillis()
     val prevEnd = curStart
@@ -185,7 +186,8 @@ private fun WeeklyReport(records: List<TxRecord>, catMap: Map<Long, Category>, t
                         else -> MaterialTheme.colorScheme.onSurfaceVariant
                     }
                     Text(
-                        tr("较上周 ${if (delta >= 0) "+" else "-"}${centsToYuan(kotlin.math.abs(delta))}（$pctText）"),
+                        if (hidden) tr("较上周 ${if (delta >= 0) "+" else "-"}¥••••（$pctText）")
+                        else tr("较上周 ${if (delta >= 0) "+" else "-"}${centsToYuan(kotlin.math.abs(delta))}（$pctText）"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = deltaColor,
                     )
@@ -197,7 +199,8 @@ private fun WeeklyReport(records: List<TxRecord>, catMap: Map<Long, Category>, t
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            tr("本周收入 ${centsToYuan(inc)} · 日均支出 ${centsToYuan(if (exp > 0) exp / 7 else 0)}"),
+            if (hidden) tr("本周收入 ¥•••• · 日均支出 ¥••••")
+            else tr("本周收入 ${centsToYuan(inc)} · 日均支出 ${centsToYuan(if (exp > 0) exp / 7 else 0)}"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -248,7 +251,7 @@ private fun WeeklyReport(records: List<TxRecord>, catMap: Map<Long, Category>, t
                 dayTotals.forEachIndexed { idx, (date, total) ->
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            if (total > 0) shortYuan(total) else "",
+                            if (total > 0) { if (hidden) "••" else shortYuan(total) } else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -293,6 +296,7 @@ private fun WeeklyReport(records: List<TxRecord>, catMap: Map<Long, Category>, t
 private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, today: LocalDate, use3D: Boolean) {
     val ym = YearMonth.from(today)
     val key = ym.toString()
+    val hidden = LocalHideAmounts.current
     val monthRecords = remember(records, key) { records.filter { monthKeyOf(it.timeMillis) == key } }
     val expRecords = monthRecords.filter { it.type == TYPE_EXPENSE }
     val exp = expRecords.sumOf { it.amountCents }
@@ -316,7 +320,8 @@ private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, 
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            tr("本月收入 ${centsToYuan(inc)} · 结余 ${centsToYuan(inc - exp)}"),
+            if (hidden) tr("本月收入 ¥•••• · 结余 ¥••••")
+            else tr("本月收入 ${centsToYuan(inc)} · 结余 ${centsToYuan(inc - exp)}"),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -583,7 +588,7 @@ private fun MonthlyReport(records: List<TxRecord>, catMap: Map<Long, Category>, 
                 monthTotals.forEachIndexed { idx, (m, total) ->
                     Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            if (total > 0) shortYuan(total) else "",
+                            if (total > 0) { if (hidden) "••" else shortYuan(total) } else "",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -623,6 +628,7 @@ private fun CategoryRankCard(expRecords: List<TxRecord>, catMap: Map<Long, Categ
             .map { (cid, list) -> catMap[cid] to list.sumOf { it.amountCents } }
             .sortedByDescending { it.second }
     }
+    val hidden = LocalHideAmounts.current
     SectionCard {
         Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
         Spacer(Modifier.height(8.dp))
@@ -646,7 +652,7 @@ private fun CategoryRankCard(expRecords: List<TxRecord>, catMap: Map<Long, Categ
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            "${(ratio * 100).toInt()}%  ${centsToYuan(sum)}",
+                            "${(ratio * 100).toInt()}%  ${if (hidden) "¥••••" else centsToYuan(sum)}",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -685,6 +691,7 @@ private fun InsightTile(modifier: Modifier, index: Int, label: String, cents: Lo
 
 @Composable
 private fun TopMerchantCard(expRecords: List<TxRecord>) {
+    val hidden = LocalHideAmounts.current
     val top = remember(expRecords) {
         expRecords.groupBy { it.merchant.ifBlank { it.note }.ifBlank { tr("未备注") } }
             .mapValues { e -> e.value.sumOf { it.amountCents } }
@@ -709,7 +716,7 @@ private fun TopMerchantCard(expRecords: List<TxRecord>) {
                             modifier = Modifier.width(24.dp),
                         )
                         Text(name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f), maxLines = 1)
-                        Text(centsToYuan(sum), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                        Text(if (hidden) "¥••••" else centsToYuan(sum), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     }
                 }
             }

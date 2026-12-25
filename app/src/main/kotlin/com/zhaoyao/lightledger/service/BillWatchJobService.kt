@@ -12,6 +12,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -42,6 +43,11 @@ class BillWatchJobService : JobService() {
         work = scope.launch {
             try {
                 BillInboxWatcher.start(app)
+                // v1.25：后台兜底扫描跑在可能被随时回收的短进程里，必须自己完成「稳定性二次确认」：
+                // scanInternal 第一次看到新文件只记录到内存 pending，900ms 后的第二次扫描才会真正导入。
+                // 旧版只扫一次就结束，进程被回收后 pending 丢失，后台任务永远导不进来。
+                BillInboxWatcher.scanNow(app, includeKnown = false, notify = true)
+                delay(1_600L)
                 BillInboxWatcher.scanNow(app, includeKnown = false, notify = true)
             } catch (_: Throwable) {
                 // 权限被回收 / 文件被占用等情况：本次跳过，15 分钟后的下一次继续
