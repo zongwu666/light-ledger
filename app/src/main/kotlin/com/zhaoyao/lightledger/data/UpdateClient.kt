@@ -45,13 +45,19 @@ object UpdateClient {
 
     /**
      * v1.22：GitHub Raw 主源 + 多个 jsDelivr 节点并发请求。
-     * jsDelivr 对 @main 有 CDN 缓存，带 5 分钟粒度的时间戳参数可避免刚发布的新版本被旧缓存挡住。
+     * v1.27：加入 ghfast.top / gh-proxy.com / ghproxy.net 代理的 Raw 源——jsDelivr 对 @main 有较长 CDN 缓存，
+     *        刚发版时可能仍是旧 update.json；这些加速代理直接取 Raw，国内网络也能尽快看到新版本。
      */
     private fun updateJsonUrls(): List<String> {
         val bust = System.currentTimeMillis() / 300_000L
+        val raw = "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/update.json"
         val path = "$REPO_OWNER/$REPO_NAME@main/update.json"
         return listOf(
-            "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/update.json",
+            // 注意：加速代理的 URL 本身不能再带 ?t= 查询参数，否则部分代理会返回 404/403；Raw 无 CDN 缓存不需要穿透
+            raw,
+            "https://ghfast.top/$raw",
+            "https://gh-proxy.com/$raw",
+            "https://ghproxy.net/$raw",
             "https://cdn.jsdelivr.net/gh/$path?t=$bust",
             "https://fastly.jsdelivr.net/gh/$path?t=$bust",
             "https://gcore.jsdelivr.net/gh/$path?t=$bust",
