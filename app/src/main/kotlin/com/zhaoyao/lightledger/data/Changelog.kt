@@ -21,6 +21,18 @@ data class ChangelogEntry(
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionCode = 28,
+            versionName = "1.27",
+            date = "2026-12-25",
+            title = "更新检查加入国内加速源：刚发版也能马上检测到新版本",
+            points = listOf(
+                "修复刚发新版本后 App 查不到更新：jsDelivr 对 @main 的 update.json 有较长 CDN 缓存，刚发布 v1.26 时各节点仍返回旧缓存（gcore 节点甚至缓存着 v1.22），国内网络访问 GitHub Raw 又容易超时，用户会以为已经是最新版本",
+                "更新源新增 ghfast.top、gh-proxy.com、ghproxy.net 三个加速代理直接读取 GitHub Raw 的 update.json（不走 CDN 缓存），实测发布后几秒内即可拿到最新版本号；代理请求保持简洁 URL，兼容性已实测",
+                "原有并发取 versionCode 最高版本的策略保留：即使某个源还缓存旧版本，也不会盖过其他源拿到的新版本；GitHub Raw 无缓存，拿到即采用",
+                "数据安全：沿用同一包名、签名与数据库结构，直接覆盖安装即可保留全部已有账单、分类、模板、预算和设置，请勿先卸载旧版；更新前仍会自动备份当前账本",
+            ),
+        ),
+        ChangelogEntry(
             versionCode = 27,
             versionName = "1.26",
             date = "2026-12-25",
