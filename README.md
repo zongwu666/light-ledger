@@ -26,6 +26,11 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
+- **v1.28 重复账单根治**：
+  - 修复合并账单 / 重复导入产生的微信、支付宝同交易单号 `xxx` 与 `xxx#2` 漏判：按「平台 + 基础单号 + 金额 + 收支」判为同一笔，只保留原始单号行
+  - 去重清理改为每次启动自动执行，不再被 v1.23 / v1.24 的一次性完成标记挡住；导入、自动检测、合并、备份恢复共用同一套去重规则
+  - 淘宝 / 京东 / 拼多多同订单多商品行继续保留；不同真实单号的同秒同额消费、手动记账不会被误删
+  - 修复首页滑动切月时内容透出到月份栏下方的裁剪问题
 - **v1.27 更新检查加入国内加速源**：
   - 修复刚发版后查不到更新：jsDelivr `@main` 缓存旧 `update.json` 时（实测 gcore 仍返回 v1.22），国内访问 GitHub Raw 又可能超时；新增 `ghfast.top` / `gh-proxy.com` / `ghproxy.net` 三个加速代理直取 Raw 的 `update.json`，发布后几秒即可读到最新版本号
   - 保留并发取最高 versionCode 的策略，旧缓存不会盖过新版本；GitHub Raw 无缓存，拿到即采用
@@ -89,13 +94,13 @@
 
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
-- v1.27 APK：[GitHub Release v1.27](https://github.com/zongwu666/light-ledger/releases/tag/v1.27)
+- v1.28 APK：[GitHub Release v1.28](https://github.com/zongwu666/light-ledger/releases/tag/v1.28)
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.27-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.27-调试版.apk`。
+1. 把 `轻记-v1.28-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.28-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
 4. 想让应用显示其他语言：**我的 → 外观与语言**，选择后立即生效，下次启动自动记住。
@@ -138,6 +143,11 @@
 - **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
 - **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
 - **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
+- **v1.28 duplicate-bill root-cause fixes**:
+  - Fixes leaked duplicates from merged/re-imported WeChat & Alipay bills where the second copy of the same transaction ID got a `#2` suffix (`xxx` vs `xxx#2`): payment bills are now deduped by platform + base transaction ID + amount + type, keeping the clean unnumbered row
+  - Duplicate cleanup now runs automatically on every app start instead of only once under the old v1.23/v1.24 done flags; import, auto-detect, merge and backup restore share the same dedupe rules
+  - Taobao/JD/PDD multi-item rows in the same order remain intact; genuinely different transaction IDs with the same amount/second and manual entries are never auto-deleted
+  - Fixed list content peeking under the month bar while swiping between months on Home
 - **v1.27 China-friendly update manifest sources**:
   - Fixes not seeing a fresh release: jsDelivr's `@main` cache can keep serving an old `update.json` (gcore still returned v1.22 in testing) while GitHub Raw may time out in China. Added `ghfast.top`, `gh-proxy.com` and `ghproxy.net` proxies that read the Raw `update.json` directly, so the new version is visible within seconds of publishing
   - Keeps the concurrent "highest versionCode wins" strategy so a stale cache cannot hide a newer release; GitHub Raw is uncached and used immediately when available
@@ -199,13 +209,13 @@
 
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
-- v1.27 APK: [GitHub Release v1.27](https://github.com/zongwu666/light-ledger/releases/tag/v1.27)
+- v1.28 APK: [GitHub Release v1.28](https://github.com/zongwu666/light-ledger/releases/tag/v1.28)
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.27-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.27-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.28-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.28-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
 3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.
 
