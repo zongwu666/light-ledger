@@ -123,15 +123,31 @@ object RecordDedupe {
      * 同一秒两笔订单）就会被当成重复删掉一条；现在双方都有真实单号时只认交易单号本身。
      */
     fun strongKeys(r: TxRecord): List<String> {
-        val out = ArrayList<String>(1)
+        val out = ArrayList<String>(2)
         genuineExt(r)?.let { ne ->
+            // v1.28：微信 / 支付宝支付账单里每一笔交易只有一个交易单号。
+            // 旧版合并账单 / 重复导入时，同一行第二份会被 BillImporter.uniqueExt 加上 `#2`，
+            // 旧规则只给 `#2` 行生成 e2 键、普通行只生成 e1 键，两边永远匹配不上，
+            // 导致「xxx」和「xxx#2」两条同单号同金额同时间的记录一直留在账本里清不掉。
+            // 支付平台按「基础单号 + 金额 + 收支」直接归为同一笔（不把 #n 当多商品行）；
+            // 淘宝 / 天猫 / 拼多多 / 京东订单仍按 e2 保留同一订单的多商品行。
+            if (ne.family == "wechat" || ne.family == "alipay") {
+                out.add("e0|${ne.family}|${ne.base}|${r.amountCents}|${r.type}")
+            }
             if (ne.numbered) {
                 out.add("e2|${ne.family}|${ne.base}|${r.amountCents}|${r.timeMillis}|${r.type}")
             } else {
-                out.add("e1|${ne.family}|${ne.base}")
+                out.add("e1|${ne.family}|${ne.base}|${r.amountCents}|${r.type}")
             }
         }
         return out
+    }
+
+    /** v1.28：微信 / 支付宝同一基础交易单号（无论是否带 #n 后缀）且金额、收支一致 → 同一笔 */
+    private fun samePaymentBill(a: TxRecord, b: TxRecord, ea: NormalizedExt, eb: NormalizedExt): Boolean {
+        if (ea.family != eb.family) return false
+        if (ea.family != "wechat" && ea.family != "alipay") return false
+        return ea.base == eb.base
     }
 
     /**
@@ -155,7 +171,7 @@ object RecordDedupe {
                 (diff <= AUTO_CROSS_SOURCE_WINDOW_MS || merchantCompatible(a, b))
         }
         if (autoA || autoB) return diff <= AUTO_BILL_WINDOW_MS
-        if (ea != null && eb != null) return false // 真实单号已由 strongKeys 处理
+        if (ea != null && eb != null) return samePaymentBill(a, b, ea, eb) // 真实单号已由 strongKeys 处理
         if (a.timeMillis == b.timeMillis) return true
         if ((ea != null) != (eb != null)) {
             return diff <= BILL_FUZZY_WINDOW_MS && (merchantCompatible(a, b) || noteCompatible(a, b))
@@ -183,7 +199,7 @@ object RecordDedupe {
                 (diff <= AUTO_CROSS_SOURCE_WINDOW_MS || merchantCompatible(a, b))
         }
         if (autoA || autoB) return diff <= AUTO_BILL_WINDOW_MS
-        if (ea != null && eb != null) return false // 真实单号已由 strongKeys 处理
+        if (ea != null && eb != null) return samePaymentBill(a, b, ea, eb) // 真实单号已由 strongKeys 处理
         if (a.timeMillis == b.timeMillis) return true
         if ((ea != null) != (eb != null)) {
             return diff <= BILL_FUZZY_WINDOW_MS && merchantCompatible(a, b)
@@ -197,7 +213,10 @@ object RecordDedupe {
     fun survivorScore(r: TxRecord): Int {
         var score = 0
         val ne = normalizeExt(r)
-        if (ne != null && !isAutoExtBase(ne.base)) score += 100
+        if (ne != null && !isAutoExtBase(ne.base)) {
+            score += 100
+            if (!ne.numbered) score += 2 // 优先保留不带 #n 的原始单号行
+        }
         if (!isAutoSource(r.source)) score += 10
         if (r.merchant.isNotBlank()) score += 1
         if (r.note.isNotBlank()) score += 1

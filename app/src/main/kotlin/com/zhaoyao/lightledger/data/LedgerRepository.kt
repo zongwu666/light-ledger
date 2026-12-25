@@ -60,8 +60,8 @@ class LedgerRepository(context: Context) {
                 runCatching { recategorizeOthersV118() }
                     .onFailure { Log.w("LedgerRepository", "v1.18 旧账智能重分类失败：${it.javaClass.simpleName}") }
                 reloadInternal()
-                runCatching { cleanupDuplicatesIfNeededV123() }
-                    .onFailure { Log.w("LedgerRepository", "v1.23 历史重复清理失败：${it.javaClass.simpleName}") }
+                runCatching { cleanupDuplicatesOnStartup() }
+                    .onFailure { Log.w("LedgerRepository", "历史重复流水清理失败：${it.javaClass.simpleName}") }
             } catch (t: Throwable) {
                 Log.w("LedgerRepository", "后台加载失败：${t.javaClass.simpleName}")
                 runCatching { reloadInternal() }
@@ -413,21 +413,16 @@ class LedgerRepository(context: Context) {
     }
 
     /**
-     * v1.23：升级后首次启动自动清理旧版留下的重复流水
-     * （自动记账 + 导入账单时间差几秒、跨年度账单范围重叠、合并账单回读单号带 #2 等）。
-     * 只删多余副本，保留带真实交易单号的账单原记录；真实的两笔同额消费（单号不同）不会误删。
+     * v1.28：每次启动都做一次轻量重复流水检查（不再被 v1.23/v1.24 的一次性标记挡住）。
+     * 之前旧版本清过一次就写死 done 标记：之后用户再导入重叠账单 / 合并账单回读生成的
+     * 「交易单号 + #2」重复行永远不会再清，用户看到的现象就是「更新了重复账单还在」。
+     * 规则本身保持保守：真实不同交易单号的消费、手动记账、同一订单不同商品行都不会被误删。
      */
-    private fun cleanupDuplicatesIfNeededV123() {
-        // v1.23 首次清理；v1.24 收紧「不同真实交易单号不能因同一秒同金额被误删」后，用新规则再补清一次
-        val doneV124 = settingsPrefs.getBoolean("dedupe_v124_done", false)
-        val doneV123 = settingsPrefs.getBoolean("dedupe_v123_done", false)
-        if (doneV124 && doneV123) return
+    private fun cleanupDuplicatesOnStartup() {
         val removed = cleanupDuplicatesInternal()
-        settingsPrefs.edit()
-            .putBoolean("dedupe_v123_done", true)
-            .putBoolean("dedupe_v124_done", true)
-            .apply()
-        if (removed > 0) Log.i("LedgerRepository", "已清理历史重复流水：$removed 条")
+        if (removed > 0) {
+            Log.i("LedgerRepository", "启动时已清理重复流水：$removed 条")
+        }
     }
 
     private fun cleanupDuplicatesInternal(): Int {
