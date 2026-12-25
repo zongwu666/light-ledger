@@ -1,0 +1,236 @@
+package com.zhaoyao.lightledger.util
+
+import com.zhaoyao.lightledger.data.TxRecord
+import kotlin.math.abs
+
+/**
+ * v1.23：统一「账单流水」去重口径。
+ *
+ * 背景（用户反馈：分年度导入 2024–2026 账单后同一笔消费仍出现两条）：
+ *  - 付款时无障碍 / 通知监听会自动记一笔（source=wechat/alipay/notify/auto，extId=auto-pay-… 或 notify-…，
+ *    时间可能是付款页分钟精度或通知到达时刻，和账单里的「交易时间」相差几秒）；
+ *  - 之后导入微信 / 支付宝年度账单，同一笔交易的交易单号完全不同、时间差几秒；
+ *  - 旧逻辑只按「extId 完全相同」或「时间毫秒完全相同」判重，两边都匹配不上，于是同一笔被记成两条。
+ *  - 另外跨年度账单范围重叠 / 合并账单回读时，同一交易单号可能带有 `#2` 后缀，旧逻辑也可能漏判。
+ *
+ * 本类只做纯计算，方便单元测试：账本导入、账单合并、旧数据修复都共用同一套规则。
+ */
+object RecordDedupe {
+    /** 自动记账与账单的交易时间允许有偏差（通常几秒，最多不超过 2 分钟） */
+    const val AUTO_BILL_WINDOW_MS = 120_000L
+    /** 两份普通账单之间，缺少交易单号时允许的时间偏差 */
+    const val BILL_FUZZY_WINDOW_MS = 90_000L
+    /** 清理历史重复时，两份完全没有交易单号的账单要求更严格的时间窗口 */
+    const val CLEANUP_BLANK_EXT_WINDOW_MS = 60_000L
+
+    data class NormalizedExt(
+        val base: String,
+        val numbered: Boolean,
+        val family: String,
+    )
+
+    /** 平台族：合并账单里的「其他」和原始「shop」都归 other，避免合并后回读识别不出同一平台 */
+    fun family(source: String): String = when {
+        source.startsWith("wechat") -> "wechat"
+        source.startsWith("alipay") -> "alipay"
+        source.startsWith("tmall") -> "tmall"
+        source.startsWith("taobao") -> "taobao"
+        source.startsWith("pdd") -> "pdd"
+        source.startsWith("jd") -> "jd"
+        source.startsWith("mock") -> "mock"
+        else -> "other"
+    }
+
+    /** 自动记账来源：无障碍支付页(auto-pay-…)、屏幕解析(auto-…)、通知监听(notify-…) */
+    fun isAutoSource(source: String): Boolean =
+        source.startsWith("auto") || source.startsWith("notify")
+
+    fun isAutoExtBase(base: String): Boolean =
+        base.startsWith("auto-") || base.startsWith("notify-")
+
+    fun isAutoLike(r: TxRecord): Boolean {
+        if (isAutoSource(r.source)) return true
+        val ne = normalizeExt(r) ?: return false
+        return isAutoExtBase(ne.base)
+    }
+
+    /** 把交易单号里 Excel 常见的包裹符号 / 空白 / 尾随制表符清理掉 */
+    fun cleanExtRaw(raw: String): String {
+        // 先只去掉空白 / 撇号 / 反引号，保留包裹双引号，避免 `="123\t"` 被提前删掉右引号
+        var s = raw.replace("\uFEFF", "").trim().trim('\t', '\'', '`').trim()
+        if (s.startsWith("=")) s = s.removePrefix("=").trim()
+        if (s.length >= 2 && s.startsWith("\"") && s.endsWith("\"")) {
+            s = s.substring(1, s.length - 1)
+        }
+        return s.trim().trim('\t', '"', '\'', '`').trim()
+    }
+
+    /**
+     * 规范化交易单号。
+     * BillImporter.uniqueExt 会给同一文件里重复出现的单号加 `#2`、`#3`…；这里把后缀拆出来，
+     * 这样「原始文件里的 #2」和「合并账单回读得到的 #2」能对上，同时保留多商品同一订单的多行。
+     */
+    fun normalizeExt(r: TxRecord): NormalizedExt? {
+        val cleaned = cleanExtRaw(r.extId)
+        if (cleaned.isBlank()) return null
+        val m = Regex("^(.*)#(\\d+)$").matchEntire(cleaned)
+        val numbered = m != null && !m.groupValues[1].isBlank()
+        val base = (if (numbered) m.groupValues[1] else cleaned).lowercase()
+        if (base.isBlank()) return null
+        return NormalizedExt(base = base, numbered = numbered, family = family(r.source))
+    }
+
+    fun normalizeText(s: String): String =
+        s.trim().lowercase().replace(Regex("\\s+"), " ")
+
+    private fun merchantCompatible(a: TxRecord, b: TxRecord): Boolean {
+        val x = normalizeText(a.merchant)
+        val y = normalizeText(b.merchant)
+        if (x.isBlank() || y.isBlank()) return false
+        return x == y || x.contains(y) || y.contains(x)
+    }
+
+    private fun noteCompatible(a: TxRecord, b: TxRecord): Boolean {
+        val x = normalizeText(a.note)
+        val y = normalizeText(b.note)
+        if (x.isBlank() || y.isBlank()) return false
+        return x == y || x.contains(y) || y.contains(x)
+    }
+
+    private fun sameNonBlankMerchantAndNote(a: TxRecord, b: TxRecord): Boolean {
+        val ma = normalizeText(a.merchant)
+        val mb = normalizeText(b.merchant)
+        val na = normalizeText(a.note)
+        val nb = normalizeText(b.note)
+        return ma.isNotBlank() && ma == mb && na.isNotBlank() && na == nb
+    }
+
+    /**
+     * 强去重键：
+     *  - 普通交易单号（无 #n 后缀）：平台族 + 单号（同一笔交易无论时间差几秒、来自哪个年度文件都算同一笔）；
+     *  - `#n` 后缀的单号：平台族 + 基础单号 + 金额 + 时间 + 收支，既允许跨文件去重，也保留同一订单的多个商品行；
+     *  - 时间 + 金额 + 收支类型：精确重复（旧版一直使用的规则）。
+     */
+    fun strongKeys(r: TxRecord): List<String> {
+        val out = ArrayList<String>(2)
+        normalizeExt(r)?.let { ne ->
+            if (ne.numbered) {
+                out.add("e2|${ne.family}|${ne.base}|${r.amountCents}|${r.timeMillis}|${r.type}")
+            } else {
+                out.add("e1|${ne.family}|${ne.base}")
+            }
+        }
+        out.add("t|${r.timeMillis}|${r.amountCents}|${r.type}")
+        return out
+    }
+
+    /**
+     * 导入时的模糊判重（只在双方金额、收支类型相同时比较）：
+     *  1. 有一方是自动记账（通知/支付页）：时间差 ≤ 2 分钟 → 同一笔；
+     *  2. 一方有交易单号、一方没有（自动记账常见 extId 缺失/不同）：时间差 ≤ 90 秒且商户或商品说明匹配 → 同一笔；
+     *  3. 双方都没有交易单号：时间差 ≤ 90 秒且商户匹配 → 同一笔；
+     *  4. 双方都有真实交易单号：只认强去重键，不模糊合并（避免把同一分钟两笔真实消费误删）。
+     */
+    fun isImportDuplicate(a: TxRecord, b: TxRecord): Boolean {
+        if (a.amountCents != b.amountCents || a.type != b.type) return false
+        if (a.timeMillis == b.timeMillis) return true
+        val diff = abs(a.timeMillis - b.timeMillis)
+        val ea = normalizeExt(a)
+        val eb = normalizeExt(b)
+        val auto = isAutoLike(a) || isAutoLike(b)
+        if (auto) return diff <= AUTO_BILL_WINDOW_MS
+        if (ea != null && eb != null) return false
+        if ((ea != null) != (eb != null)) {
+            return diff <= BILL_FUZZY_WINDOW_MS && (merchantCompatible(a, b) || noteCompatible(a, b))
+        }
+        return diff <= BILL_FUZZY_WINDOW_MS && merchantCompatible(a, b)
+    }
+
+    /**
+     * 清理已经写进数据库的历史重复时更保守：
+     *  - 有自动记账一方：时间差 ≤ 2 分钟即视为同一笔（与旧 AutoRecorder 的 90 秒防重口径一致，稍放宽到 2 分钟）；
+     *  - 一方有单号一方没有：要求时间差 ≤ 90 秒且商户匹配（例如无障碍自动记的分钟时间 vs 账单的秒级时间）；
+     *  - 双方都没单号：要求同商户、同商品说明且时间差 ≤ 60 秒；
+     *  - 双方都有真实单号：只由强 key 处理，绝不模糊删除。
+     */
+    fun isCleanupFuzzyDuplicate(a: TxRecord, b: TxRecord): Boolean {
+        if (a.amountCents != b.amountCents || a.type != b.type) return false
+        if (a.timeMillis == b.timeMillis) return true
+        val diff = abs(a.timeMillis - b.timeMillis)
+        val ea = normalizeExt(a)
+        val eb = normalizeExt(b)
+        if (isAutoLike(a) || isAutoLike(b)) return diff <= AUTO_BILL_WINDOW_MS
+        if ((ea != null) != (eb != null)) {
+            return diff <= BILL_FUZZY_WINDOW_MS && merchantCompatible(a, b)
+        }
+        if (ea != null && eb != null) return false
+        return diff <= CLEANUP_BLANK_EXT_WINDOW_MS && sameNonBlankMerchantAndNote(a, b)
+    }
+
+    /**
+     * 决定重复组里保留哪一条：优先真实交易单号（账单原记录） > 非自动来源 > 商户/备注更完整 > 后写入的（id 更大）。
+     */
+    fun survivorScore(r: TxRecord): Int {
+        var score = 0
+        val ne = normalizeExt(r)
+        if (ne != null && !isAutoExtBase(ne.base)) score += 100
+        if (!isAutoSource(r.source)) score += 10
+        if (r.merchant.isNotBlank()) score += 1
+        if (r.note.isNotBlank()) score += 1
+        return score
+    }
+
+    /**
+     * 扫描历史流水，返回可安全删除的重复记录 id（保留优先级最高的一条）。
+     * 正常情况下同一时间金额的两笔真实消费（真实单号不同）不会被删。
+     */
+    fun findDuplicatesToRemove(records: List<TxRecord>): List<Long> {
+        // 自动清理绝不删除手动记的流水（同金额同分钟手动记两笔也可能是真实消费）
+        val candidates = records.filter { it.source != "manual" }
+        if (candidates.size < 2) return emptyList()
+        val ordered = candidates.sortedWith(
+            compareByDescending<TxRecord> { survivorScore(it) }.thenByDescending { it.id }
+        )
+        val deduper = Deduper(cleanupMode = true)
+        val remove = ArrayList<Long>()
+        for (r in ordered) {
+            if (deduper.isDuplicate(r)) {
+                if (r.id > 0L) remove.add(r.id)
+            } else {
+                deduper.add(r)
+            }
+        }
+        return remove
+    }
+
+    /**
+     * 可增量维护的去重器：先加载已有流水，之后每导入一条先问 [isDuplicate]，不重复再 [add]。
+     * 复杂度近似 O(n)；同一金额+类型的少量候选才做模糊比较。
+     */
+    class Deduper(
+        existing: List<TxRecord> = emptyList(),
+        private val cleanupMode: Boolean = false,
+    ) {
+        private val strong = HashSet<String>()
+        private val buckets = HashMap<Long, MutableList<TxRecord>>()
+
+        init {
+            for (r in existing) add(r)
+        }
+
+        private fun bucketKey(r: TxRecord): Long = (r.amountCents shl 1) or (r.type.toLong() and 1L)
+
+        fun add(r: TxRecord) {
+            for (k in strongKeys(r)) strong.add(k)
+            buckets.getOrPut(bucketKey(r)) { ArrayList() }.add(r)
+        }
+
+        fun isDuplicate(r: TxRecord): Boolean {
+            for (k in strongKeys(r)) if (k in strong) return true
+            val list = buckets[bucketKey(r)] ?: return false
+            return list.any { other ->
+                if (cleanupMode) isCleanupFuzzyDuplicate(r, other) else isImportDuplicate(r, other)
+            }
+        }
+    }
+}

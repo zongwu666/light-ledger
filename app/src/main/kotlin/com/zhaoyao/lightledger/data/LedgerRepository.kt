@@ -7,6 +7,7 @@ import android.util.Log
 import com.zhaoyao.lightledger.util.AutoCategory
 import com.zhaoyao.lightledger.util.BackupCodec
 import com.zhaoyao.lightledger.util.CryptoBox
+import com.zhaoyao.lightledger.util.RecordDedupe
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,6 +60,8 @@ class LedgerRepository(context: Context) {
                 runCatching { recategorizeOthersV118() }
                     .onFailure { Log.w("LedgerRepository", "v1.18 旧账智能重分类失败：${it.javaClass.simpleName}") }
                 reloadInternal()
+                runCatching { cleanupDuplicatesIfNeededV123() }
+                    .onFailure { Log.w("LedgerRepository", "v1.23 历史重复清理失败：${it.javaClass.simpleName}") }
             } catch (t: Throwable) {
                 Log.w("LedgerRepository", "后台加载失败：${t.javaClass.simpleName}")
                 runCatching { reloadInternal() }
@@ -392,6 +395,34 @@ class LedgerRepository(context: Context) {
         }
     }
 
+    /**
+     * v1.23：升级后首次启动自动清理旧版留下的重复流水
+     * （自动记账 + 导入账单时间差几秒、跨年度账单范围重叠、合并账单回读单号带 #2 等）。
+     * 只删多余副本，保留带真实交易单号的账单原记录；真实的两笔同额消费（单号不同）不会误删。
+     */
+    private fun cleanupDuplicatesIfNeededV123() {
+        if (settingsPrefs.getBoolean("dedupe_v123_done", false)) return
+        val removed = cleanupDuplicatesInternal()
+        settingsPrefs.edit().putBoolean("dedupe_v123_done", true).apply()
+        if (removed > 0) Log.i("LedgerRepository", "v1.23 已清理历史重复流水：$removed 条")
+    }
+
+    private fun cleanupDuplicatesInternal(): Int {
+        val removeIds = RecordDedupe.findDuplicatesToRemove(_records.value)
+        if (removeIds.isEmpty()) return 0
+        val d = db.writableDatabase
+        var removed = 0
+        d.beginTransaction()
+        try {
+            for (id in removeIds) removed += d.delete("transactions", "id=?", arrayOf(id.toString()))
+            d.setTransactionSuccessful()
+        } finally {
+            d.endTransaction()
+        }
+        if (removed > 0) reloadInternal()
+        return removed
+    }
+
     @Synchronized
     fun addRecord(record: TxRecord): Long {
         awaitReady()
@@ -575,8 +606,9 @@ class LedgerRepository(context: Context) {
     }
 
     private fun addRecordsBulkInternal(incoming: List<TxRecord>): Pair<Int, Int> {
-        val existingExt = _records.value.map { it.extId }.filter { it.isNotBlank() }.toHashSet()
-        val existingKeys = _records.value.map { Triple(it.timeMillis, it.amountCents, it.type) }.toHashSet()
+        // v1.23：统一去重器。除了交易单号 / 完全相同时间，还能识别「付款时自动记的一笔 + 之后导入账单」
+        // 之间相差几秒的同一笔交易，以及跨年度重叠账单里带 #2 后缀的同一单号。
+        val deduper = RecordDedupe.Deduper(_records.value)
         val merchantAdds = LinkedHashMap<String, Long>()
         val d = db.writableDatabase
         var inserted = 0
@@ -584,10 +616,7 @@ class LedgerRepository(context: Context) {
         d.beginTransaction()
         try {
             for (r in incoming) {
-                val duplicate =
-                    (r.extId.isNotBlank() && existingExt.contains(r.extId)) ||
-                        Triple(r.timeMillis, r.amountCents, r.type) in existingKeys
-                if (duplicate) {
+                if (deduper.isDuplicate(r)) {
                     skipped++
                     continue
                 }
@@ -597,8 +626,7 @@ class LedgerRepository(context: Context) {
                         if (!merchantAdds.containsKey(k)) merchantAdds[k] = r.categoryId
                     }
                 }
-                if (r.extId.isNotBlank()) existingExt.add(r.extId)
-                existingKeys.add(Triple(r.timeMillis, r.amountCents, r.type))
+                deduper.add(r)
                 inserted++
             }
             d.setTransactionSuccessful()

@@ -15,12 +15,12 @@ data class AutoRecordOutcome(
 /**
  * v1.18：付款完成后直接自动写入账本（不再需要用户点「记一笔」）。
  *
- * 去重规则：账本里已有同金额、同类型、时间相差 ≤ 90 秒的流水，视为同一笔付款
+ * 去重规则：账本里已有同金额、同类型、时间相差 ≤ 2 分钟的流水，视为同一笔付款
  * （微信 / 支付宝 / 购物 App / 通知与支付成功页可能各触发一次），静默跳过，避免重复记账。
  * 这里只写轻记自己的本地数据库，不碰付款、转账、任何系统或其他 App 设置。
  */
 object AutoRecorder {
-    private const val DEDUPE_WINDOW_MS = 90_000L
+    private const val DEDUPE_WINDOW_MS = 120_000L // v1.23：与 RecordDedupe.AUTO_BILL_WINDOW_MS 对齐
     private const val UNDO_BLOCK_MS = 5 * 60_000L
     private const val KEY_UNDONE = "auto_record_undone_v119"
 
