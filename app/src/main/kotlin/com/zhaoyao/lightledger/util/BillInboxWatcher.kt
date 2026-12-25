@@ -68,6 +68,8 @@ object BillInboxWatcher {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
+    private val setupLock = Any()
+    private val observerLock = Any()
     private val pending = HashMap<String, Long>()
     private var observers = ArrayList<FileObserver>()
     private var observerKey = ""
@@ -92,9 +94,9 @@ object BillInboxWatcher {
         val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         _lastMessage.value = prefs.getString(KEY_LAST_MSG, "") ?: ""
         _lastScanAt.value = prefs.getLong(KEY_LAST_AT, 0L)
-        seedIfNeeded(app)
-        refresh(app)
-        schedulePeriodicJob(app)
+        // v1.24：目录扫描 / 注册 FileObserver 全部放到 IO 线程，避免 Application.onCreate 和 onResume 在主线程扫下载目录造成卡顿
+        scope.launch { runSetup(app) }
+        schedulePeriodicJobAsync(app)
         pollJob = scope.launch {
             val prefs = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             while (isActive) {
@@ -109,6 +111,18 @@ object BillInboxWatcher {
         }
     }
 
+    private fun runSetup(app: Context) {
+        synchronized(setupLock) {
+            runCatching { seedIfNeeded(app) }
+            runCatching { armObservers(app) }
+            runCatching { schedulePeriodicJob(app) }
+        }
+    }
+
+    private fun schedulePeriodicJobAsync(app: Context) {
+        scope.launch { synchronized(setupLock) { runCatching { schedulePeriodicJob(app) } } }
+    }
+
     /** 无障碍「下载并导入」流程运行期间暂停常驻监听，避免两套流程同时搬移同一个文件；结束后自动恢复 */
     fun setScanFlowActive(active: Boolean) {
         scanFlowActive = active
@@ -121,11 +135,11 @@ object BillInboxWatcher {
     fun refresh(context: Context) {
         val app = context.applicationContext
         if (!started) start(app)
-        // 用户刚在系统设置里授予「所有文件访问」时，在这里补做首次基线
-        seedIfNeeded(app)
-        armObservers(app)
-        schedulePeriodicJob(app)
-        scheduleScan(app, 500L)
+        // v1.24：不在主线程做目录枚举 / 读 SharedPreferences，全部放到 IO 协程
+        scope.launch {
+            runSetup(app)
+            scheduleScan(app, 500L)
+        }
     }
 
     /** 注册 15 分钟周期兜底任务：即使轻记进程被系统回收，也能被 JobScheduler 拉起后扫一次下载目录 */
@@ -202,8 +216,10 @@ object BillInboxWatcher {
                 // 已在「下载/轻记账单」里的文件由合并流程管理，不再当作新下载文件反复导入
                 val parentPath = runCatching { d.file.parentFile?.canonicalPath }.getOrNull()
                 if (archivePath != null && parentPath == archivePath) continue
-                val sig = "${d.name}|${d.size}|${d.lastModified}|disk:${d.file.absolutePath}"
+                // v1.24：签名只由 文件名+大小+修改时间 组成（不带路径/来源）。
+                // 旧签名带路径后，账单被移入授权文件夹 / 下载/轻记账单 换了路径，会以新签名被再次检测、重复导入一遍。
                 if (!seenMeta.add("${d.name}|${d.size}|${d.lastModified}")) continue
+                val sig = "${d.name}|${d.size}|${d.lastModified}"
                 out.add(InboxCandidate(d.name, d.size, d.lastModified, file = d.file, origin = "disk", sig = sig))
             }
         }
@@ -212,8 +228,7 @@ object BillInboxWatcher {
                 if (c.name == BillVault.MERGED_NAME) continue
                 val meta = "${c.name}|${c.size}|${c.lastModified}"
                 if (!seenMeta.add(meta)) continue
-                val sig = "${c.name}|${c.size}|${c.lastModified}|saf:${c.docUri}"
-                out.add(InboxCandidate(c.name, c.size, c.lastModified, docUri = c.docUri, origin = "saf", sig = sig))
+                out.add(InboxCandidate(c.name, c.size, c.lastModified, docUri = c.docUri, origin = "saf", sig = meta))
             }
         }
         return out.sortedByDescending { it.lastModified }
@@ -413,14 +428,20 @@ object BillInboxWatcher {
     }
 
     private fun armObservers(app: Context) {
+        synchronized(observerLock) {
+            armObserversLocked(app)
+        }
+    }
+
+    private fun armObserversLocked(app: Context) {
         if (!BillAutoDiscovery.hasAccess(app)) {
-            stopObservers()
+            stopObserversLocked()
             return
         }
         val dirs = runCatching { BillAutoDiscovery.watchDirs() }.getOrDefault(emptyList())
         val key = dirs.joinToString("|") { it.absolutePath }
         if (key != observerKey) {
-            stopObservers()
+            stopObserversLocked()
             observerKey = key
             val mask = FileObserver.CREATE or FileObserver.MOVED_TO or FileObserver.CLOSE_WRITE or
                 FileObserver.MODIFY or FileObserver.MOVED_FROM or FileObserver.DELETE
@@ -456,7 +477,7 @@ object BillInboxWatcher {
         }
     }
 
-    private fun stopObservers() {
+    private fun stopObserversLocked() {
         for (o in observers) runCatching { o.stopWatching() }
         observers.clear()
         observerKey = ""

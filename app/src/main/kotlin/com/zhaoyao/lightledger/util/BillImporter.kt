@@ -291,6 +291,7 @@ object BillImporter {
     // ------------------------------------------------------------------ 表头识别
 
     private fun sourceFromPlatformLabel(label: String): String = when {
+        label.contains("演练") -> "mock"
         label.contains("微信") || label.contains("wechat", true) -> "wechat"
         label.contains("支付宝") || label.contains("alipay", true) -> "alipay"
         label.contains("天猫") || label.contains("tmall", true) -> "tmall"

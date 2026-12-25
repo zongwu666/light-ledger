@@ -39,7 +39,7 @@ object AutoRecorder {
         if (context != null && isRecentlyUndone(context, prefill)) {
             return AutoRecordOutcome(false, true, -1L, catName)
         }
-        if (repo.recentSimilar(prefill.amountCents, prefill.type, prefill.timeMillis, DEDUPE_WINDOW_MS)) {
+        if (repo.recentSimilar(prefill.amountCents, prefill.type, prefill.timeMillis, DEDUPE_WINDOW_MS, prefill.merchant)) {
             return AutoRecordOutcome(false, true, -1L, catName)
         }
         val record = TxRecord(

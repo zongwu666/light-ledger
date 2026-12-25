@@ -308,9 +308,11 @@ object UpdateClient {
         val lastPct = AtomicInteger(-1)
         val latch = java.util.concurrent.CountDownLatch(segCount)
         try {
-            RandomAccessFile(tmp, "rw").use { it.setLength(size) }
-            FileOutputStream(tmp).use { out ->
-                val channel = out.channel
+            // v1.24：分段数据用位置写（write(buf, pos)）直接写入预分配文件，避免先 setLength 再被 FileOutputStream 截断；
+            // 每个分段按剩余长度精确读取，防止服务器多给数据时越界覆盖相邻分段
+            RandomAccessFile(tmp, "rw").use { raf ->
+                raf.setLength(size)
+                val channel = raf.channel
                 val pool = Executors.newFixedThreadPool(segCount)
                 try {
                     repeat(segCount) { idx ->
@@ -336,7 +338,8 @@ object UpdateClient {
                                     val t0 = System.currentTimeMillis()
                                     conn.inputStream.use { input ->
                                         while (read < len && !failed.get()) {
-                                            val n = input.read(buf)
+                                            val toRead = minOf(buf.size.toLong(), len - read).toInt()
+                                            val n = input.read(buf, 0, toRead)
                                             if (n <= 0) break
                                             channel.write(ByteBuffer.wrap(buf, 0, n), pos)
                                             pos += n
@@ -362,7 +365,8 @@ object UpdateClient {
                             }
                         }
                     }
-                    val finished = latch.await(150, TimeUnit.SECONDS)
+                    // 35MB 在 150KB/s 左右的校园网/4G 下也能在 240 秒内完成；超时再退回单连接
+                    val finished = latch.await(240, TimeUnit.SECONDS)
                     if (!finished) failed.set(true)
                     pool.shutdownNow()
                 } catch (t: Throwable) {
@@ -372,7 +376,6 @@ object UpdateClient {
             }
             if (failed.get()) return false
             if (tmp.length() != size) return false
-            // 每段是否写满：由单连接回退 + 最终 SHA-256 兜底
             return true
         } catch (_: Throwable) {
             return false
@@ -491,8 +494,9 @@ object UpdateClient {
 
     fun formatSize(bytes: Long): String = when {
         bytes <= 0L -> ""
-        bytes >= 1024L * 1024L -> "%.1f MB".format(bytes / 1024f / 1024f)
-        bytes >= 1024L -> "%.0f KB".format(bytes / 1024f)
+        // 固定 Locale.US，避免部分地区把小数点显示成逗号或输出非拉丁数字
+        bytes >= 1024L * 1024L -> String.format(java.util.Locale.US, "%.1f MB", bytes / 1024f / 1024f)
+        bytes >= 1024L -> String.format(java.util.Locale.US, "%.0f KB", bytes / 1024f)
         else -> "$bytes B"
     }
 }

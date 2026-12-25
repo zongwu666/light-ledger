@@ -149,7 +149,7 @@ fun UpdatePromptDialog(
                 } catch (_: Throwable) {
                     ""
                 }
-                val cached = UpdateClient.cachedValidApk(context, r)
+                val cached = withContext(Dispatchers.IO) { UpdateClient.cachedValidApk(context, r) }
                 if (cached != null) {
                     installState = InstallState.Installing
                     val ok = UpdateClient.installApk(context, cached)

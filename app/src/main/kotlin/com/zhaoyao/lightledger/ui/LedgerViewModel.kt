@@ -216,6 +216,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
      */
     fun autoImportAndMerge(onDone: (String) -> Unit) {
         viewModelScope.launch {
+            var shouldMarkKnown = false
             val msg = withContext(Dispatchers.IO) {
                 try {
                     val app = getApplication<Application>()
@@ -245,6 +246,8 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                     }
                     val ins = counts.first
                     val dup = counts.second
+                    // v1.24：用布尔值记录合并是否成功，不再用翻译后的中文文案前缀判断（切换其他语言后旧判断会失效）
+                    shouldMarkKnown = sum.mergedWritten || ins > 0 || dup > 0
                     val sb = StringBuilder()
                     if (sum.mergedWritten) {
                         sb.append(tr("已自动导入并合并：{files} 份账单合并成一份「轻记合并账单.csv」，去重后共 {records} 笔（本次新增 {ins} 笔，跳过重复 {dup} 笔）；删除旧账单 {del} 个，释放 {freed}。")
@@ -270,7 +273,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
                     tr("自动导入并合并失败：{err}").fill("err" to (e.message ?: tr("未知错误")))
                 }
             }
-            if (msg.startsWith("已自动导入并合并") || msg.startsWith("已识别") || msg.contains("暂时无法合并")) {
+            if (shouldMarkKnown) {
                 runCatching { com.zhaoyao.lightledger.util.BillInboxWatcher.markCurrentAsKnown(getApplication()) }
             }
             onDone(msg)

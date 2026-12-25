@@ -187,7 +187,7 @@ class MainActivity : ComponentActivity() {
             return
         }
 
-        val uri: Uri = when (intent.action) {
+        val uri: Uri? = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
             Intent.ACTION_SEND -> {
                 val stream = if (Build.VERSION.SDK_INT >= 33) {
@@ -199,37 +199,50 @@ class MainActivity : ComponentActivity() {
                 // 部分 App（如文件管理器）把分享内容放在 clipData 而不是 EXTRA_STREAM
                 stream ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             }
+            Intent.ACTION_SEND_MULTIPLE -> {
+                val list = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM)
+                }
+                list?.firstOrNull() ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
+            }
             else -> null
-        } ?: return
+        }
+        if (uri == null) return
 
         lifecycleScope.launch {
             var readError: String? = null
-            val (name, bytes) = withContext(Dispatchers.IO) {
+            // v1.24：备份文件上限与「我的」页读取保持一致（20MB），并把备份识别（JSON 解析）也放到 IO 线程，避免大文件卡主线程
+            val resolved = withContext(Dispatchers.IO) {
                 try {
                     var n = tr("账单文件")
                     contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                         if (c.moveToFirst()) n = c.getString(0) ?: n
                     }
-                    val b = BillAutoDiscovery.readUriBytesLimited(this@MainActivity, uri)
-                    n to b
+                    val b = BillAutoDiscovery.readUriBytesLimited(this@MainActivity, uri, 20 * 1024 * 1024)
+                    val text = if (b.isNotEmpty()) runCatching { String(b, Charsets.UTF_8) }.getOrNull() else null
+                    val backup = text?.takeIf { BackupCodec.looksLikeBackup(it) }
+                    Triple(n, b, backup)
                 } catch (e: Exception) {
                     readError = e.message
-                    tr("账单文件") to ByteArray(0)
+                    Triple(tr("账单文件"), ByteArray(0), null)
                 }
             }
+            val name = resolved.first
+            val bytes = resolved.second
+            val backupText = resolved.third
             if (bytes.isEmpty()) {
                 val hint = readError?.takeIf { it.isNotBlank() }?.let { "：$it" } ?: ""
                 Toast.makeText(this@MainActivity, tr("读取账单文件失败") + hint, Toast.LENGTH_LONG).show()
-            } else {
+            } else if (backupText != null) {
                 // v1.17：识别轻记备份文件（含密码加密备份），交给「我的」页弹确认/密码框恢复
-                val asText = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
-                if (asText != null && BackupCodec.looksLikeBackup(asText)) {
-                    BackupInbox.offer(name, asText)
-                    Toast.makeText(this@MainActivity, tr("已收到账本备份「$name」，请在弹出的窗口确认恢复"), Toast.LENGTH_LONG).show()
-                } else {
-                    vm.importBill(name, bytes) { msg ->
-                        Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
-                    }
+                BackupInbox.offer(name, backupText)
+                Toast.makeText(this@MainActivity, tr("已收到账本备份「$name」，请在弹出的窗口确认恢复"), Toast.LENGTH_LONG).show()
+            } else {
+                vm.importBill(name, bytes) { msg ->
+                    Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
                 }
             }
         }

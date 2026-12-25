@@ -55,7 +55,7 @@ class LightLedgerWidgetProvider : AppWidgetProvider() {
             val tomorrowStart = today.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
             val monthStart = today.withDayOfMonth(1).atStartOfDay(zone).toInstant().toEpochMilli()
             val nextMonthStart = today.withDayOfMonth(1).plusMonths(1).atStartOfDay(zone).toInstant().toEpochMilli()
-            val monthKey = "%04d-%02d".format(today.year, today.monthValue)
+            val monthKey = String.format(java.util.Locale.US, "%04d-%02d", today.year, today.monthValue)
 
             val helper = AppDb(context.applicationContext)
             val db = helper.readableDatabase

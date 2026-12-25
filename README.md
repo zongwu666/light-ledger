@@ -26,6 +26,13 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
+- **v1.24 全面体检修复（去重安全 / 自动检测 / 合并 / 自动记账 / 更新下载）**：
+  - **同秒不同单号的真实消费不再误删**：修复两条都有真实交易单号、但单号不同的消费若恰好同一秒、同金额、同收支会被当重复删掉一条的问题（例如一次买多份同价商品）；升级后按新规则再补清一次历史重复（新增 `dedupe_v124_done` 标记）
+  - **自动检测账单**：修复文件移入授权文件夹或「下载/轻记账单」后因路径变化被重新当作新账单检测一遍的问题（签名改为文件名+大小+修改时间）；目录扫描、FileObserver 注册、ContentObserver 注销全部移出主线程并加锁，避免打开 App / 回前台卡顿；跨线程注册安全
+  - **账单合并**：自动检测只合并授权文件夹时，会把「下载/轻记账单/轻记合并账单.csv」的历史合并记录一并带入新合并文件，避免旧合并账单被清理后历史行消失；读取同名已有文件改为限长，防止大文件占满内存；「自动导入并合并」改用布尔状态标记已处理文件，切换其他语言后不再失效
+  - **付款自动记账**：修复关闭「付款后自动识别」总开关后通知监听仍读取支付通知的问题；同一金额 2 分钟内不同商户的真实消费不再被误跳过（支付页 / 通知 / 账本三处判重都考虑商户名，导入时自动记账与正式账单仍按 2 分钟对齐）；支付页防重复渲染抑制从 10 分钟缩短到 45 秒（点「不记」的页面仍单独抑制 10 分钟），同店同价连续买两次时第二笔不再被误当成旧页面跳过
+  - **更新与备份**：修复 6 线程分段下载先 `setLength` 再被 `FileOutputStream` 截断、以及分段读取越界的隐患，慢网并行等待放宽到 240 秒；缓存 APK 的 SHA-256 校验移到后台线程；分享/打开收到的备份读取上限统一 20MB 并在后台识别，支持分享多文件时取第一个；恢复备份会校验金额 / 收支类型 / 时间并跳过损坏条目；小部件月份键固定 Locale.US
+  - 覆盖安装保留全部已有数据；更新前仍自动备份账本
 - **v1.23 修复分年度导入账单重复 + 自动清理旧重复**：
   - **根因**：付款时无障碍 / 通知监听已自动记一笔（交易单号是 `auto-pay-…` / `notify-…`、时间与账单差几秒），之后导入年度账单时旧逻辑只认「交易单号完全相同」或「毫秒时间完全相同」，两边都对不上 → 同一笔成对重复
   - **导入统一去重**：自动记账与账单金额、收支相同且时间差 ≤ 2 分钟即判为同一笔（不依赖商户名是否一致）；真实交易单号按平台规范化匹配，兼容 Excel 包裹符、空白与 `#2` 后缀，分年度重叠导入 / 合并账单回读也能识别；双方都有真实且不同的单号时不会误合并（同一分钟两笔真实消费保留）
@@ -67,13 +74,13 @@
 
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
-- v1.23 APK：[GitHub Release v1.23](https://github.com/zongwu666/light-ledger/releases/tag/v1.23)
+- v1.24 APK：[GitHub Release v1.24](https://github.com/zongwu666/light-ledger/releases/tag/v1.24)
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.23-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.23-调试版.apk`。
+1. 把 `轻记-v1.24-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.24-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
 4. 想让应用显示其他语言：**我的 → 外观与语言**，选择后立即生效，下次启动自动记住。
@@ -116,6 +123,13 @@
 - **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
 - **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
 - **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
+- **v1.24 full audit fixes (dedupe safety / auto-detection / merge / auto-record / updater)**:
+  - **Distinct real transactions in the same second are no longer deleted**: two bills with different real transaction IDs were previously treated as duplicates when they shared the exact same second, amount and type (e.g. two identical items bought together). Different real IDs are now always kept; existing duplicates are cleaned once more with the new rules (`dedupe_v124_done`)
+  - **Bill auto-detection**: a bill moved into the authorised folder or Download/轻记账单 no longer gets re-detected as a new file because its path changed (signature is now name + size + lastModified); directory scanning, FileObserver setup and ContentObserver cleanup run off the main thread and under a lock, avoiding startup/resume jank and races
+  - **Bill consolidation**: when auto-detection merges only the authorised folder, historical rows from Download/轻记账单/轻记合并账单.csv are now carried into the new merged CSV before the old one is removed; reads of existing same-name files are bounded; the manual Import & merge action uses a boolean success flag instead of a translated-message prefix, so it works in every language
+  - **Auto-record after payment**: the notification listener now honours the master “Recognise after payment” switch; genuine payments of the same amount at different merchants within two minutes are no longer skipped (page / notification / ledger dedupe now compare merchant names, while auto-record vs. official bill still aligns within two minutes); same-page re-render suppression is cut from 10 minutes to 45 seconds (a page dismissed with “Don't record” stays suppressed for 10 minutes separately), so buying the same item twice at the same shop is no longer ignored
+  - **Updater & backup**: fixed the parallel downloader truncating the pre-sized file via `FileOutputStream` and clamped Range reads to each segment (parallel wait raised to 240 s for slow networks); cached APK SHA-256 verification moved off the main thread; shared/opened backups now use the same 20 MB limit and are classified on a background thread, with ACTION_SEND_MULTIPLE taking the first file; backup restore validates amount / type / timestamp and skips corrupt rows; widget month key uses Locale.US
+  - Installing over an older version keeps all existing data; a pre-update backup is still saved automatically
 - **v1.23 fixed duplicates after importing yearly bills + automatic cleanup of existing duplicates**:
   - **Root cause**: when paying, accessibility / notification auto-record already writes a row (its ext ID is `auto-pay-…` / `notify-…`, with a timestamp a few seconds off). Importing the yearly WeChat / Alipay bill later wrote the same payment again: the old dedupe only accepted an identical transaction ID or an exact millisecond timestamp, so neither matched
   - **Unified import dedupe**: an auto-recorded payment and a bill row with the same amount and income/expense type within 2 minutes count as the same transaction; real transaction IDs are normalized per platform (tolerating Excel wrappers, whitespace and merged-CSV `#2` suffixes), so overlapping yearly exports and merged-bill round trips also dedupe. Two rows with two different real transaction IDs are never fuzzy-merged
@@ -155,13 +169,13 @@
 
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
-- v1.23 APK: [GitHub Release v1.23](https://github.com/zongwu666/light-ledger/releases/tag/v1.23)
+- v1.24 APK: [GitHub Release v1.24](https://github.com/zongwu666/light-ledger/releases/tag/v1.24)
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.23-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.23-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.24-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.24-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
 3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.
 
