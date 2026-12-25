@@ -439,7 +439,12 @@ fun ProfileScreen(
         if (uri != null && json != null) {
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
-                    runCatching { context.contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray()) } }.isSuccess
+                    // v1.25：openOutputStream 返回 null 时不能算成功（旧写法 runCatching{ null }.isSuccess 会误报成功）
+                    val out = try { context.contentResolver.openOutputStream(uri) } catch (_: Throwable) { null }
+                    if (out == null) false else runCatching {
+                        out.use { it.write(json.toByteArray(Charsets.UTF_8)) }
+                        true
+                    }.getOrDefault(false)
                 }
                 resultMsg = if (ok) tr("备份已导出成功：%s").replace("%s", name) else tr("导出失败：无法写入文件")
             }

@@ -215,6 +215,8 @@ private fun ReceiptPaperContent(
     val sub = Color(0xFF6B6F76)
     val accent = Color(0xFFD9480F)
     val mono = FontFamily.Monospace
+    // v1.24：小票弹窗沿用首页的「隐藏金额」隐私开关，隐藏状态下不泄露任何具体金额
+    val hidden = LocalHideAmounts.current
     val rows = day.records.map { it to catMap[it.categoryId] }
     val exp = day.records.filter { it.type != TYPE_INCOME }.sumOf { it.amountCents }
     val inc = day.records.filter { it.type == TYPE_INCOME }.sumOf { it.amountCents }
@@ -282,7 +284,8 @@ private fun ReceiptPaperContent(
                         Text(formatTime(rec.timeMillis), fontFamily = mono, fontSize = 10.sp, color = sub)
                     }
                     Text(
-                        (if (rec.type == TYPE_INCOME) "+¥" else "-¥") + centsToYuan(rec.amountCents).removePrefix("¥"),
+                        if (hidden) (if (rec.type == TYPE_INCOME) "+¥••••" else "-¥••••")
+                        else (if (rec.type == TYPE_INCOME) "+¥" else "-¥") + centsToYuan(rec.amountCents).removePrefix("¥"),
                         fontFamily = mono,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
@@ -297,13 +300,13 @@ private fun ReceiptPaperContent(
         Spacer(Modifier.height(8.dp))
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Text(tr("共 ${day.records.size} 笔 · 合计支出"), fontFamily = mono, fontSize = 12.sp, color = sub, modifier = Modifier.weight(1f))
-            Text(centsToYuan(exp), fontFamily = mono, fontSize = 17.sp, fontWeight = FontWeight.Black, color = ink)
+            Text(if (hidden) "¥••••" else centsToYuan(exp), fontFamily = mono, fontSize = 17.sp, fontWeight = FontWeight.Black, color = ink)
         }
         if (inc > 0) {
             Spacer(Modifier.height(2.dp))
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(tr("收入合计"), fontFamily = mono, fontSize = 12.sp, color = sub, modifier = Modifier.weight(1f))
-                Text("+${centsToYuan(inc)}", fontFamily = mono, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
+                Text(if (hidden) "+¥••••" else "+${centsToYuan(inc)}", fontFamily = mono, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Color(0xFF2E7D32))
             }
         }
         Spacer(Modifier.height(10.dp))
