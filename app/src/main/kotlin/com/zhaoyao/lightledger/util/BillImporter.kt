@@ -325,10 +325,11 @@ object BillImporter {
     // ------------------------------------------------------------------ 小工具
 
     private fun uniqueExt(raw: String, seen: MutableMap<String, Int>): String {
-        if (raw.isBlank()) return ""
-        val n = (seen[raw] ?: 0) + 1
-        seen[raw] = n
-        return if (n == 1) raw else "$raw#$n"
+        val cleaned = RecordDedupe.cleanExtRaw(raw)
+        if (cleaned.isBlank()) return ""
+        val n = (seen[cleaned] ?: 0) + 1
+        seen[cleaned] = n
+        return if (n == 1) cleaned else "$cleaned#$n"
     }
 
     private fun clean(s: String): String =

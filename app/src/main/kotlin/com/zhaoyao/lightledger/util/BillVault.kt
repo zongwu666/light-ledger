@@ -140,17 +140,21 @@ object BillVault {
             return MergeSummary(keptFiles = kept) to emptyList()
         }
 
-        // 去重：优先用平台 + 交易单号；没有单号时用 时间 + 金额 + 类型 + 商户 + 备注
-        val unique = LinkedHashMap<String, TxRecord>()
+        // v1.23：与账本共用 RecordDedupe 去重口径（交易单号规范化 + 跨文件 #n 后缀 + 自动记账时间差 + 无单号模糊匹配）
+        val deduper = RecordDedupe.Deduper()
+        val uniqueRecords = ArrayList<TxRecord>()
         var dupCount = 0
         for (s in sources) {
             for (r in s.records) {
-                val platform = platformGroup(r.source)
-                val key = if (r.extId.isNotBlank()) "$platform:${r.extId}" else "${r.timeMillis}|${r.amountCents}|${r.type}|${r.merchant}|${r.note}"
-                if (unique.containsKey(key)) dupCount++ else unique[key] = r
+                if (deduper.isDuplicate(r)) {
+                    dupCount++
+                } else {
+                    deduper.add(r)
+                    uniqueRecords.add(r)
+                }
             }
         }
-        val records = unique.values.sortedBy { it.timeMillis }
+        val records = uniqueRecords.sortedBy { it.timeMillis }
         val categoryNames = categories.associate { it.id to it.name }
         val csv = buildMergedCsv(records, categoryNames).toByteArray(Charsets.UTF_8)
 
@@ -230,16 +234,6 @@ object BillVault {
         source.startsWith("jd") -> "京东"
         source.startsWith("mock") -> "演练"
         else -> "其他"
-    }
-
-    private fun platformGroup(source: String): String = when {
-        source.startsWith("wechat") -> "wechat"
-        source.startsWith("alipay") -> "alipay"
-        source.startsWith("tmall") -> "tmall"
-        source.startsWith("taobao") -> "taobao"
-        source.startsWith("pdd") -> "pdd"
-        source.startsWith("jd") -> "jd"
-        else -> source
     }
 
     private fun buildMergedCsv(records: List<TxRecord>, catNames: Map<Long, String>): String {
