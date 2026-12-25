@@ -39,6 +39,8 @@ import com.zhaoyao.lightledger.ui.BackupInbox
 import com.zhaoyao.lightledger.ui.LedgerViewModel
 import com.zhaoyao.lightledger.ui.theme.LightLedgerTheme
 import com.zhaoyao.lightledger.util.BackupCodec
+import com.zhaoyao.lightledger.util.BillAutoDiscovery
+import com.zhaoyao.lightledger.util.BillInboxWatcher
 import com.zhaoyao.lightledger.util.Notifier
 import com.zhaoyao.lightledger.util.QuickAddPrefill
 import com.zhaoyao.lightledger.service.AutoBillAccessibilityService
@@ -87,6 +89,8 @@ class MainActivity : ComponentActivity() {
         // 某些系统或覆盖安装后可能恢复窗口标记，每次回到前台都确保截图不被拦截
         applyWindowSecurity(getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("secure_screen", true))
         PayNotificationListener.requestRebindIfNeeded(this)
+        // v1.22：回到前台时重挂账单监听并立刻扫一次（用户可能刚从文件管理 / 邮箱下载完账单回来）
+        runCatching { BillInboxWatcher.refresh(this) }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -185,30 +189,37 @@ class MainActivity : ComponentActivity() {
 
         val uri: Uri = when (intent.action) {
             Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= 33) {
-                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-            } else {
-                @Suppress("DEPRECATION")
-                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            Intent.ACTION_SEND -> {
+                val stream = if (Build.VERSION.SDK_INT >= 33) {
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+                } else {
+                    @Suppress("DEPRECATION")
+                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
+                }
+                // 部分 App（如文件管理器）把分享内容放在 clipData 而不是 EXTRA_STREAM
+                stream ?: intent.clipData?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.uri
             }
             else -> null
         } ?: return
 
         lifecycleScope.launch {
+            var readError: String? = null
             val (name, bytes) = withContext(Dispatchers.IO) {
                 try {
                     var n = tr("账单文件")
                     contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
                         if (c.moveToFirst()) n = c.getString(0) ?: n
                     }
-                    val b = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+                    val b = BillAutoDiscovery.readUriBytesLimited(this@MainActivity, uri)
                     n to b
-                } catch (_: Exception) {
+                } catch (e: Exception) {
+                    readError = e.message
                     tr("账单文件") to ByteArray(0)
                 }
             }
             if (bytes.isEmpty()) {
-                Toast.makeText(this@MainActivity, tr("读取账单文件失败"), Toast.LENGTH_SHORT).show()
+                val hint = readError?.takeIf { it.isNotBlank() }?.let { "：$it" } ?: ""
+                Toast.makeText(this@MainActivity, tr("读取账单文件失败") + hint, Toast.LENGTH_LONG).show()
             } else {
                 // v1.17：识别轻记备份文件（含密码加密备份），交给「我的」页弹确认/密码框恢复
                 val asText = runCatching { String(bytes, Charsets.UTF_8) }.getOrNull()
