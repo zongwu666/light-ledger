@@ -140,12 +140,13 @@
             </intent-filter>
         </receiver>
 
-        <!-- 付款识别常驻通知上的「暂停」按钮：只改轻记自己的开关 -->
+        <!-- 付款/转账识别常驻通知上的「识别当前页 / 暂停」按钮：只读当前页或改轻记自己的开关 -->
         <receiver
             android:name=".service.PayWatchActionReceiver"
             android:exported="false">
             <intent-filter>
                 <action android:name="com.zhaoyao.lightledger.action.PAUSE_PAY_WATCH" />
+                <action android:name="com.zhaoyao.lightledger.action.CAPTURE_PAY_NOW" />
             </intent-filter>
         </receiver>
 

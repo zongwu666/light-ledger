@@ -11,9 +11,9 @@ import com.zhaoyao.lightledger.LightLedgerApp
 import com.zhaoyao.lightledger.data.TYPE_EXPENSE
 import com.zhaoyao.lightledger.util.AutoRecorder
 import com.zhaoyao.lightledger.util.Notifier
+import com.zhaoyao.lightledger.util.PayNoticeParser
 import com.zhaoyao.lightledger.util.QuickAddPrefill
 import com.zhaoyao.lightledger.util.RecordDedupe
-import com.zhaoyao.lightledger.util.parseNotificationAmount
 
 /**
  * 监听微信 / 支付宝 / 淘宝 / 京东 / 拼多多 / 美团 等 App 的「支付成功」类通知。
@@ -36,9 +36,8 @@ class PayNotificationListener : NotificationListenerService() {
         if (sbn == null) return
         val pkg = sbn.packageName ?: return
         val debuggable = (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0
-        // 调试版允许用 adb 的「测试支付」通知走一遍完整流程，正式版不认
-        val label = APP_LABELS[pkg] ?: if (debuggable && pkg == "com.android.shell") "测试支付" else return
-        val isShopping = pkg in SHOPPING_APPS
+        // 先只按包名过滤，无关 App 的通知内容完全不读
+        PayNoticeParser.labelFor(pkg, debuggable) ?: return
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         // v1.24：总开关关闭后完全不读支付通知；自动入账关闭时不走通知直接入账
         if (!prefs.getBoolean("pay_watch_enabled", true)) return
@@ -49,23 +48,13 @@ class PayNotificationListener : NotificationListenerService() {
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
         val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
             .ifBlank { extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty() }
-        val combined = "$title $text".trim()
-        if (combined.isBlank()) return
 
-        val payWords = if (isShopping) SHOP_PAY_WORDS else PAY_WORDS
-        if (payWords.none { combined.contains(it) }) return
-        if (EXCLUDE_WORDS.any { combined.contains(it) }) return
-
-        val amount = parseNotificationAmount(combined) ?: return
-
-        // 商户名：购物 App 直接用平台名；微信 / 支付宝等若通知标题是商户名（不是「微信支付」「支付宝」）就用标题
-        val merchant = if (isShopping) {
-            label
-        } else if (title.isNotBlank() && !title.contains("微信") && !title.contains("支付宝")) {
-            title
-        } else {
-            label
-        }
+        // v1.30：纯逻辑解析器同时支持「付款成功」与「转账成功」通知，并排除别人转给你的通知
+        val parsed = PayNoticeParser.parse(pkg, title, text, debuggable) ?: return
+        val amount = parsed.amountCents
+        val merchant = parsed.merchant
+        val label = parsed.label
+        val combined = parsed.combined
 
         // 同一笔付款可能被支付 App 和购物 App 各推一次：60 秒内同金额且商户匹配只记一次（v1.24：不同商户不再误合并）
         val now = System.currentTimeMillis()
@@ -90,7 +79,7 @@ class PayNotificationListener : NotificationListenerService() {
                 val prefill = QuickAddPrefill(
                     amountCents = amount,
                     categoryId = cat.id,
-                    note = combined.take(80),
+                    note = if (parsed.isTransfer && merchant.isNotBlank()) "转账·$merchant" else combined.take(80),
                     merchant = merchant,
                     timeMillis = now,
                     source = "notify",
@@ -140,27 +129,5 @@ class PayNotificationListener : NotificationListenerService() {
             false
         }
 
-        private val APP_LABELS = mapOf(
-            "com.tencent.mm" to "微信支付",
-            "com.eg.android.AlipayGphone" to "支付宝",
-            "com.taobao.taobao" to "淘宝",
-            "com.tmall.wireless" to "天猫",
-            "com.jingdong.app.mall" to "京东",
-            "com.xunmeng.pinduoduo" to "拼多多",
-            "com.sankuai.meituan" to "美团",
-            "com.sankuai.meituan.takeoutnew" to "美团外卖",
-            "me.ele" to "饿了么",
-            "com.ss.android.ugc.aweme" to "抖音",
-            "com.taobao.idlefish" to "闲鱼",
-        )
-        private val SHOPPING_APPS = setOf(
-            "com.taobao.taobao", "com.tmall.wireless", "com.jingdong.app.mall",
-            "com.xunmeng.pinduoduo", "com.ss.android.ugc.aweme", "com.taobao.idlefish",
-        )
-        private val PAY_WORDS = listOf("已支付", "支付成功", "付款成功", "已付款", "成功付款", "付款金额", "支出", "消费")
-        private val SHOP_PAY_WORDS = listOf("支付成功", "付款成功", "已付款", "已支付", "支付完成", "付款完成", "成功付款", "扣款成功")
-        private val EXCLUDE_WORDS = listOf(
-            "收款", "到账", "退款", "退货", "待付款", "未付款", "未支付", "待支付", "去支付", "请支付", "支付失败", "扣款失败",
-        )
-    }
+        }
 }
