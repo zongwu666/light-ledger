@@ -41,13 +41,25 @@ class PayNotificationListener : NotificationListenerService() {
         val prefs = getSharedPreferences("settings", MODE_PRIVATE)
         // v1.24：总开关关闭后完全不读支付通知；自动入账关闭时不走通知直接入账
         if (!prefs.getBoolean("pay_watch_enabled", true)) return
+        // v1.31：尊重「支付宝 / 微信」分平台开关，关掉某个平台后不再从通知自动入账
+        PayNoticeParser.watchPrefKey(pkg)?.let { key ->
+            if (!prefs.getBoolean(key, true)) return
+        }
         if (!prefs.getBoolean("auto_record", true)) return
         val app = applicationContext as? LightLedgerApp ?: return
 
         val extras = sbn.notification?.extras ?: return
         val title = extras.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-        val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-            .ifBlank { extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty() }
+        // v1.31：正文可能只放在 BIG_TEXT 或 TEXT_LINES 里，取信息最完整的一份，避免漏掉「收款方 / 转账对象」
+        val textLines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+            ?.mapNotNull { it?.toString()?.trim()?.takeIf(String::isNotEmpty) }
+            ?.joinToString(" ")
+            .orEmpty()
+        val text = listOf(
+            extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty(),
+            extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty(),
+            textLines,
+        ).map { it.trim() }.filter { it.isNotEmpty() }.maxByOrNull { it.length }.orEmpty()
 
         // v1.30：纯逻辑解析器同时支持「付款成功」与「转账成功」通知，并排除别人转给你的通知
         val parsed = PayNoticeParser.parse(pkg, title, text, debuggable) ?: return
@@ -62,7 +74,9 @@ class PayNotificationListener : NotificationListenerService() {
         val lastAmount = prefs.getLong("last_notify_amount", -1L)
         val lastMerchant = prefs.getString("last_notify_merchant", "").orEmpty()
         val sameBill = now - lastTime < 60_000 && lastAmount == amount &&
-            (lastMerchant.isBlank() || merchant.isBlank() || RecordDedupe.merchantCompatible(lastMerchant, merchant))
+            (lastMerchant.isBlank() || merchant.isBlank() ||
+                RecordDedupe.isGenericMerchant(lastMerchant) || RecordDedupe.isGenericMerchant(merchant) ||
+                RecordDedupe.merchantCompatible(lastMerchant, merchant))
         if (sameBill) return
         prefs.edit()
             .putLong("last_notify_time", now)
@@ -83,7 +97,7 @@ class PayNotificationListener : NotificationListenerService() {
                     merchant = merchant,
                     timeMillis = now,
                     source = "notify",
-                    extId = "notify-${now / 1000}-$amount",
+                    extId = "notify-${now / 1000}-$amount-${combined.hashCode().toUInt()}",
                 )
                 // 直接自动入账（同一笔付款 2 分钟内只记一次），并在通知栏提供「撤销」
                 val outcome = AutoRecorder.recordIfNew(repo, prefill, label, cat.name, applicationContext)

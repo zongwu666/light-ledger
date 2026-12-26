@@ -101,11 +101,45 @@ object RecordDedupe {
         return x == y || x.contains(y) || y.contains(x)
     }
 
+    /**
+     * v1.31：通知 / 支付成功页里经常只有平台名（「微信支付」「支付宝」「淘宝」）而不是真实店名，
+     * 这类「泛化商户」和正式账单里的真实店名不能当作两家不同商户，否则 2 分钟内会漏合并成两条。
+     */
+    private val GENERIC_MERCHANTS = listOf(
+        "微信支付", "微信", "支付宝", "淘宝", "天猫", "京东", "拼多多", "抖音", "闲鱼",
+        "交易提醒", "支付提醒", "付款提醒", "消费提醒", "服务通知", "支付成功", "付款成功",
+        "支付", "付款", "通知", "商家", "商户", "收款方",
+    )
+
+    fun isGenericMerchant(merchant: String): Boolean {
+        val s = normalizeText(merchant)
+        if (s.isBlank()) return false
+        return GENERIC_MERCHANTS.any { s == it || (it.length >= 3 && s.contains(it)) }
+    }
+
     private fun noteCompatible(a: TxRecord, b: TxRecord): Boolean {
         val x = normalizeText(a.note)
         val y = normalizeText(b.note)
         if (x.isBlank() || y.isBlank()) return false
         return x == y || x.contains(y) || y.contains(x)
+    }
+
+    private fun notesCompatibleOrBlank(a: TxRecord, b: TxRecord): Boolean {
+        val x = normalizeText(a.note)
+        val y = normalizeText(b.note)
+        return x.isBlank() || y.isBlank() || x == y || x.contains(y) || y.contains(x)
+    }
+
+    /**
+     * 自动记账 vs 另一条记录（自动或正式账单）是否可能是同一笔付款：
+     * 2 分钟内，且 15 秒内直接视为同一笔；超过 15 秒则要求商户匹配，或一方是泛化平台名 / 商户为空。
+     * v1.31：两家明确不同的店（如「第一食堂」和「蜜雪冰城」）相隔 42 秒不再被误合并删除。
+     */
+    private fun autoCrossCompatible(a: TxRecord, b: TxRecord, diff: Long): Boolean {
+        if (diff > AUTO_BILL_WINDOW_MS) return false
+        if (diff <= AUTO_CROSS_SOURCE_WINDOW_MS) return true
+        return normalizeText(a.merchant).isBlank() || normalizeText(b.merchant).isBlank() ||
+            merchantCompatible(a, b) || isGenericMerchant(a.merchant) || isGenericMerchant(b.merchant)
     }
 
     private fun sameNonBlankMerchantAndNote(a: TxRecord, b: TxRecord): Boolean {
@@ -169,17 +203,16 @@ object RecordDedupe {
         val eb = normalizeExt(b)
         val autoA = isAutoLike(a)
         val autoB = isAutoLike(b)
-        if (autoA && autoB) {
-            return diff <= AUTO_BILL_WINDOW_MS &&
-                (diff <= AUTO_CROSS_SOURCE_WINDOW_MS || merchantCompatible(a, b))
-        }
-        if (autoA || autoB) return diff <= AUTO_BILL_WINDOW_MS
+        if (autoA || autoB) return autoCrossCompatible(a, b, diff)
         if (ea != null && eb != null) return samePaymentBill(a, b, ea, eb) // 真实单号已由 strongKeys 处理
-        if (a.timeMillis == b.timeMillis) return true
         if ((ea != null) != (eb != null)) {
             return diff <= BILL_FUZZY_WINDOW_MS && (merchantCompatible(a, b) || noteCompatible(a, b))
         }
-        return diff <= BILL_FUZZY_WINDOW_MS && merchantCompatible(a, b)
+        // v1.31：双方都没单号时还要求商品说明不冲突，避免同店同价的不同商品行被当成重复吞掉
+        if (diff <= BILL_FUZZY_WINDOW_MS && merchantCompatible(a, b) && notesCompatibleOrBlank(a, b)) return true
+        val anonymousBoth = normalizeText(a.merchant).isBlank() && normalizeText(a.note).isBlank() &&
+            normalizeText(b.merchant).isBlank() && normalizeText(b.note).isBlank()
+        return a.timeMillis == b.timeMillis && anonymousBoth
     }
 
     /**
@@ -197,16 +230,12 @@ object RecordDedupe {
         val eb = normalizeExt(b)
         val autoA = isAutoLike(a)
         val autoB = isAutoLike(b)
-        if (autoA && autoB) {
-            return diff <= AUTO_BILL_WINDOW_MS &&
-                (diff <= AUTO_CROSS_SOURCE_WINDOW_MS || merchantCompatible(a, b))
-        }
-        if (autoA || autoB) return diff <= AUTO_BILL_WINDOW_MS
+        if (autoA || autoB) return autoCrossCompatible(a, b, diff)
         if (ea != null && eb != null) return samePaymentBill(a, b, ea, eb) // 真实单号已由 strongKeys 处理
-        if (a.timeMillis == b.timeMillis) return true
         if ((ea != null) != (eb != null)) {
             return diff <= BILL_FUZZY_WINDOW_MS && merchantCompatible(a, b)
         }
+        // v1.31：去掉「同一毫秒就无条件算重复」——同一订单同店同价的不同商品行可能时间完全相同且都没单号
         return diff <= CLEANUP_BLANK_EXT_WINDOW_MS && sameNonBlankMerchantAndNote(a, b)
     }
 

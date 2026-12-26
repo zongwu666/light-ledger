@@ -171,17 +171,21 @@ object BillScreenParser {
                 return at(today, h, mi, zone)
             }
             Regex("^(\\d{4})年(\\d{1,2})月(\\d{1,2})日\\s*(.*)$").matchEntire(t)?.let { m ->
-                val (h, mi) = hourMinute(m.groupValues[4]) ?: return null
+                val tail = m.groupValues[4]
+                val (h, mi) = if (tail.isBlank()) (12 to 0) else (hourMinute(tail) ?: return null)
                 val d = LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
                 return at(d, h, mi, zone)
             }
             Regex("^(\\d{4})[-/.](\\d{1,2})[-/.](\\d{1,2})\\s*(.*)$").matchEntire(t)?.let { m ->
-                val (h, mi) = hourMinute(m.groupValues[4]) ?: return null
+                val tail = m.groupValues[4]
+                val (h, mi) = if (tail.isBlank()) (12 to 0) else (hourMinute(tail) ?: return null)
                 val d = LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
                 return at(d, h, mi, zone)
             }
             Regex("^(\\d{1,2})月(\\d{1,2})日\\s*(.*)$").matchEntire(t)?.let { m ->
-                val (h, mi) = hourMinute(m.groupValues[3]) ?: return null
+                // v1.31：日期没有带时分（如「12月31日」）时按当天 12:00 记，以前直接返回 null 导致整行被丢
+                val tail = m.groupValues[3]
+                val (h, mi) = if (tail.isBlank()) (12 to 0) else (hourMinute(tail) ?: return null)
                 var d = LocalDate.of(today.year, m.groupValues[1].toInt(), m.groupValues[2].toInt())
                 if (d.isAfter(today.plusDays(1))) d = d.minusYears(1)
                 return at(d, h, mi, zone)
@@ -192,7 +196,7 @@ object BillScreenParser {
                 if (d.isAfter(today.plusDays(1))) d = d.minusYears(1)
                 return at(d, h, mi, zone)
             }
-            Regex("^(\\d{1,2})月(\\d{1,2})日$").matchEntire(t)?.let { m ->
+            Regex("^(\\d{1,2})[-/.](\\d{1,2})$").matchEntire(t)?.let { m ->
                 var d = LocalDate.of(today.year, m.groupValues[1].toInt(), m.groupValues[2].toInt())
                 if (d.isAfter(today.plusDays(1))) d = d.minusYears(1)
                 return at(d, 12, 0, zone)

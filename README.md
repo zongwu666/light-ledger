@@ -26,6 +26,13 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
+- **v1.31 多轮回归测试修复**：
+  - **支付通知漏记 / 金额取错**：含「收款方 / 收款方已到账」的付款通知不再被误排除；泛化标题（交易提醒 / 支付成功）改从正文提取收款方；支持「成功向某某转账」；同时出现立减 / 红包与实付金额时记实付金额，0 元不入账
+  - **自动记账误删 / 重复**：2 分钟内自动记账与正式账单只在商户兼容（空 / 相同 / 泛化平台名）时合并，不同店不再误删；同店同价不同商品、无单号不被吞；分平台开关生效；通知取最长正文
+  - **账单导入兼容**：支付宝旧版导出（交易创建时间 / 付款时间、无交易时间列）可导入，无付款时间回退创建时间；转账行按交易类型归「人情」；拼多多「订单成交时间」等订单表头可识别并跳过拼单中 / 待分享 / 等待买家付款 / 作废；CSV 支持引号内逗号、换行与转义；损坏 xlsx 明确报错
+  - **分类与归档**：美团 / 饿了么平台名结合商品说明（打车 / 快车 / 单车 → 交通）；学校 / 食堂优先餐饮；自动移动账单同名不同内容自动加时间戳不覆盖旧账单
+  - **识别服务**：开关切换立即刷新无障碍监听并重绑通知监听；无障碍账单页解析支持纯日期与跨年归属；单元测试 93 → 137 项全部通过
+  - 覆盖安装保留全部已有数据；更新前仍自动备份账本
 - **v1.30 修复转账 / 付款漏记**：
   - **转账成功页 / 详情页**：解析器新增「转账成功 / 已转账 / 转账完成 / 对方已收款」等状态词，支持「转账给某某 / 向某某转账」「转账时间 / 转账金额 / 转账对象」；付款方转账一律记支出，收款人作为商户、备注「转账」自动归到「人情」；「对方已收款」不再被误判成收入
   - **微信 8.0.81+ 空无障碍树**：支付 / 转账成功页可能落在 `LauncherUI` 或空类名容器里，旧逻辑直接返回连 OCR 都不跑；现在主容器不读无障碍文字，只在窗口切换时用本机离线 OCR 看一眼屏幕，识别不到已完成的付款 / 转账就丢弃（图片只在内存处理、不保存不上传）
@@ -101,13 +108,13 @@
 
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
-- v1.30 APK：[GitHub Release v1.30](https://github.com/zongwu666/light-ledger/releases/tag/v1.30)
+- v1.31 APK：[GitHub Release v1.31](https://github.com/zongwu666/light-ledger/releases/tag/v1.31)（历史版本：[v1.30](https://github.com/zongwu666/light-ledger/releases/tag/v1.30)）
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.30-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.30-调试版.apk`。
+1. 把 `轻记-v1.31-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.31-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
 4. 想让应用显示其他语言：**我的 → 外观与语言**，选择后立即生效，下次启动自动记住。
@@ -150,6 +157,13 @@
 - **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
 - **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
 - **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
+- **v1.31 regression-test fixes**:
+  - **Pay notifications**: payment notices containing 收款方 / 收款方已到账 are no longer dropped; generic titles (交易提醒 / 支付成功) fall back to the payee in the body; supports 成功向某某转账; picks the paid amount when red packets / discounts are also shown, and rejects 0-yuan alerts
+  - **Auto-record merging**: an auto-recorded payment and a bill row within 2 minutes merge only when merchants are compatible (blank, same, or a generic platform label), so different shops 42 s apart are no longer deleted; same-shop/same-price different goods and blank transaction IDs are kept; per-platform switches and longest notification body are honoured
+  - **Bill import compatibility**: legacy Alipay exports with 交易创建时间 / 付款时间 (no 交易时间 column) import correctly and fall back to creation time; transfer rows map to 人情 by trade type; PDD 订单成交时间 and other order headers are recognised while pending / group-buy / awaiting-share / closed orders are skipped; quoted commas, newlines and escapes in CSV are parsed; corrupt xlsx reports a clear error
+  - **Categories & archiving**: Meituan / Ele.me platform labels use the item detail (打车 / 快车 / 单车 → 交通); school / canteen rules still map to 餐饮; auto-moved bills with the same name but different content get a timestamp instead of overwriting the old file
+  - **Recognition service**: toggling auto-detect now refreshes the accessibility watch and rebinds the notification listener immediately; screen bill parsing supports date-only labels and year rollover; unit tests grew from 93 to 137 and all pass
+  - Overwrite installs keep all existing data; the ledger is still backed up automatically before updates
 - **v1.30 transfer / payment auto-record fixes**:
   - **Transfer success & detail pages**: the parser now recognises 转账成功 / 已转账 / 转账完成 / 对方已收款, `转账给某某` / `向某某转账`, 转账时间 / 转账金额 / 转账对象; outgoing transfers are always expenses with the recipient as merchant and note 转账 (category 人情); 对方已收款 is no longer misread as income
   - **WeChat 8.0.81+ blank accessibility trees**: payment / transfer result pages may live in the generic `LauncherUI` or an empty class; the old code returned early and never ran OCR. Main containers now read no accessibility text at all and only take an on-device offline OCR look on window changes; anything that is not a completed payment / transfer is discarded (image stays in memory, never saved or uploaded)
@@ -223,13 +237,13 @@
 
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
-- v1.30 APK: [GitHub Release v1.30](https://github.com/zongwu666/light-ledger/releases/tag/v1.30)
+- v1.31 APK: [GitHub Release v1.31](https://github.com/zongwu666/light-ledger/releases/tag/v1.31) (older: [v1.30](https://github.com/zongwu666/light-ledger/releases/tag/v1.30))
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.30-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.30-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.31-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.31-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
 3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.
 
