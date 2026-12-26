@@ -21,6 +21,17 @@ data class ChangelogEntry(
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionCode = 35,
+            versionName = "1.34",
+            date = "2026-12-26",
+            title = "修复刚发新版本时更新检查可能读到旧缓存、误报已是最新版本",
+            points = listOf(
+                "问题来源：实测推送新 update.json 后，GitHub Raw 的 CDN 节点还会短暂返回上一个版本；旧逻辑只要 Raw 先返回就立即结束并采用，导致刚发版时点「检测更新」误报「已是最新版本」，要过几分钟再查才看得到",
+                "修复方式：直连 GitHub Raw 的 update.json 也带时间戳参数穿透 CDN 缓存（加速代理仍保持不带参数的简洁 URL）；并发检查不再因为 Raw 先返回就提前结束，而是等待最多 1.8 秒让其他更新源返回更高的 versionCode 后再取最高版本",
+                "包含 v1.33 的「你已向XX转账」「成功支付 / 支付完成 / 付款完成」通知漏记修复；单元测试 160 项全部通过",
+            ),
+        ),
+        ChangelogEntry(
             versionCode = 34,
             versionName = "1.33",
             date = "2026-12-26",
