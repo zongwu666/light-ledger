@@ -1,21 +1,24 @@
 {
-  "versionCode": 35,
-  "versionName": "1.34",
+  "versionCode": 36,
+  "versionName": "1.35",
   "date": "2026-12-26",
-  "title": "修复刚发新版本时更新检查可能读到旧缓存、误报已是最新版本",
+  "title": "无障碍自动补漏最近账单、任意版本选择更新、一键开启无障碍、付款识别修复与 USB 连接常亮",
   "points": [
-    "问题来源：实测推送新 update.json 后，GitHub Raw 的 CDN 节点还会短暂返回上一个版本；旧逻辑只要 Raw 先返回就立即结束并采用，导致刚发版时点「检测更新」误报「已是最新版本」，要过几分钟再查才看得到",
-    "修复方式：直连 GitHub Raw 的 update.json 也带时间戳参数穿透 CDN 缓存（加速代理仍保持不带参数的简洁 URL）；并发检查不再因为 Raw 先返回就提前结束，而是等待最多 1.8 秒让其他更新源返回更高的 versionCode 后再取最高版本",
-    "包含 v1.33 的「你已向XX转账」「成功支付 / 支付完成 / 付款完成」通知漏记修复；单元测试 160 项全部通过"
+    "无障碍自动补漏最近账单：打开轻记或通知监听恢复时，每 30 分钟最多自动读取一次微信 / 支付宝当前账单列表，把漏掉的最近几笔直接补进账本；刚有支付类通知没解析成功时约 2 分钟后提前补一次；「我的 → 账单自动导入」也可手动一键补漏（自动 1 页、手动最多 3 页）。只读当前屏幕账单列表，不点详情、不支付、不转账，自动去重",
+    "任意版本选择更新 / 降级 / 重装：「我的 → 检测更新」新增「选择任意版本更新」，从 releases.json 多源列出 GitHub 全部已发布版本；升级 / 重装直接覆盖并保留全部数据（先自动备份）；旧版降级先自动备份并校验 APK 包名 / 版本 / 签名，再引导卸载当前版本 → 安装旧版 → 从备份恢复",
+    "一键开启无障碍模式：新增「⚡ 一键开启无障碍模式」，优先直达轻记无障碍详情页，受限时打开辅助功能页并高亮「轻记 · 下载并导入账单」+ 操作提示；另加通知使用权 / 电池白名单 / 自启动快捷入口与状态标签；若更新后系统把无障碍关掉，下次更新启动会弹窗提醒一键重新开启",
+    "付款识别修复：支付成功页离线 OCR 在页面加载、文字很少或容器变化时最多重试 5 次，合并被拆成两行的「支付 + 成功」等关键词，新增「已支付 / 交易成功 / 支付完成」；支付识别防并发重复，抑制标记只在真正入账后写入；通知监听重连时补处理最近通知并触发提前补漏",
+    "USB 连接时屏幕常亮：新增开关（默认开），仅连接 USB 供电时持有屏幕唤醒锁，拔掉数据线立即释放并恢复系统息屏时间；不修改任何系统设置",
+    "覆盖安装保留全部已有账单、分类、模板、预算和设置；171 项单元测试全部通过"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk"
   ],
-  "apkSize": 35696464,
-  "sha256": "b0193f8a0fb7c0c34d97037362b02eaa7e2316fdd8a625398f61d1d85756df3d",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.34"
+  "apkSize": 36115127,
+  "sha256": "ce3299ba01d2b39eab06459dffdb403d3ee0496f3f99bebde4e12c35d9d2dcfb",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.35"
 }

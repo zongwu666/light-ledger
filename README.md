@@ -26,6 +26,14 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
+- **v1.35 无障碍自动补漏 + 任意版本选择更新 + 一键开启无障碍 + 付款识别修复 + USB 连接常亮**：
+  - **无障碍自动补漏最近账单**：打开轻记或通知监听恢复时每 30 分钟最多自动读取一次微信 / 支付宝当前账单列表，把屏幕上真实出现、账本里没有的最近几笔补进账本；刚有一条支付类通知没解析成功时约 2 分钟后提前补一次；「我的 → 账单自动导入」也可手动「一键补漏最近账单」（自动读 1 页、手动最多读 3 页）。只读当前屏幕账单列表文字，不点详情、不支付、不转账；按金额 + 时间 / 单号自动去重，已有同一笔会跳过
+  - **任意版本一键选择更新（升级 / 降级 / 重装）**：「我的 → 检测更新」新增版本选择器，从多源 `releases.json` + `update.json` 列出 GitHub 全部已发布版本；新版 / 同版直接覆盖安装并保留全部数据（安装前自动备份到「下载/轻记备份」）；降级旧版会先自动备份当前账本，并校验 APK 包名 / 版本 / 签名后另存安装包，再引导「卸载当前版本 → 安装旧版 → 从备份恢复」；低于 v1.17 的旧版没有内置恢复功能会明确提示
+  - **一键开启无障碍**：新增「⚡ 一键开启无障碍模式」，优先直达轻记自己的无障碍服务详情页；系统受限时退回辅助功能页并高亮「轻记 · 下载并导入账单」，附操作提示（澎湃 OS 在页面底部「已下载的应用」里）。另加通知使用权 / 电池白名单 / 自启动快捷入口与状态标签
+  - **付款识别修复（付款 / 转账后老没反应）**：支付成功页离线 OCR 在页面加载中、文字很少或容器窗口变化时最多重试 5 次，合并被拆成两行的「支付 + 成功」等关键词，补充「已支付 / 交易成功 / 支付完成」；支付识别防并发重复处理，抑制标记只在真正入账后写入；通知监听重连时补处理最近通知并触发提前补漏
+  - **USB 连接时屏幕常亮**：新增「USB 连接时屏幕常亮」开关（默认开）；只在连接 USB 供电时持有屏幕唤醒锁，拔掉数据线立即释放并恢复系统原本的息屏时间，不修改任何系统设置
+  - **更新后被系统关闭无障碍的提醒**：部分小米 / 澎湃系统在覆盖更新后会自动关闭第三方无障碍；若用户之前开过，更新后首次启动会弹窗提醒并「一键开启」，避免付款识别一直没反应
+  - 覆盖安装保留全部已有账单、分类、模板、预算和设置；171 项单元测试全部通过
 - **v1.34 更新检查缓存修复**：
   - 刚推送新版本时 GitHub Raw 的 CDN 节点可能仍返回上一版 `update.json`，旧逻辑只要 Raw 先返回就立即采用，导致「检测更新」短暂误报「已是最新版本」
   - 直连 Raw 的请求加时间戳穿透缓存（加速代理仍不带参数）；多源并发时不再提前结束，等待最多 1.8 秒取最高 versionCode
@@ -123,13 +131,14 @@
 
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
-- v1.34 APK：[GitHub Release v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34)（历史版本：[v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33) · [v1.32](https://github.com/zongwu666/light-ledger/releases/tag/v1.32) · [v1.31](https://github.com/zongwu666/light-ledger/releases/tag/v1.31)）
+- 全部版本列表（`releases.json`）：[`releases.json`](releases.json)
+- v1.35 APK：[GitHub Release v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35)（历史版本：[v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33) · [v1.32](https://github.com/zongwu666/light-ledger/releases/tag/v1.32) · [v1.31](https://github.com/zongwu666/light-ledger/releases/tag/v1.31)）
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.34-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.34-调试版.apk`。
+1. 把 `轻记-v1.35-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.35-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
 4. 想让应用显示其他语言：**我的 → 外观与语言**，选择后立即生效，下次启动自动记住。
@@ -141,6 +150,7 @@
 | `INTERNET` | 仅访问 GitHub 更新源检查更新、下载 APK | 仅更新时使用 |
 | `REQUEST_INSTALL_PACKAGES` | 调起系统安装器安装新版 APK | 仅更新时使用 |
 | `POST_NOTIFICATIONS` | 付款后记账提醒通知 | 可选 |
+| `WAKE_LOCK` | 仅在连接 USB 时让屏幕保持常亮，拔线立即释放；不修改系统息屏设置 | 可选（默认开启） |
 | `HIDE_OVERLAY_WINDOWS` | 防悬浮窗遮挡 / 防点按劫持 | 可选（默认开启） |
 | 无障碍服务 | 导航到微信 / 支付宝账单下载页（仅白名单位置；不会输入密码 / 验证码 / 支付） | 完全可选 |
 | `MANAGE_EXTERNAL_STORAGE`（所有文件访问权限） | 下载账单时只扫描「下载 / 文档」里文件名匹配账单关键词的 csv / xlsx / zip，并复制到「轻记账单」；不读相册 / 聊天记录 / 其他应用私有目录，可随时收回 | 仅自动识别下载账单时需要 |
@@ -172,6 +182,14 @@
 - **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
 - **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
 - **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
+- **v1.35 accessibility catch-up + any-version updater + one-tap accessibility + payment-recognition fixes + USB stay-awake**:
+  - **Accessibility catch-up for missing recent bills**: when LightLedger opens or the notification listener reconnects, it reads the current WeChat / Alipay bill list at most once every 30 minutes and inserts recent visible rows that are missing from the ledger. If a payment-like notification failed to parse, it runs again about 2 minutes later. Me → Bill auto import also has a manual “One-tap catch-up” button (auto reads 1 page, manual up to 3 pages). It only reads on-screen bill-list text, never opens bill details, never pays or transfers, and dedupes by amount + time / transaction ID
+  - **Any-version update / downgrade / reinstall**: Me → Check for updates now includes a version picker backed by multi-source `releases.json` + `update.json`, listing every published GitHub release. Upgrading or reinstalling the same version overwrites in place and keeps all data (a backup is saved to Download/轻记备份 first). Downgrading first backs up the ledger, verifies the APK package / version / signature and keeps a copy, then guides “uninstall current → install older → restore backup”; releases older than v1.17 lack built-in restore and are clearly flagged
+  - **One-tap accessibility access**: new “⚡ One-tap enable accessibility” button goes straight to LightLedger’s own accessibility detail page when allowed; otherwise it opens the accessibility page, highlights “轻记 · 下载并导入账单” and shows instructions (on HyperOS it is under “已下载的应用” at the bottom). Adds shortcuts/status chips for notification access, battery optimisation and autostart
+  - **Payment recognition fixes**: on-device OCR on payment-success pages retries up to 5 times while the page loads or has little text, merges keywords split across two lines (“支付 + 成功”), and adds “已支付 / 交易成功 / 支付完成”. Recognition is serialised to avoid duplicate processing, and the suppression mark is only written after a record is really saved. Notification-listener reconnects reconcile recent notifications and trigger an early catch-up
+  - **Screen stays on while USB-connected**: new “Keep screen on while USB-connected” switch (on by default). It only holds a screen wake lock while USB power is connected and releases it immediately when unplugged so the system screen timeout applies again; no system setting is modified
+  - **Reminder when an update turns accessibility off**: some Xiaomi / HyperOS builds disable third-party accessibility services after an app update. If it was enabled before, the first launch after an update shows a dialog with one-tap re-enable, so payment recognition does not silently stop working
+  - Installing over an older build keeps all records, categories, templates, budgets and settings; all 171 unit tests pass
 - **v1.34 update-check cache fix**:
   - Right after publishing, the GitHub Raw CDN edge could still return the previous `update.json`; the old code trusted the first Raw response and briefly reported “already latest”. Direct Raw now sends a timestamp cache-buster (proxies stay clean) and the parallel check waits up to 1.8 s for a higher versionCode instead of returning early
 - **v1.33 notification wording fixes**:
@@ -266,13 +284,14 @@
 
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
-- v1.34 APK: [GitHub Release v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) (older: [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33) · [v1.32](https://github.com/zongwu666/light-ledger/releases/tag/v1.32) · [v1.31](https://github.com/zongwu666/light-ledger/releases/tag/v1.31))
+- All releases manifest: [`releases.json`](releases.json)
+- v1.35 APK: [GitHub Release v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) (older: [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33) · [v1.32](https://github.com/zongwu666/light-ledger/releases/tag/v1.32) · [v1.31](https://github.com/zongwu666/light-ledger/releases/tag/v1.31))
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.34-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.34-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.35-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.35-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
 3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.
 

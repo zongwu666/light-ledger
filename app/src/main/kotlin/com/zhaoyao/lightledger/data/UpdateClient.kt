@@ -65,6 +65,22 @@ object UpdateClient {
         )
     }
 
+    /** v1.35：历史版本清单 releases.json 的多源地址（与 update.json 同源同镜像） */
+    private fun releasesJsonUrls(): List<String> {
+        val bust = System.currentTimeMillis() / 300_000L
+        val raw = "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/releases.json"
+        val path = "$REPO_OWNER/$REPO_NAME@main/releases.json"
+        return listOf(
+            "$raw?t=$bust",
+            "https://ghfast.top/$raw",
+            "https://gh-proxy.com/$raw",
+            "https://ghproxy.net/$raw",
+            "https://cdn.jsdelivr.net/gh/$path?t=$bust",
+            "https://fastly.jsdelivr.net/gh/$path?t=$bust",
+            "https://gcore.jsdelivr.net/gh/$path?t=$bust",
+        )
+    }
+
     private const val CONNECT_TIMEOUT_MS = 4500
     private const val READ_TIMEOUT_MS = 6500
     private const val PROBE_RANGE_BYTES = 256 * 1024
@@ -118,8 +134,81 @@ object UpdateClient {
         }
     }
 
-    fun parseRelease(jsonText: String): RemoteRelease {
-        val o = JSONObject(jsonText)
+    /**
+     * v1.35：拉取全部历史版本（releases.json），并与 update.json 的最新版本合并；
+     * 任一来源失败时尽量返回另一来源的结果，方便用户选择任意版本。
+     */
+    suspend fun fetchReleases(): Result<List<RemoteRelease>> = withContext(Dispatchers.IO) {
+        val multi = runCatching { fetchReleasesList() }
+        val latest = fetchLatest()
+        val merged = LinkedHashMap<Int, RemoteRelease>()
+        latest.getOrNull()?.let { merged[it.versionCode] = it }
+        multi.getOrNull()?.forEach { r -> if (!merged.containsKey(r.versionCode)) merged[r.versionCode] = r }
+        if (merged.isEmpty()) {
+            Result.failure(
+                latest.exceptionOrNull() ?: multi.exceptionOrNull() ?: IOException("无法连接更新服务器")
+            )
+        } else {
+            Result.success(merged.values.sortedByDescending { it.versionCode })
+        }
+    }
+
+    private fun fetchReleasesList(): List<RemoteRelease>? {
+        val urls = releasesJsonUrls()
+        val pool = Executors.newFixedThreadPool(urls.size)
+        try {
+            val cs: CompletionService<Pair<String, Result<List<RemoteRelease>>>> = ExecutorCompletionService(pool)
+            urls.forEach { url ->
+                cs.submit(Callable {
+                    url to runCatching { parseReleases(httpGetText(url, READ_TIMEOUT_MS)) }
+                })
+            }
+            val deadline = System.currentTimeMillis() + 6000L
+            var best: List<RemoteRelease>? = null
+            var firstAt = 0L
+            var remaining = urls.size
+            while (remaining > 0) {
+                val stopAt = if (best != null) minOf(deadline, firstAt + 1500L) else deadline
+                val left = stopAt - System.currentTimeMillis()
+                if (left <= 0) break
+                val done = cs.poll(left, TimeUnit.MILLISECONDS) ?: break
+                remaining--
+                val list = done.get().second.getOrNull().orEmpty()
+                if (list.isNotEmpty()) {
+                    if (best == null) firstAt = System.currentTimeMillis()
+                    val score = (list.maxOf { it.versionCode }).toLong() * 1000L + list.size
+                    val bestScore = best?.let { (it.maxOf { r -> r.versionCode }).toLong() * 1000L + it.size } ?: -1L
+                    if (score > bestScore) best = list
+                }
+            }
+            return best
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+
+    /** 解析 releases.json：既支持 {"releases":[...]}，也支持直接的版本数组 */
+    fun parseReleases(jsonText: String): List<RemoteRelease> {
+        val t = jsonText.trimStart()
+        val arr = if (t.startsWith("[")) {
+            JSONArray(t)
+        } else {
+            JSONObject(t).optJSONArray("releases") ?: JSONArray()
+        }
+        val out = ArrayList<RemoteRelease>(arr.length())
+        val seen = HashSet<Int>()
+        for (i in 0 until arr.length()) {
+            val o = arr.optJSONObject(i) ?: continue
+            val r = runCatching { parseReleaseObject(o) }.getOrNull() ?: continue
+            if (seen.add(r.versionCode)) out.add(r)
+        }
+        out.sortByDescending { it.versionCode }
+        return out
+    }
+
+    fun parseRelease(jsonText: String): RemoteRelease = parseReleaseObject(JSONObject(jsonText))
+
+    private fun parseReleaseObject(o: JSONObject): RemoteRelease {
         val points = ArrayList<String>()
         val arr = o.optJSONArray("points") ?: JSONArray()
         for (i in 0 until arr.length()) {
@@ -196,7 +285,120 @@ object UpdateClient {
         if (!f.isFile || f.length() <= 0L) return null
         if (release.apkSize > 0 && f.length() != release.apkSize) return null
         if (release.sha256.isNotEmpty() && sha256Of(f) != release.sha256) return null
+        if (verifyApkForInstall(context, f, release.versionCode) != null) return null
         return f
+    }
+
+    private fun signingDigests(context: Context, info: android.content.pm.PackageInfo): Set<String> {
+        val out = HashSet<String>()
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                val si = info.signingInfo
+                if (si != null) {
+                    val signers = if (si.hasMultipleSigners()) si.apkContentsSigners else si.signingCertificateHistory
+                    signers?.forEach { sig ->
+                        val md = MessageDigest.getInstance("SHA-256")
+                        out.add(md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) })
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+        }
+        if (out.isEmpty()) {
+            try {
+                @Suppress("DEPRECATION")
+                info.signatures?.forEach { sig ->
+                    val md = MessageDigest.getInstance("SHA-256")
+                    out.add(md.digest(sig.toByteArray()).joinToString("") { "%02x".format(it) })
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return out
+    }
+
+    /**
+     * v1.35：安装前核对 APK 是否为「轻记」本体、版本号与目标版本一致、签名与当前安装一致。
+     * 历史旧版本没有发布 SHA-256，这一步可防止下错版本或装到被替换的包；返回 null 表示通过，否则为原因。
+     */
+    fun verifyApkForInstall(context: Context, apk: File, expectedVersionCode: Int): String? {
+        if (!apk.isFile || apk.length() <= 0L) return "安装包不存在或为空"
+        return try {
+            val pm = context.packageManager
+            val flags = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES
+            } else {
+                @Suppress("DEPRECATION")
+                android.content.pm.PackageManager.GET_SIGNATURES
+            }
+            var archive = pm.getPackageArchiveInfo(apk.absolutePath, flags)
+            if (archive == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                @Suppress("DEPRECATION")
+                archive = pm.getPackageArchiveInfo(apk.absolutePath, android.content.pm.PackageManager.GET_SIGNATURES)
+            }
+            archive ?: return "无法读取安装包信息，文件可能已损坏"
+            if (archive.packageName != context.packageName) return "安装包不是轻记（${archive.packageName}）"
+            val archiveCode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                archive.longVersionCode.toInt()
+            } else {
+                @Suppress("DEPRECATION")
+                archive.versionCode
+            }
+            if (expectedVersionCode > 0 && archiveCode != expectedVersionCode) {
+                return "安装包版本不一致（目标 versionCode $expectedVersionCode，实际 $archiveCode）"
+            }
+            val installed = pm.getPackageInfo(context.packageName, flags)
+            val cur = signingDigests(context, installed)
+            val apkSigs = signingDigests(context, archive)
+            if (cur.isNotEmpty() && apkSigs.isNotEmpty() && cur.intersect(apkSigs).isEmpty()) {
+                return "安装包签名与当前轻记不一致，无法覆盖安装"
+            }
+            null
+        } catch (t: Throwable) {
+            "安装包校验失败：${t.message ?: t.javaClass.simpleName}"
+        }
+    }
+
+    /**
+     * v1.35：把下载好的 APK 另存一份到公共「下载/轻记更新」，卸载重装旧版本后仍可在文件管理里找到。
+     * Android 10+ 走 MediaStore，不需要存储权限；返回给用户看的位置，失败返回 null。
+     */
+    suspend fun copyApkToPublicDownloads(context: Context, apk: File, versionName: String): String? = withContext(Dispatchers.IO) {
+        val safeName = versionName.replace(Regex("[^0-9A-Za-z._-]"), "_")
+        val name = "轻记-v$safeName-安装包.apk"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            var uri: Uri? = null
+            try {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, name)
+                    put(MediaStore.Downloads.MIME_TYPE, "application/vnd.android.package-archive")
+                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/轻记更新")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        apk.inputStream().use { input -> input.copyTo(out) }
+                    } ?: throw IOException("open apk output failed")
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                    return@withContext "下载/轻记更新/$name"
+                }
+            } catch (_: Throwable) {
+                try { uri?.let { context.contentResolver.delete(it, null, null) } } catch (_: Throwable) {}
+            }
+        }
+        return@withContext try {
+            val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "轻记更新")
+            dir.mkdirs()
+            val f = File(dir, name)
+            apk.copyTo(f, overwrite = true)
+            f.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private data class MirrorProbe(val url: String, val bytesPerSec: Long, val rangeOk: Boolean)
@@ -249,6 +451,7 @@ object UpdateClient {
                     val actual = sha256Of(tmp)
                     if (actual != release.sha256) throw IOException("SHA-256 校验失败")
                 }
+                verifyApkForInstall(context, tmp, release.versionCode)?.let { throw IOException(it) }
                 if (target.exists()) target.delete()
                 if (!tmp.renameTo(target)) {
                     tmp.copyTo(target, overwrite = true)

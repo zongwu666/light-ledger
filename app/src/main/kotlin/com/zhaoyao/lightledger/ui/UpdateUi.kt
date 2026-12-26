@@ -42,6 +42,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -70,6 +71,7 @@ import com.zhaoyao.lightledger.data.Changelog
 import com.zhaoyao.lightledger.data.ChangelogEntry
 import com.zhaoyao.lightledger.data.RemoteRelease
 import com.zhaoyao.lightledger.data.UpdateClient
+import com.zhaoyao.lightledger.util.A11ySetup
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -457,6 +459,7 @@ fun UpdateCheckCard() {
     var showCurrent by remember { mutableStateOf(false) }
     var showHistory by remember { mutableStateOf(false) }
     var showRemote by remember { mutableStateOf(false) }
+    var showVersionPicker by remember { mutableStateOf(false) }
 
     fun check() {
         if (checking) return
@@ -532,6 +535,9 @@ fun UpdateCheckCard() {
             TextButton(onClick = { showCurrent = true }) { Text(tr("查看本次更新")) }
             TextButton(onClick = { showHistory = true }) { Text(tr("更新历史（${Changelog.entries.size} 个版本）")) }
         }
+        TextButton(onClick = { showVersionPicker = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(tr("📦 选择任意版本更新（升级 / 降级 / 重装）"))
+        }
     }
 
     if (showCurrent) {
@@ -559,6 +565,13 @@ fun UpdateCheckCard() {
                 onDismiss = { showRemote = false },
             )
         }
+    }
+    if (showVersionPicker) {
+        VersionPickerDialog(
+            installedCode = code,
+            installedName = name,
+            onDismiss = { showVersionPicker = false },
+        )
     }
 }
 
@@ -651,6 +664,478 @@ fun UpdateHistoryDialog(
                                 HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.55f))
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+/** v1.35：任意版本选择器——列出 GitHub 上全部已发布版本，可升级 / 重装 / 降级 */
+@Composable
+fun VersionPickerDialog(
+    installedCode: Int,
+    installedName: String,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var releases by remember { mutableStateOf<List<RemoteRelease>>(emptyList()) }
+    var selected by remember { mutableStateOf<RemoteRelease?>(null) }
+
+    fun load() {
+        if (loading && releases.isNotEmpty()) return
+        loading = true
+        error = null
+        scope.launch {
+            UpdateClient.fetchReleases()
+                .onSuccess { list ->
+                    releases = list
+                    loading = false
+                }
+                .onFailure { t ->
+                    loading = false
+                    error = t.message ?: tr("网络不可用")
+                }
+        }
+    }
+
+    LaunchedEffect(Unit) { load() }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            Modifier.fillMaxSize().padding(horizontal = 16.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 440.dp),
+                shape = RoundedCornerShape(26.dp),
+                color = scheme.surface,
+                shadowElevation = 12.dp,
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 14.dp, bottom = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(tr("选择版本更新"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                            Text(
+                                tr("当前 v$installedName（versionCode $installedCode）· 可选升级 / 重装 / 降级"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = onDismiss) { Text(tr("关闭")) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    when {
+                        loading && releases.isEmpty() -> {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                                Spacer(Modifier.width(10.dp))
+                                Text(tr("正在读取全部版本列表…"), style = MaterialTheme.typography.bodyMedium)
+                            }
+                        }
+                        releases.isEmpty() -> {
+                            Text(
+                                tr("暂时读取不到版本列表：") + (error ?: tr("网络不可用")),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.error,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Button(onClick = { load() }, modifier = Modifier.fillMaxWidth()) { Text(tr("重试")) }
+                        }
+                        else -> {
+                            Text(
+                                tr("下面列出 GitHub 上全部已发布版本。新版可直接覆盖安装并保留全部数据；旧版需要先自动备份 → 卸载当前版本 → 安装旧版 → 从备份恢复（系统限制，无法直接降级）。"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                            Spacer(Modifier.height(8.dp))
+                            Column(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 520.dp)
+                                    .verticalScroll(rememberScrollState()),
+                            ) {
+                                releases.forEachIndexed { idx, r ->
+                                    val isCurrent = r.versionCode == installedCode
+                                    val isNewer = r.versionCode > installedCode
+                                    Column(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Surface(color = scheme.primaryContainer, shape = RoundedCornerShape(50)) {
+                                                Text(
+                                                    "v${r.versionName}",
+                                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp),
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = scheme.onPrimaryContainer,
+                                                )
+                                            }
+                                            if (isCurrent) {
+                                                Spacer(Modifier.width(6.dp))
+                                                Surface(color = scheme.tertiaryContainer, shape = RoundedCornerShape(50)) {
+                                                    Text(
+                                                        tr("当前版本"),
+                                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = scheme.onTertiaryContainer,
+                                                    )
+                                                }
+                                            }
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(r.date.ifBlank { "—" }, style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                                            Spacer(Modifier.weight(1f))
+                                            if (r.apkSize > 0) {
+                                                Text(UpdateClient.formatSize(r.apkSize), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                                            }
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(tr(r.title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                                        Spacer(Modifier.height(6.dp))
+                                        Button(
+                                            onClick = { selected = r },
+                                            enabled = r.apkUrl.isNotBlank(),
+                                            modifier = Modifier.fillMaxWidth().height(42.dp),
+                                        ) {
+                                            Text(
+                                                when {
+                                                    isCurrent -> tr("重新安装 v${r.versionName}")
+                                                    isNewer -> tr("升级到 v${r.versionName}")
+                                                    else -> tr("选择 v${r.versionName}（旧版降级）")
+                                                }
+                                            )
+                                        }
+                                    }
+                                    if (idx != releases.lastIndex) {
+                                        HorizontalDivider(color = scheme.outlineVariant.copy(alpha = 0.55f))
+                                    }
+                                }
+                            }
+                            if (loading) {
+                                Spacer(Modifier.height(6.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(tr("正在刷新完整列表…"), style = MaterialTheme.typography.labelSmall, color = scheme.onSurfaceVariant)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    val sel = selected
+    if (sel != null) {
+        VersionInstallDialog(
+            release = sel,
+            installedCode = installedCode,
+            installedName = installedName,
+            onBack = { selected = null },
+            onDismiss = onDismiss,
+        )
+    }
+}
+
+/** v1.35：单个版本的安装 / 旧版降级引导弹窗 */
+@Composable
+private fun VersionInstallDialog(
+    release: RemoteRelease,
+    installedCode: Int,
+    installedName: String,
+    onBack: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val scheme = MaterialTheme.colorScheme
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val isDowngrade = release.versionCode < installedCode
+    var busy by remember(release.versionCode) { mutableStateOf(false) }
+    var progress by remember(release.versionCode) { mutableStateOf<Float?>(null) }
+    var message by remember(release.versionCode) { mutableStateOf<String?>(null) }
+    var isError by remember(release.versionCode) { mutableStateOf(false) }
+    var backupPath by remember(release.versionCode) { mutableStateOf<String?>(null) }
+    var apkPublicPath by remember(release.versionCode) { mutableStateOf<String?>(null) }
+    var downgradeReady by remember(release.versionCode) { mutableStateOf(false) }
+
+    fun startUpgradeOrReinstall() {
+        if (busy) return
+        busy = true
+        progress = null
+        message = null
+        isError = false
+        scope.launch {
+            var backupHint = ""
+            try {
+                // 安装前自动备份当前账本到公共下载目录
+                val backupPathSaved = try {
+                    val json = withContext(Dispatchers.IO) {
+                        (context.applicationContext as? LightLedgerApp)?.repository?.exportPreUpdateBackup()
+                    }
+                    if (json != null) UpdateClient.savePreUpdateBackup(context, json) else null
+                } catch (_: Throwable) {
+                    null
+                }
+                if (!backupPathSaved.isNullOrBlank()) {
+                    backupHint = "\n" + tr("已自动备份当前账本：%s").format(backupPathSaved)
+                }
+                val cached = withContext(Dispatchers.IO) { UpdateClient.cachedValidApk(context, release) }
+                if (cached != null) {
+                    val ok = UpdateClient.installApk(context, cached)
+                    message = if (ok) {
+                        tr("已调起系统安装器，请按系统提示完成覆盖安装") + backupHint
+                    } else {
+                        tr("请允许「安装未知应用」后返回，再点一次安装")
+                    }
+                    isError = !ok
+                    return@launch
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !context.packageManager.canRequestPackageInstalls()) {
+                    UpdateClient.installApk(context, UpdateClient.apkFileFor(context, release))
+                    message = tr("已打开「安装未知应用」设置，请允许后返回，再点一次安装")
+                    isError = true
+                    return@launch
+                }
+                progress = 0f
+                val file = UpdateClient.downloadApk(context, release) { p ->
+                    scope.launch(Dispatchers.Main.immediate) {
+                        if (busy) progress = p
+                    }
+                }
+                progress = null
+                withContext(Dispatchers.IO) {
+                    UpdateClient.copyApkToPublicDownloads(context, file, release.versionName)
+                }
+                val ok = UpdateClient.installApk(context, file)
+                message = if (ok) {
+                    tr("下载完成并通过校验，已调起系统安装器") + backupHint
+                } else {
+                    tr("请允许「安装未知应用」后返回，再点一次安装")
+                }
+                isError = !ok
+            } catch (t: Throwable) {
+                progress = null
+                isError = true
+                message = tr("更新失败：${t.message ?: tr("网络不可用")}，请稍后重试")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun prepareDowngrade() {
+        if (busy) return
+        busy = true
+        progress = null
+        message = null
+        isError = false
+        scope.launch {
+            try {
+                // 第一步：备份当前账本到公共下载目录（没有备份绝不继续）
+                val json = withContext(Dispatchers.IO) {
+                    (context.applicationContext as? LightLedgerApp)?.repository?.exportPreUpdateBackup()
+                } ?: throw IllegalStateException(tr("无法导出当前账本备份"))
+                val savedBackup = UpdateClient.savePreUpdateBackup(context, json)
+                    ?: throw IllegalStateException(tr("无法把备份写入下载目录"))
+                backupPath = savedBackup
+                // 第二步：下载并校验旧版 APK，再另存到公共下载目录（卸载后仍能找到）
+                val cached = withContext(Dispatchers.IO) { UpdateClient.cachedValidApk(context, release) }
+                val file = cached ?: run {
+                    progress = 0f
+                    val downloaded = UpdateClient.downloadApk(context, release) { p ->
+                        scope.launch(Dispatchers.Main.immediate) {
+                            if (busy) progress = p
+                        }
+                    }
+                    progress = null
+                    downloaded
+                }
+                val verifyErr = withContext(Dispatchers.IO) {
+                    UpdateClient.verifyApkForInstall(context, file, release.versionCode)
+                }
+                if (verifyErr != null) throw IllegalStateException(verifyErr)
+                val pub = UpdateClient.copyApkToPublicDownloads(context, file, release.versionName)
+                    ?: throw IllegalStateException(tr("无法把旧版安装包另存到下载目录"))
+                apkPublicPath = pub
+                downgradeReady = true
+                message = tr("备份和旧版安装包都已准备好。接下来按顺序：① 点「卸载当前版本」并在系统弹窗确认；② 卸载后点「打开下载目录」安装旧版；③ 装好旧版后打开轻记，到「我的 → 导出与备份 → 从备份恢复」选择刚保存的备份文件。")
+                isError = false
+            } catch (t: Throwable) {
+                progress = null
+                isError = true
+                message = tr("准备旧版失败：${t.message ?: tr("网络不可用")}（尚未卸载当前版本，数据不受影响）")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { if (!busy) onDismiss() },
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            Modifier.fillMaxSize().padding(horizontal = 18.dp, vertical = 16.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Surface(
+                modifier = Modifier.fillMaxWidth().widthIn(max = 420.dp),
+                shape = RoundedCornerShape(26.dp),
+                color = scheme.surface,
+                shadowElevation = 12.dp,
+            ) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 16.dp, bottom = 12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                "v${release.versionName} · " + when {
+                                    release.versionCode > installedCode -> tr("升级")
+                                    release.versionCode == installedCode -> tr("重新安装")
+                                    else -> tr("旧版降级")
+                                },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                release.date.ifBlank { "—" } + (if (release.apkSize > 0) " · " + UpdateClient.formatSize(release.apkSize) else ""),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                        TextButton(onClick = onBack, enabled = !busy) { Text(tr("返回")) }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                    Column(
+                        Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState()),
+                    ) {
+                        Text(tr(release.title), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            when {
+                                release.versionCode > installedCode -> tr("当前 v$installedName → 升级到 v${release.versionName}。覆盖安装不会清除已有账单、分类和设置。")
+                                release.versionCode == installedCode -> tr("重新下载并安装当前版本 v$installedName，覆盖安装不会清除已有数据。")
+                                else -> tr("当前 v$installedName → 降级到 v${release.versionName}。Android 不允许直接降级覆盖，必须「备份 → 卸载 → 安装旧版 → 从备份恢复」。轻记会先自动备份当前账本并把旧版安装包保存到「下载/轻记更新」。")
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                        if (isDowngrade && release.versionCode < 17) {
+                            Spacer(Modifier.height(6.dp))
+                            Text(
+                                tr("⚠️ 这个旧版本早于 v1.17，还没有内置「从备份恢复」功能：卸载后旧版无法在 App 内恢复账本（备份 JSON 仍在「下载/轻记备份」里，可先升级回新版再恢复）。强烈建议只降到 v1.17 及以上。"),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = scheme.error,
+                                fontWeight = FontWeight.Medium,
+                            )
+                        }
+                        if (release.points.isNotEmpty()) {
+                            Spacer(Modifier.height(8.dp))
+                            release.points.forEach { p ->
+                                Row(Modifier.padding(vertical = 2.dp), verticalAlignment = Alignment.Top) {
+                                    Text("· ", style = MaterialTheme.typography.bodySmall, color = scheme.primary, fontWeight = FontWeight.Bold)
+                                    Text(tr(p), style = MaterialTheme.typography.bodySmall, color = scheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                        if (downgradeReady) {
+                            Spacer(Modifier.height(8.dp))
+                            Surface(color = scheme.primaryContainer.copy(alpha = 0.55f), shape = RoundedCornerShape(12.dp)) {
+                                Column(Modifier.fillMaxWidth().padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Text(tr("已保存到本机："), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                    backupPath?.let { Text("· " + tr("账本备份：%s").format(it), style = MaterialTheme.typography.bodySmall) }
+                                    apkPublicPath?.let { Text("· " + tr("旧版安装包：%s").format(it), style = MaterialTheme.typography.bodySmall) }
+                                }
+                            }
+                        }
+                    }
+                    if (progress != null) {
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(progress = { progress ?: 0f }, modifier = Modifier.fillMaxWidth())
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            tr("下载中 ${((progress ?: 0f) * 100).toInt()}%"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    message?.let { msg ->
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            msg,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isError) scheme.error else scheme.primary,
+                            fontWeight = FontWeight.Medium,
+                        )
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    if (isDowngrade) {
+                        if (!downgradeReady) {
+                            Button(
+                                onClick = { prepareDowngrade() },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth().height(46.dp),
+                            ) {
+                                if (busy) {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(tr("正在备份并下载旧版…"))
+                                } else {
+                                    Text(tr("① 自动备份并下载 v${release.versionName} 安装包"))
+                                }
+                            }
+                        } else {
+                            Button(
+                                onClick = { A11ySetup.uninstallSelf(context) },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth().height(46.dp),
+                                colors = androidx.compose.material3.ButtonDefaults.buttonColors(
+                                    containerColor = scheme.error,
+                                    contentColor = scheme.onError,
+                                ),
+                            ) { Text(tr("② 卸载当前版本（确认已看到上方备份路径）")) }
+                            Spacer(Modifier.height(6.dp))
+                            OutlinedButton(
+                                onClick = { A11ySetup.openDownloads(context) },
+                                enabled = !busy,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { Text(tr("③ 打开下载目录安装 v${release.versionName}")) }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                tr("安装完旧版后首次打开轻记：我的 → 导出与备份 → 从备份恢复，选择上面「账本备份」文件即可恢复全部流水。"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = scheme.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        Button(
+                            onClick = { startUpgradeOrReinstall() },
+                            enabled = !busy,
+                            modifier = Modifier.fillMaxWidth().height(46.dp),
+                        ) {
+                            when {
+                                busy -> {
+                                    CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = scheme.onPrimary)
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(if (progress != null) tr("下载中 ${((progress ?: 0f) * 100).toInt()}%") else tr("正在准备…"))
+                                }
+                                release.versionCode > installedCode -> Text(tr("⬇️ 下载并安装 v${release.versionName}"))
+                                else -> Text(tr("⬇️ 重新安装 v${release.versionName}"))
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            tr("安装前自动备份账本；覆盖安装不会清除已有账单、分类和设置。"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = scheme.onSurfaceVariant,
+                        )
+                    }
+                    TextButton(onClick = onDismiss, enabled = !busy, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+                        Text(tr("关闭"))
                     }
                 }
             }

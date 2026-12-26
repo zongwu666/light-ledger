@@ -1,0 +1,612 @@
+{
+  "releases": [
+    {
+      "versionCode": 36,
+      "versionName": "1.35",
+      "date": "2026-12-26",
+      "title": "轻记 v1.35 — 无障碍自动补漏最近账单、任意版本选择更新、一键开启无障碍、付款识别修复与 USB 连接常亮",
+      "points": [
+        "无障碍自动补漏最近账单：打开轻记或通知监听恢复时每 30 分钟最多自动读取一次微信 / 支付宝当前账单列表，把漏掉的最近几笔直接补进账本；刚有支付类通知没解析成功时约 2 分钟后提前补一次；「我的 → 账单自动导入」也可手动「一键补漏最近账单」（自动读 1 页、手动最多读 3 页）。只读当前屏幕账单列表文字，不点详情、不支付、不转账，自动去重",
+        "任意版本选择更新（升级 / 降级 / 重装）：「我的 → 检测更新」新增「📦 选择任意版本更新」，从多源 releases.json + update.json 列出 GitHub 全部已发布版本；升级 / 重装直接覆盖安装并保留数据；旧版降级先自动备份 → 校验安装包 → 另存 → 引导卸载当前版本、安装旧版、从备份恢复",
+        "一键开启无障碍：新增「⚡ 一键开启无障碍模式」，优先直达轻记无障碍详情页，受限时退回辅助功能页并高亮「轻记 · 下载并导入账单」+ 操作提示；并加通知使用权 / 电池白名单 / 自启动快捷入口",
+        "付款识别修复：支付成功页离线 OCR 在页面加载、文字很少或容器变化时最多重试 5 次，合并被拆成两行的「支付 + 成功」，新增「已支付 / 交易成功 / 支付完成」；支付识别防并发重复，抑制标记真正入账后才写入；通知监听重连补处理最近通知",
+        "USB 连接常亮：新增「USB 连接时屏幕常亮」开关（默认开），仅 USB 供电时持有屏幕唤醒锁，拔线立即释放；不修改系统设置",
+        "更新后无障碍被关闭的提醒：若之前开过无障碍而更新后被小米 / 澎湃系统关掉，启动时弹窗提示一键重新开启，避免付款识别一直没反应"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk"
+      ],
+      "apkSize": 36115127,
+      "sha256": "ce3299ba01d2b39eab06459dffdb403d3ee0496f3f99bebde4e12c35d9d2dcfb",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.35"
+    },
+    {
+      "versionCode": 35,
+      "versionName": "1.34",
+      "date": "2026-12-26",
+      "title": "轻记 v1.34 — 修复刚发新版本时更新检查可能读到旧缓存、误报已是最新版本",
+      "points": [
+        "问题来源：实测推送新 update.json 后，GitHub Raw 的 CDN 节点还会短暂返回上一个版本；旧逻辑只要 Raw 先返回就立即结束并采用，导致刚发版时点「检测更新」误报「已是最新版本」，要过几分钟再查才看得到",
+        "修复方式：直连 GitHub Raw 的 update.json 也带时间戳参数穿透 CDN 缓存（加速代理仍保持不带参数的简洁 URL）；并发检查不再因为 Raw 先返回就提前结束，而是等待最多 1.8 秒让其他更新源返回更高的 versionCode 后再取最高版本",
+        "包含 v1.33 的「你已向XX转账」「成功支付 / 支付完成 / 付款完成」通知漏记修复；单元测试 160 项全部通过",
+        "安装包：light-ledger-v1.34.apk（覆盖安装保留旧数据，SHA-256 校验见 update.json）"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk"
+      ],
+      "apkSize": 35696464,
+      "sha256": "b0193f8a0fb7c0c34d97037362b02eaa7e2316fdd8a625398f61d1d85756df3d",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.34"
+    },
+    {
+      "versionCode": 34,
+      "versionName": "1.33",
+      "date": "2026-12-26",
+      "title": "轻记 v1.33 — 继续调研补齐转账/支付通知漏记：支持「你已向XX转账」「成功支付 / 支付完成 / 付款完成」",
+      "points": [
+        "转账漏记修复：真实微信 / 支付宝转账成功通知常写成「你已向张三转账100.00元」「已向对方转账66元」，v1.32 的支付关键词里没有匹配这种句式，会被直接忽略。v1.33 新增「已（成功）向…转账」句式识别，能正确抽出收款人、金额并归入「人情」，对方是泛称（对方 / 朋友 / 好友）时也会记为「XX 转账」",
+        "付款漏记修复：补充「成功支付」「支付完成」「付款完成」等真实通知写法；同时保留对「张三向你转账」「你收到一笔转账」等入账通知的排除，不会把别人转给你的钱记成支出",
+        "新增 4 项单元测试覆盖上述文案（总数 160 项）；其余改动与 v1.32 相同",
+        "安装包：light-ledger-v1.33.apk（覆盖安装保留旧数据，SHA-256 校验见 update.json）"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.33/light-ledger-v1.33.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.33/light-ledger-v1.33.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.33/light-ledger-v1.33.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.33/light-ledger-v1.33.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.33/light-ledger-v1.33.apk"
+      ],
+      "apkSize": 35696464,
+      "sha256": "b5a01c1f85caa581661dfdcfbf1d37245eee930f74db0f43dc4146cd7aed9f58",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.33"
+    },
+    {
+      "versionCode": 33,
+      "versionName": "1.32",
+      "date": "2026-12-26",
+      "title": "轻记 v1.32 — 联网调研深度修复：通知监听防小米解绑与断线补偿、真实通知文案/金额识别、商户分类记忆污染、账单方向与金额兼容",
+      "points": [
+        "通知监听在小米 / 红米 / POCO（MIUI、HyperOS）上不再自动 requestRebind：调研确认这类系统主动重绑可能把监听解绑后回不来，导致「通知使用权开着却收不到支付通知」；其他机型改为最多 60 秒节流重试，断开后延迟重连。系统重新连上监听时还会补处理最近 2 分钟内仍挂在通知栏的支付通知，避免刚付完款断线漏记",
+        "通知监听状态不再只看权限开关：「我的 → 付款后自动识别」会显示通知监听服务是否真的连上；如果权限已开但服务未连接，会给出明确提示和「打开通知使用权设置（把轻记关掉再打开一次）」按钮，小米 / 澎湃 OS 同时提示开启自启动与省电无限制",
+        "通知去重与时间：跳过 Android 群组汇总通知（FLAG_GROUP_SUMMARY），避免聚合通知把多笔支付再记一次或串金额；同一条通知按「包名 + 通知 id + tag + 发布时间」去重；记账时间优先用系统记录的 postTime，延迟送达也不会记成错误时间",
+        "真实通知文案与金额：支持支付宝「你有一笔3.54元的支出，点此查看详情」、微信「微信·现在 / 微信支付 已支付¥9.70」、自动扣款「已扣款 / 扣款成功」、转账「转给 / 转账至」；金额在「支出」前后都能识别，「1元话费券 / 3元奖励」这类奖励金额不会被当成实付",
+        "分类记忆修复：微信支付 / 支付宝等平台泛称不再写入商户记忆；自动记账和批量导入的分类不再冒充「你手动改过的分类」，只有手动记账 / 手动修改才记；美团 / 饿了么等混合平台按每次商品说明分类，不会一次打车后把所有外卖都锁成交通（或反过来）",
+        "账单导入兼容：金额带负号时按绝对值和收/支方向正常入账；支付宝旧版「收/支」为空时从「资金状态=已收入 / 已支出」补方向，余额宝收益等不再漏掉；金额支持 =\\\"1,234.56\\\" 公式包裹、引号、货币代码与全角空格，并加溢出保护"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.32/light-ledger-v1.32.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.32/light-ledger-v1.32.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.32/light-ledger-v1.32.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.32/light-ledger-v1.32.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.32/light-ledger-v1.32.apk"
+      ],
+      "apkSize": 35696464,
+      "sha256": "70632577468f7bcf8d38739383995bbf6f1134cb2a672cf39539e2f32102b584",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.32"
+    },
+    {
+      "versionCode": 32,
+      "versionName": "1.31",
+      "date": "2026-12-26",
+      "title": "轻记 v1.31 — 多轮回归测试修复：支付通知漏记/金额取错、自动记账误合并、账单导入兼容与分类准确性",
+      "points": [
+        "支付通知漏记：以前只要通知里带「收款」「到账」就被整体排除，但付款通知常写「收款方：肯德基」「收款方已到账」，导致付款不记账。现在只排除明确的退款 / 别人转给你 / 未完成短语，并支持「你已成功向李四转账」这类文案，收款人作为商户、归类「人情」",
+        "支付金额取错：通知里同时出现「立减 / 红包 / 优惠」和「实付」金额时，优先取支付语境里的实付金额、排除优惠金额（如「使用5元红包，实付25元」记 25 元）；0 元不入账；支持千分位金额",
+        "自动记账误删 / 重复：自动记账与正式账单在 2 分钟内只有商户兼容（为空 / 相同 / 泛化平台名）才合并，不再把「第一食堂」和 42 秒后的「蜜雪冰城」当成同一笔删掉；同店同价不同商品、无交易单号也不会被吞；同毫秒不再无条件判重；分平台开关生效，通知取最长正文",
+        "账单导入兼容：支付宝旧版导出没有「交易时间」列（只有交易创建时间 / 付款时间）也能识别；无付款时间回退创建时间；微信 / 支付宝转账行按交易类型归到「人情」；拼多多「订单成交时间」等订单表头可识别，并跳过拼单中 / 待分享 / 等待买家付款 / 作废等未成交订单；CSV 支持引号内逗号、换行与转义；损坏的 xlsx 给出明确提示",
+        "分类与自动归档：美团 / 饿了么等平台名配合商品说明判断（打车 / 快车 / 单车归「交通」，黄焖鸡等仍归「餐饮」）；学校 / 食堂规则优先「餐饮」；自动移动账单时遇到同名但内容不同的文件自动加时间戳，不覆盖旧账单",
+        "识别服务与界面：切换自动识别开关时立即刷新无障碍监听并请求重新绑定通知监听；「付款后自动识别」状态显示更准确；无障碍账单页解析补齐纯日期（如「12月31日」按 12:00）与跨年日期归属；单元测试从 93 项扩充到 137 项全部通过"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.31/light-ledger-v1.31.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.31/light-ledger-v1.31.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.31/light-ledger-v1.31.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.31/light-ledger-v1.31.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.31/light-ledger-v1.31.apk"
+      ],
+      "apkSize": 35859061,
+      "sha256": "07d330c2e3c2cf6c222533bdc7ab08154ab0e12b65d0465999b0eeeac75a0036",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.31"
+    },
+    {
+      "versionCode": 31,
+      "versionName": "1.30",
+      "date": "2026-12-26",
+      "title": "轻记 v1.30 — 修复转账/付款漏记：转账成功页与详情页 + 支付通知 + 新版微信离线 OCR 兜底",
+      "points": [
+        "转账漏记根因：旧解析器只认「支付成功 / 付款成功」，不认微信 / 支付宝转账成功页的「转账成功 / 已转账 / 转账完成 / 对方已收款」文案，也不认「转账给某某 / 向某某转账」和「转账时间 / 转账金额」；现在转账成功页和转账详情页都会识别为支出，收款人作为商户、分类归到「人情」，付款方视角的「对方已收款」不会被误判成收入",
+        "付款漏记根因一（微信新版）：微信 8.0.81+ 会清空所有页面的无障碍节点，支付成功页可能落在 LauncherUI / 空类名容器里，旧逻辑一看到 LauncherUI 就直接返回，连本机离线 OCR 都不会跑；现在对主容器不读任何无障碍文字，只在窗口切换时用本机离线 OCR 看一眼当前屏幕，识别不到已完成的付款 / 转账就丢弃（图片只在内存处理，不保存",
+        "付款漏记根因二（通知）：支付通知解析新增「转账成功 / 已转账 / 转账完成」等触发词并提取转账对象；同时排除「张三向你转账 / 转账给你 / 请收款 / 待确认收款」等别人转给你或还没完成的提醒，避免误记成支出",
+        "新增兜底：如果自动识别还是没赶上（例如系统限流截图），付完款 / 转完账停在结果页，下拉通知栏点常驻通知里的「识别当前页」即可立刻用本机离线 OCR 补记；另外无障碍事件触发时会节流请求通知监听重新绑定，减少后台被清理后收不到通知的情况",
+        "同步修复：转账 / 支付通知与页面识别在同金额判重时能正确合并成同一笔，不会重复记两条；覆盖安装保留全部已有数据，更新前仍自动备份账本",
+        "安装包：light-ledger-v1.30.apk（覆盖安装保留旧数据，SHA-256 校验见 update.json）"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.30/light-ledger-v1.30.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.30/light-ledger-v1.30.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.30/light-ledger-v1.30.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.30/light-ledger-v1.30.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.30/light-ledger-v1.30.apk"
+      ],
+      "apkSize": 35684635,
+      "sha256": "688ee79f59521a08e3ec92e088c3a8ffd658293b2804fec545449c5df57c2e15",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.30"
+    },
+    {
+      "versionCode": 30,
+      "versionName": "1.29",
+      "date": "2026-12-25",
+      "title": "轻记 v1.29 — 去重性能加固：多年账单每次启动自动清理不再拖慢启动",
+      "points": [
+        "v1.28 把重复账单清理改成每次启动都跑之后，如果导入过 2024–2026 多年账单、几千条同金额流水（比如食堂 9 元、12 元很多笔），逐对做单号正则和模糊匹配可能拖慢启动；v1.29 修复这个性能隐患",
+        "优化一：交易单号 #n 后缀正则改为预编译，不再每次比较都新建正则对象；优化二：先做一次零开销的时间判断，只有同金额、同收支且时间相差不超过 2 分钟的流水才进入模糊匹配，其余直接跳过",
+        "去重口径完全不变：v1.28 的微信 / 支付宝「基础交易单号 + 金额 + 收支」去重、每次启动自动清理、优先保留原始单号、保留淘宝/京东/拼多多同订单多商品行、保留不同真实单号消费，全部保留",
+        "多年账单自动导入 / 合并也共用同一去重器，因此大批量导入同样受益；覆盖安装保留数据，更新前自动备份",
+        "安装包：light-ledger-v1.29.apk（覆盖安装保留旧数据，SHA-256 校验见 update.json）"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk"
+      ],
+      "apkSize": 35663664,
+      "sha256": "980e6c7a8c8f7e6d8cee839ffde17aa8e82755497c7f49e8c477a65e53ed3191",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.29"
+    },
+    {
+      "versionCode": 29,
+      "versionName": "1.28",
+      "date": "2026-12-25",
+      "title": "轻记 v1.28 — 重复账单这次真正清掉了：修复微信/支付宝 #2 单号漏判，并改为每次启动自动清理",
+      "points": [
+        "修复「重复账单更新后还在」的根因一：合并账单或重复导入时，同一笔微信/支付宝交易的第二行会被加上 #2 后缀（如 420000… 和 420000…#2），旧去重只按原单号或 #2 分别建键，两边永远匹配不上，旧清理一直漏掉这两条",
+        "修复根因二：v1.23 / v1.24 的历史重复清理只在升级后跑一次就写入完成标记；之后再次导入 2024–2026 账单 / 自动检测 / 合并产生的重复永远不会再清。v1.28 改为每次启动都自动检查并清理重复流水，重复导入和备份恢复也走同一套去重规则",
+        "新的去重口径：微信 / 支付宝按「平台 + 基础交易单号 + 金额 + 收支」判为同一笔，原单号、#2、#3 只保留一条（优先保留不带 #2 的原始单号行）；淘宝 / 京东 / 拼多多同一订单的多商品行仍会保留",
+        "安全边界不放宽：不同真实交易单号的同秒同额消费不合并、绝不自动删手动记账；覆盖安装保留全部已有数据，更新前仍自动备份当前账本",
+        "顺手修复首页左右滑动切月时列表内容可能透出到月份标题栏下方的裁剪问题（半截流水不再露在月份栏下）",
+        "安装包：light-ledger-v1.28.apk（覆盖安装保留旧数据，SHA-256 校验见 update.json）"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.28/light-ledger-v1.28.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.28/light-ledger-v1.28.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.28/light-ledger-v1.28.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.28/light-ledger-v1.28.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.28/light-ledger-v1.28.apk"
+      ],
+      "apkSize": 35663664,
+      "sha256": "f0d29907dcb552480b4b1802b4001856f04d6613116f4efc54d352c607510b0b",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.28"
+    },
+    {
+      "versionCode": 28,
+      "versionName": "1.27",
+      "date": "2026-12-25",
+      "title": "轻记 v1.27 — 更新检查加入国内加速源：刚发版也能马上检测到新版本",
+      "points": [
+        "修复刚发新版本后 App 查不到更新：jsDelivr 对 @main 的 update.json 有较长 CDN 缓存，刚发布 v1.26 时各节点仍返回旧缓存（gcore 节点甚至缓存着 v1.22），国内网络访问 GitHub Raw 又容易超时，用户会以为已经是最新版本",
+        "更新源新增 ghfast.top、gh-proxy.com、ghproxy.net 三个加速代理直接读取 GitHub Raw 的 update.json（不走 CDN 缓存），实测发布后几秒内即可拿到最新版本号；代理请求保持简洁 URL，兼容性已实测",
+        "原有并发取 versionCode 最高版本的策略保留：即使某个源还缓存旧版本，也不会盖过其他源拿到的新版本；GitHub Raw 无缓存，拿到即采用",
+        "数据安全：沿用同一包名、签名与数据库结构，直接覆盖安装即可保留全部已有账单、分类、模板、预算和设置，请勿先卸载旧版；更新前仍会自动备份当前账本",
+        "安装包：light-ledger-v1.27.apk（覆盖安装保留旧数据，SHA-256 校验见 update.json）"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.27/light-ledger-v1.27.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.27/light-ledger-v1.27.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.27/light-ledger-v1.27.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.27/light-ledger-v1.27.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.27/light-ledger-v1.27.apk"
+      ],
+      "apkSize": 35663664,
+      "sha256": "fee4eec40334e377aabee9f15a8817c9e1fa781144d5a9f04af0c8b9be25eac0",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.27"
+    },
+    {
+      "versionCode": 27,
+      "versionName": "1.26",
+      "date": "2026-12-25",
+      "title": "轻记 v1.26 — 小组件直达记一笔 + 更新源防旧缓存 + 付款金额解析与状态显示修复",
+      "points": [
+        "桌面小组件：点击小组件直接弹出「记一笔」面板（不再只停在首页）；跨天 / 跨月 / 修改时间或时区后自动刷新「今日支出」「本月支出」和文案，切换语言后同步刷新，小组件不再一直显示昨天的数据",
+        "更新检查：并发请求 GitHub Raw 与各镜像时改为选择 versionCode 最高的结果；某个 CDN 节点还缓存着旧 update.json 时，旧版本不会再盖掉真正的新版本；GitHub Raw 无缓存，拿到即采用，不影响正常测速",
+        "付款通知金额解析：支持千分位金额，像「已支付¥1,234.50」「1,234.50元」现在会正确记为 ¥1234.50，不再只截到逗号前的数字；同时兼容通知里同时出现优惠金额时优先取已支付金额",
+        "自动记账去重调整：用户在通知栏撤销自动记账后的抑制时间由 5 分钟缩短到 2 分钟，避免撤销后同店同价再买一笔被误当成旧付款漏记",
+        "「我的」页识别状态修复：只开启通知使用权（无障碍未开）时也会正确显示「自动入账中（通知）」，不再误显示「等待连接」或「无障碍未开启：通知使用权开着也读不到」；只开无障碍时显示「自动入账中（无障碍）」并提示可开通知使用权备用",
+        "数据安全：沿用同一包名、签名与数据库结构，直接覆盖安装即可保留全部已有账单、分类、模板、预算和设置，请勿先卸载旧版；更新前仍会自动备份当前账本"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.26/light-ledger-v1.26.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.26/light-ledger-v1.26.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.26/light-ledger-v1.26.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.26/light-ledger-v1.26.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.26/light-ledger-v1.26.apk"
+      ],
+      "apkSize": 35663664,
+      "sha256": "5770c529864a8ce16c98c12695759bb2f65cfcfe3abdc8ea14f3fa8d522b3535",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.26"
+    },
+    {
+      "versionCode": 26,
+      "versionName": "1.25",
+      "date": "2026-12-25",
+      "title": "轻记 v1.25 — 隐私模式补齐 + 后台账单兜底与备份导出加固",
+      "points": [
+        "隐私模式（隐藏金额）补齐：开启首页右上角「隐藏金额」后，统计页的周/月较上周变化、收入/日均/结余、排行金额、商户 Top 3、2D 柱状图数值与每日小票弹窗内的单笔金额、支出合计、收入合计现在全部显示为 ¥••••，不再漏出具体金额",
+        "后台自动检测账单修复：JobScheduler 15 分钟兜底任务在冷启动进程里原来只扫描一次就结束，而新文件需要 900ms 后的第二次确认才会真正导入，进程被回收后永远导不进来；现在兜底任务会等待约 1.6 秒再扫第二次，后台也能完整导入并合并账单",
+        "导出备份加固：系统文件选择器没有返回可写输出流时，旧逻辑会误报「备份已导出成功」；现在明确判断输出流并写入 UTF-8 字节，失败会提示「导出失败：无法写入文件」",
+        "数据安全：沿用同一包名、签名与数据库结构，直接覆盖安装即可保留全部已有账单、分类、模板、预算和设置，请勿先卸载旧版；更新前仍会自动备份当前账本",
+        "安装包：light-ledger-v1.25.apk（覆盖安装保留旧数据，SHA-256 校验见 update.json）"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.25/light-ledger-v1.25.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.25/light-ledger-v1.25.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.25/light-ledger-v1.25.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.25/light-ledger-v1.25.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.25/light-ledger-v1.25.apk"
+      ],
+      "apkSize": 35663580,
+      "sha256": "70eadefc0e9981026bc69b265dc36ee899500f7d3b1321a1c4a870b5e6be0948",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.25"
+    },
+    {
+      "versionCode": 25,
+      "versionName": "1.24",
+      "date": "2026-12-25",
+      "title": "轻记 v1.24 — 全面体检修复",
+      "points": [
+        "去重更安全：修复两条都有真实交易单号、但单号不同的消费若恰好「同一秒、同金额、同收支」会被当成重复删掉的问题（例如一次买了多份同价商品）；现在不同交易单号一定保留；升级后按新规则再自动补清一次历史重复",
+        "自动检测账单：修复账单被移入授权文件夹或「下载/轻记账单」后因路径变化被再次当成新账单重复检测的问题；目录扫描、FileObserver 注册与写入全部移出主线程，避免打开 App / 返回前台卡顿；自动检测、FileObserver、文件夹扫描线程安全加固",
+        "账单合并：自动检测合并时会把「下载/轻记账单」里的旧合并账单历史一并带入新合并文件，避免切换授权文件夹后历史记录从合并 CSV 里消失；读取已有文件改为限长读取，避免同名大文件占满内存；修复「自动导入并合并」在非中文界面下不标记已处理文件的问题",
+        "付款自动记账：修复「付款后自动识别」总开关关闭后通知监听仍会读支付通知的问题；同一金额 2 分钟内不同商户的真实消费不再被误跳过（无障碍支付页 / 通知 / 账本去重都加商户判断），账单导入时自动记账与正式账单仍按 2 分钟对齐；支付页防重复渲染的抑制从 10 分钟缩短到 45 秒（「不记」按钮单独生效 10 分钟），同店同价连着买两次时第二笔不再被误当成旧",
+        "更新与备份：修复多线程分段下载写文件时可能被截断的问题并延长慢网超时；缓存 APK 的 SHA-256 校验移到后台线程；分享/打开收到的备份读取上限统一为 20MB 并在后台识别；恢复备份时校验金额/收支类型/时间，损坏条目直接跳过；备份文件/小组件月份格式加固",
+        "数据安全：沿用同一包名、签名与数据库结构，直接覆盖安装即可保留全部已有账单、分类、模板、预算和设置，请勿先卸载旧版；更新前仍会自动备份当前账本"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.24/light-ledger-v1.24.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.24/light-ledger-v1.24.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.24/light-ledger-v1.24.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.24/light-ledger-v1.24.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.24/light-ledger-v1.24.apk"
+      ],
+      "apkSize": 35947631,
+      "sha256": "3b91a20881f925fe352a8f626eeba8ed03d15adcb34f10d39c37b37e2c979d0c",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.24"
+    },
+    {
+      "versionCode": 24,
+      "versionName": "1.23",
+      "date": "2026-12-25",
+      "title": "轻记 v1.23",
+      "points": [
+        "根因：付款时无障碍 / 通知监听已经自动记了一笔（交易单号 auto-pay-… / notify-…，时间与账单差几秒），之后导入微信 / 支付宝年度账单时同一笔又被写一次；旧版只认「交易单号完全相同」或「毫秒时间完全相同」，两边都对不上。",
+        "新版统一去重：自动记账与账单金额、收支类型相同且时间差 ≤ 2 分钟即判为同一笔；真实交易单号按平台规范化匹配（兼容 Excel 包裹符、空白、合并账单 #2 后缀），跨年度重叠导入与合并账单回读也能识别；双方都有真实且不同的交易单号时不会误合并。",
+        "升级后首次启动自动清理账本里已有的重复流水：优先保留带真实交易单号的账单原记录，删除自动记账 / 重复导入的副本；手动记的流水绝不自动删除；失败下次启动重试。",
+        "「自动导入并合并账单」共用同一套去重规则；付款自动记账防重窗口统一为 2 分钟。",
+        "覆盖安装保留全部旧数据（同一包名、签名、数据库结构）；更新前自动备份到「下载/轻记备份」。",
+        "versionCode: 24 / versionName: 1.23"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.23/light-ledger-v1.23.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.23/light-ledger-v1.23.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.23/light-ledger-v1.23.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.23/light-ledger-v1.23.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.23/light-ledger-v1.23.apk"
+      ],
+      "apkSize": 35647196,
+      "sha256": "38b01914ee1be7be0790f3c640a06e9caf689aabb135c9a1248db5694f2d48e7",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.23"
+    },
+    {
+      "versionCode": 23,
+      "versionName": "1.22",
+      "date": "2026-12-25",
+      "title": "轻记 v1.22",
+      "points": [
+        "常驻监听手机「下载 / 文档」及子目录（FileObserver + MediaStore 下载索引 + 每 4 秒兜底轮询），自己从邮箱 / 浏览器 / 微信下载的账单写稳后会自动识别、导入并移动到所选账单文件夹",
+        "去掉修改时间门槛，解压保留旧时间戳也能识别；首次升级只把 14 天前的旧文件当基线",
+        "「我的 → 账单自动导入」新增「立即检测」按钮，点一下马上扫描并显示结果",
+        "JobScheduler 每 15 分钟扫描一次，进程被系统清理时也会在系统允许时拉起识别",
+        "新增「后台稳定运行设置」4 步引导（自启动 / 省电无限制 / 最近任务锁定 / 无障碍保活）和一键打开本应用信息，轻记不会自己修改系统设置",
+        "账单文件夹同时持久申请读写权限，只读会提示重新授权；只读文件夹仍可自动导入并单独提示"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.22/light-ledger-v1.22.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.22/light-ledger-v1.22.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.22/light-ledger-v1.22.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.22/light-ledger-v1.22.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.22/light-ledger-v1.22.apk"
+      ],
+      "apkSize": 35787940,
+      "sha256": "0b1bddcaeab6dddc518dc0d317bcb8ee930faae58c36dba87dbf3d95cc8ad67e",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.22"
+    },
+    {
+      "versionCode": 22,
+      "versionName": "1.21",
+      "date": "2026-12-24",
+      "title": "轻记 v1.21",
+      "points": [
+        "删除手势方向修正：手指向左滑，卡片左移、右侧露出红色「删除」按钮；必须点按钮才删除，向右滑只收起",
+        "保留 v1.20 更新弹窗可滚动、底部按钮固定与无障碍未开启红色提示",
+        "覆盖安装保留全部旧数据"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.21/light-ledger-v1.21.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.21/light-ledger-v1.21.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.21/light-ledger-v1.21.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.21/light-ledger-v1.21.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.21/light-ledger-v1.21.apk"
+      ],
+      "apkSize": 36272471,
+      "sha256": "b1add6dd817f4164c0b6c33b71b822e514ef22f120db63e462ebc873f3d652ae",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.21"
+    },
+    {
+      "versionCode": 21,
+      "versionName": "1.20",
+      "date": "2026-12-24",
+      "title": "轻记 v1.20",
+      "points": [
+        "修复更新提示弹窗更新按钮被长文案顶出屏幕、无法滑动：弹窗限制最大高度，正文区域可上下滚动，底部「下载并安装 / 开始使用」「稍后再说」固定在滚动区外始终可见可点",
+        "付款识别状态更明确：无障碍服务未开启时红色提示并引导去「打开无障碍设置」开启轻记服务，不再误显示等待无障碍连接",
+        "保留 v1.19 全部修复：截图恢复、右滑露出删除按钮再点才删、连续撤销不重复、微信付款识别与更新前自动备份"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk"
+      ],
+      "apkSize": 35581592,
+      "sha256": "ea84d0f37c3d32ec180428b5bd4190c809e32b21204c08c5939877fafd4d5bce",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.20"
+    },
+    {
+      "versionCode": 20,
+      "versionName": "1.19",
+      "date": "2026-12-24",
+      "title": "v1.19",
+      "points": [
+        "修复无法截图：移除 FLAG_SECURE 等截屏限制，首页和账单页现在可以正常截图、录屏，最近任务也恢复显示预览",
+        "首页明细删除改成两步：往右滑一下只露出左侧红色「删除」按钮，不会自动删除；必须再点一下按钮才真正删除，删除后仍可撤销",
+        "修复连续点「撤销」出现多条重复账单：删除落库后才显示撤销提示，恢复沿用原记录 id 并幂等去重，连点多次也只恢复一条；新增后的撤销只绑定当时那条",
+        "修复自动记账通知撤销重复与覆盖：原子删除并记录撤销墓碑，支付成功页或通知重复触发不会把同一笔加回来；通知编号范围扩大，不再每 500 条互相覆盖",
+        "修复微信付款后不自动记账、无提示：旧逻辑在支付成功页持续内容变化时不断重置解析计时器，导致识别永不执行；现改为节流执行，并补充事件文字与离线 OCR 兜底（仅支付结果 / 钱包 / 支付 / WebView / 小程序页面，不读聊天列表，图片不落盘不上传），新版微信只有「查看账单详情」按钮也能识别",
+        "修复其他潜在问题：连续快速记多笔时撤销绑定到各自记录、删除与恢复异步顺序、通知 PendingIntent 覆盖风险"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.19/light-ledger-v1.19.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.19/light-ledger-v1.19.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.19/light-ledger-v1.19.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.19/light-ledger-v1.19.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.19/light-ledger-v1.19.apk"
+      ],
+      "apkSize": 36270828,
+      "sha256": "a1e2eac9eb57a35175204368542cf6c2e6e46616dbcad2602f06820ee1978684",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.19"
+    },
+    {
+      "versionCode": 19,
+      "versionName": "1.18",
+      "date": "2026-12-24",
+      "title": "v1.18 - 轻记",
+      "points": [
+        "首页左右切月升级：点顶部年月打开月份选择器，可上一年 / 下一年，带底色与笔数的月份有账单，点一下直接跳到好几年前；左右滑动仍可切换",
+        "修复支付宝账单下载：优先走官方「开具交易流水证明」入口直达用途页，自动点「用于个人对账 → 申请 → 全部交易 → 自定义」，结束=当天、开始=去年今天（正好一年），每次按当天重算；到「交易流水范围」后停下，邮箱 / 身份验证 / 下一步由你完成",
+        "付款后真正自动记账：开启「付款完成后自动入账」后，支付成功页 / 支付通知 / 账单详情直接写入账本，不再只弹确认卡；同一笔 90 秒内只记一次，通知栏可撤销",
+        "自动检测到的账单在导入后直接移动到所选账单文件夹（未选择则移到「下载/轻记账单」），原位置不保留重复文件；目标已有同名同大小文件时只清理原文件",
+        "点击「自动导入并合并账单」会把下载目录与已授权文件夹里重复日期的多份 csv / xlsx / zip 解析后按交易单号 / 时间+金额去重合成一份「轻记合并账单.csv」，优先写入所选账单文件夹，写稳后再删除旧账单文件，解析失败的文件保留",
+        "账单支持五平台：微信 / 支付宝支付账单，拼多多 / 淘宝 / 京东订单导出（电脑端导出 xlsx / csv 后发到手机即可自动识别或手动选择）"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.18/light-ledger-v1.18.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.18/light-ledger-v1.18.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.18/light-ledger-v1.18.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.18/light-ledger-v1.18.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.18/light-ledger-v1.18.apk"
+      ],
+      "apkSize": 35565204,
+      "sha256": "c75912f54f97aac4a6a0d746b8834bd46ee7a82f14c645e462ac68b8730f6217",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.18"
+    },
+    {
+      "versionCode": 18,
+      "versionName": "1.17",
+      "date": "2026-12-24",
+      "title": "v1.17",
+      "points": [
+        "导出与备份：JSON 打包/跨机合并/可选密码加密",
+        "简洁版「我的」页",
+        "下载账单期间自动发现并归档导入",
+        "修复导入微信账单卡死闪退（信封加密 + 后台迁移）",
+        "仅实测 Redmi K70E，不是只支持这一部手机"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk"
+      ],
+      "apkSize": 35466556,
+      "sha256": "f54bf8ef80c6f7dba26b21cdffebf30eed53d67c278b56c6fcf5688151a2e7cb",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.17"
+    },
+    {
+      "versionCode": 17,
+      "versionName": "1.16",
+      "date": "2026-12-24",
+      "title": "v1.16 微信 OCR 视觉导航 + 自动选近一年账单时间",
+      "points": [
+        "修复微信 8.0.81 屏蔽无障碍节点导致跳转失败：改用本机离线 OCR 识别页面文字，按白名单完成 我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账 → 自定义时间",
+        "自动选择近一年账单时间：结束 = 当天，开始 = 去年今天（正好一年），每次按当天重新计算，可反复使用",
+        "OCR 与截图全部本机离线处理，只在内存识别，不保存、不上传；不读聊天内容",
+        "停在「下一步」之前：不点邮箱 / 身份验证 / 密码 / 验证码 / 付款 / 转账，不修改系统设置",
+        "APK 仅保留 arm64-v8a，体积约 34 MB（较 v1.15 的 62 MB 明显缩小，更新更快）",
+        "SHA-256: 67c61e95b9bdfa0f87960d131491b87f06126d53a4324c8eccad9b6532bb0dee"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.16/light-ledger-v1.16.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.16/light-ledger-v1.16.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.16/light-ledger-v1.16.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.16/light-ledger-v1.16.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.16/light-ledger-v1.16.apk"
+      ],
+      "apkSize": 35960348,
+      "sha256": "67c61e95b9bdfa0f87960d131491b87f06126d53a4324c8eccad9b6532bb0dee",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.16"
+    },
+    {
+      "versionCode": 16,
+      "versionName": "1.15",
+      "date": "2026-12-24",
+      "title": "v1.15 · 无障碍真实账单下载路径（多窗口 + 锚点校验 + 手势兜底）",
+      "points": [
+        "微信：我 → 服务 → 钱包 → 账单 → 右上角更多 → 下载账单 → 用于个人对账",
+        "支付宝：我的 → 账单 → 右上角更多 → 开具交易流水证明 → 用于个人对账（只选中用途卡片，绝不点「申请」）",
+        "支持独立弹层窗口（底部菜单 / 对话框），多窗口同时读取，不再漏掉弹窗按钮",
+        "每一步等待界面稳定并校验页面锚点；节点点击无效时自动改用系统手势点击兜底",
+        "安全收紧：只点白名单文字，点前检查非输入框且附近无敏感词；身份验证 / 邮箱 / 支付密码 / 验证码立即停手",
+        "演练页同步升级为独立弹层 + 只能手势点的「更多」+ 用途页 / 时间页"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.15/light-ledger-v1.15.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.15/light-ledger-v1.15.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.15/light-ledger-v1.15.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.15/light-ledger-v1.15.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.15/light-ledger-v1.15.apk"
+      ],
+      "apkSize": 20432662,
+      "sha256": "313cccf07071a4e355b42f6063422b46c5a1f754be0968f3cdb995ea536dd4af",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.15"
+    },
+    {
+      "versionCode": 15,
+      "versionName": "1.14",
+      "date": "2026-12-24",
+      "title": "轻记 v1.14 — 无障碍下载并导入账单",
+      "points": [
+        "删除旧版逐屏读取账单代码，不再卡在微信聊天页",
+        "无障碍只走白名单导航到账单下载页；停在聊天页时只按系统返回键回首页（最多 5 次）",
+        "到达下载页立即停手：邮箱 / 身份验证 / 支付密码 / 解压密码由用户自己完成",
+        "把 csv / xlsx / zip 放进已授权文件夹后自动发现新账单、解析分类、去重导入",
+        "演练页从模拟聊天页起步，完整验证返回脱困 → 导航 → 下载 → 解析试写 → 清理",
+        "安全边界不变：不碰支付 / 转账 / 密码 / 系统设置，无应用锁"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.14/light-ledger-v1.14.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.14/light-ledger-v1.14.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.14/light-ledger-v1.14.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.14/light-ledger-v1.14.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.14/light-ledger-v1.14.apk"
+      ],
+      "apkSize": 20365931,
+      "sha256": "008d9db08a5a977b0b849848c61d0a7428627d48b201b55331cf1b6366b8d7bc",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.14"
+    },
+    {
+      "versionCode": 14,
+      "versionName": "1.13",
+      "date": "2026-12-23",
+      "title": "v1.13 · 更新下载提速",
+      "points": [
+        "检测更新并发请求所有更新源，取最先返回的有效结果",
+        "下载前并发测速 GitHub 直连 / jsDelivr / 加速镜像，只从最快源下载",
+        "支持 Range 时 6 线程分段并行下载（实测单连接 81 KB/s → 6 并发 466 KB/s）",
+        "失败或过慢自动切换下一个源，安装前仍校验大小与 SHA-256",
+        "Update check races all sources and takes the first valid reply",
+        "Concurrent speed probe across GitHub direct / jsDelivr / mirrors; downloads from the fastest"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk"
+      ],
+      "apkSize": 20263577,
+      "sha256": "443d53acc43a65e6a7241e59f73b36f910264d2406ecbd088bcde13601c07c5c",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.13"
+    },
+    {
+      "versionCode": 13,
+      "versionName": "1.12",
+      "date": "2026-12-23",
+      "title": "v1.12 · 无障碍自动扫描修复",
+      "points": [
+        "改由轻记在前台直接打开微信 / 支付宝，避开澎湃后台弹出限制",
+        "新增「开启无障碍服务」5 步引导：侧载受 Android 13+「受限设置」拦截时，应用信息 → ⋮ → 允许受限设置",
+        "服务已启用但未连接时排队等待，12 秒超时给出明确中文提示",
+        "扫描结果与操作记录本机持久化，失败可一键复制诊断信息（不含账本内容）",
+        "Foreground launch of WeChat/Alipay to bypass HyperOS background-pop-up restrictions",
+        "Step-by-step Accessibility guide incl. Restricted Settings for sideloaded APK"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.12/light-ledger-v1.12.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.12/light-ledger-v1.12.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.12/light-ledger-v1.12.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.12/light-ledger-v1.12.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.12/light-ledger-v1.12.apk"
+      ],
+      "apkSize": 20247193,
+      "sha256": "206284e6e94e54357dc08b4dbe0835fd419486a79c4e41fe74f5ca78bedca933",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.12"
+    },
+    {
+      "versionCode": 12,
+      "versionName": "1.11",
+      "date": "2026-12-23",
+      "title": "v1.11 · 七种语言切换",
+      "points": [
+        "新增语言设置：简体中文 / 繁體中文 / English / 한국어 / 日本語 / Русский / Français，切换立即生效",
+        "界面文案、分类/模板名、日期星期、更新弹窗与更新历史全部 7 语言适配",
+        "语言选择只保存在本机，切换不联网、不上传任何数据",
+        "启动时自动恢复上次选择的语言"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.11/light-ledger-v1.11.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.11/light-ledger-v1.11.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.11/light-ledger-v1.11.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.11/light-ledger-v1.11.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.11/light-ledger-v1.11.apk"
+      ],
+      "apkSize": 20230813,
+      "sha256": "b8f6ddf1531ddb04d923c54ddcb6741f20d8105d38863e48905da7119518d348",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.11"
+    },
+    {
+      "versionCode": 11,
+      "versionName": "1.10",
+      "date": "2026-12-23",
+      "title": "轻记 v1.10 — 检测更新 · GitHub 自动更新 / Update center",
+      "points": [
+        "新增「检测更新」：我的 → 检测更新，实时查询 GitHub 最新版本",
+        "启动自动检查 GitHub，发现新版自动弹窗，可应用内下载 APK 并校验 SHA-256 后调起系统安装器",
+        "安装新版 APK 后首次打开自动弹出更新说明；内置 v1.0–v1.10 完整更新历史",
+        "离线自动降级，不上传任何账本数据",
+        "Added Update Center (Profile -> Check for updates) powered by GitHub Releases + update.json",
+        "Auto-checks GitHub on launch, pops up when a new version is available, downloads the APK in-app, verifies SHA-256 and opens the system installer"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.10/light-ledger-v1.10.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.10/light-ledger-v1.10.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.10/light-ledger-v1.10.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.10/light-ledger-v1.10.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.10/light-ledger-v1.10.apk"
+      ],
+      "apkSize": 20116121,
+      "sha256": "a804a8a7394ad699140a0f6c36a42543079e86f7a9806b4bf0fe0aab5cbd0a4a",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.10"
+    }
+  ]
+}
