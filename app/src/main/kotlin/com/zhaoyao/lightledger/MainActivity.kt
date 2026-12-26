@@ -5,6 +5,7 @@ import com.zhaoyao.lightledger.i18n.tr
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -86,11 +87,28 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
         // 某些系统或覆盖安装后可能恢复窗口标记，每次回到前台都确保截图不被拦截
-        applyWindowSecurity(getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("secure_screen", true))
+        applyWindowSecurity(prefs.getBoolean("secure_screen", true))
         PayNotificationListener.requestRebindIfNeeded(this)
+        // v1.35：HyperOS 等系统上通知使用权开关开着但监听可能没绑定（付款识别没反应的主因之一）。
+        // 回到轻记前台时若发现「已授权但未连接」，节流地向系统请求重新绑定一次轻记自己的监听。
+        if (!PayNotificationListener.connected && PayNotificationListener.isListenerEnabled(this)) {
+            val now = System.currentTimeMillis()
+            if (now - prefs.getLong("resume_listener_rebind_at", 0L) > 20_000L) {
+                prefs.edit().putLong("resume_listener_rebind_at", now).apply()
+                runCatching { PayNotificationListener.requestRebindNow(this) }
+            }
+        }
         // v1.22：回到前台时重挂账单监听并立刻扫一次（用户可能刚从文件管理 / 邮箱下载完账单回来）
         runCatching { BillInboxWatcher.refresh(this) }
+        // v1.35：打开轻记 / 从其他 App 返回且无障碍开着时，按策略自动补漏一次最近账单
+        AutoBillAccessibilityService.setMainVisible(this, true)
+    }
+
+    override fun onPause() {
+        AutoBillAccessibilityService.setMainVisible(this, false)
+        super.onPause()
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -164,6 +182,35 @@ class MainActivity : ComponentActivity() {
     /** 支持从文件管理 / 微信 / 支付宝里「用其他应用打开」或「分享」账单文件，直接导入轻记 */
     private fun handleIncoming(intent: Intent?) {
         if (intent == null) return
+
+        // v1.35：无障碍补漏结束回到轻记时，直接提示补记结果
+        val catchupMsg = intent.getStringExtra(EXTRA_CATCHUP_MESSAGE)
+        if (!catchupMsg.isNullOrBlank()) {
+            intent.removeExtra(EXTRA_CATCHUP_MESSAGE)
+            Toast.makeText(this, catchupMsg, Toast.LENGTH_LONG).show()
+            return
+        }
+
+        // 调试包排查用动作（正式包不响应）：rebind = 请求重绑通知监听；catchup = 立即补漏最近账单
+        val debugAction = intent.getStringExtra("debug_action")
+        if (debugAction != null && (applicationInfo.flags and ApplicationInfo.FLAG_DEBUGGABLE) != 0) {
+            intent.removeExtra("debug_action")
+            when (debugAction) {
+                "rebind" -> {
+                    val ok = PayNotificationListener.requestRebindNow(this)
+                    Toast.makeText(this, "debug rebind attempted=$ok connected=${PayNotificationListener.connected}", Toast.LENGTH_LONG).show()
+                }
+                "catchup" -> {
+                    val ok = AutoBillAccessibilityService.requestCatchup(this, automatic = false)
+                    Toast.makeText(this, "debug catchup started=$ok", Toast.LENGTH_SHORT).show()
+                }
+                "a11y" -> {
+                    val ok = com.zhaoyao.lightledger.util.A11ySetup.openAccessibilityDetails(this)
+                    Toast.makeText(this, "debug a11y opened=$ok", Toast.LENGTH_SHORT).show()
+                }
+            }
+            return
+        }
 
         // 桌面小组件点击：直接打开「记一笔」面板
         if (intent.getBooleanExtra(EXTRA_OPEN_ADD, false)) {
@@ -267,5 +314,6 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_SOURCE = "quick_source"
         const val EXTRA_EXT_ID = "quick_ext_id"
         const val EXTRA_TYPE = "quick_type"
+        const val EXTRA_CATCHUP_MESSAGE = "catchup_message"
     }
 }

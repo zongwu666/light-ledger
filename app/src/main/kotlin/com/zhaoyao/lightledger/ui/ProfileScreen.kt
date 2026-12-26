@@ -13,6 +13,7 @@ import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -81,9 +82,11 @@ import com.zhaoyao.lightledger.data.TYPE_INCOME
 import com.zhaoyao.lightledger.data.Template
 import com.zhaoyao.lightledger.service.AutoBillAccessibilityService
 import com.zhaoyao.lightledger.service.PayNotificationListener
+import com.zhaoyao.lightledger.util.A11ySetup
 import com.zhaoyao.lightledger.util.BackupCodec
 import com.zhaoyao.lightledger.util.BillAutoDiscovery
 import com.zhaoyao.lightledger.util.BillInboxWatcher
+import com.zhaoyao.lightledger.util.UsbStayAwake
 import com.zhaoyao.lightledger.util.centsToPlain
 import com.zhaoyao.lightledger.util.centsToYuan
 import com.zhaoyao.lightledger.util.monthKeyOf
@@ -142,6 +145,10 @@ fun ProfileScreen(
     val xiaomiDevice = remember { PayNotificationListener.isXiaomiDevice() }
     var a11yOn by remember { mutableStateOf(AutoBillAccessibilityService.isServiceEnabled(context)) }
     var diskAccess by remember { mutableStateOf(BillAutoDiscovery.hasAccess(context)) }
+    var catchupAuto by remember { mutableStateOf(prefs.getBoolean("catchup_auto_enabled", true)) }
+    var persistedCatchupMsg by remember { mutableStateOf(prefs.getString("catchup_last_message", "") ?: "") }
+    var batteryOk by remember { mutableStateOf(A11ySetup.isIgnoringBatteryOptimizations(context)) }
+    var usbStayAwake by remember { mutableStateOf(UsbStayAwake.isEnabled(context)) }
     val scanState by AutoBillAccessibilityService.state.collectAsState()
     val records by vm.records.collectAsState()
     var showScanConfirm by remember { mutableStateOf(false) }
@@ -175,6 +182,12 @@ fun ProfileScreen(
     }
     val persistedScanMsg = prefs.getString("last_scan_message", "") ?: ""
     val shownScanMsg = scanState.message.ifBlank { persistedScanMsg }
+    // v1.35：无障碍补漏最近账单的结果（优先显示本次运行总结，否则显示上次保存结果）
+    val shownCatchupMsg = when {
+        scanState.operation == "catchup" && scanState.message.isNotBlank() -> scanState.message
+        persistedCatchupMsg.isNotBlank() -> persistedCatchupMsg
+        else -> ""
+    }
     // v1.22：常驻自动检测状态
     val watcherMsg by BillInboxWatcher.lastMessage.collectAsState()
     var persistedWatchMsg by remember { mutableStateOf(prefs.getString(BillInboxWatcher.KEY_LAST_MSG, "") ?: "") }
@@ -233,6 +246,9 @@ fun ProfileScreen(
                 billFolderWritable = BillAutoDiscovery.hasTreeWriteAccess(context, savedTree)
                 persistedWatchMsg = prefs.getString(BillInboxWatcher.KEY_LAST_MSG, "") ?: ""
                 persistedWatchAt = prefs.getLong(BillInboxWatcher.KEY_LAST_AT, 0L)
+                persistedCatchupMsg = prefs.getString("catchup_last_message", "") ?: ""
+                batteryOk = A11ySetup.isIgnoringBatteryOptimizations(context)
+                usbStayAwake = UsbStayAwake.isEnabled(context)
                 // 用户可能刚从系统设置开启「所有文件访问」或去文件管理下载完账单回来，立刻重挂监听 + 扫一次
                 runCatching { BillInboxWatcher.refresh(context) }
             }
@@ -333,10 +349,18 @@ fun ProfileScreen(
     }
 
     fun openA11ySettings() {
-        try {
-            context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-        } catch (_: Exception) {
-            resultMsg = tr("这台手机找不到无障碍设置页，请手动到：设置 → 更多设置 → 无障碍 → 无障碍功能，找到「轻记 · 下载并导入账单」并打开。")
+        // v1.35：优先直达轻记自己的无障碍服务详情页，少点几层；失败再退回系统无障碍列表
+        val ok = A11ySetup.openAccessibilityDetails(context)
+        if (ok) {
+            val tip = tr("已打开系统辅助功能页：请找到「轻记 · 下载并导入账单」并打开开关（澎湃 OS 通常在页面底部「已下载的应用」里）。")
+            resultMsg = tip
+            Toast.makeText(context, tip, Toast.LENGTH_LONG).show()
+        } else {
+            try {
+                context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+            } catch (_: Exception) {
+                resultMsg = tr("这台手机找不到无障碍设置页，请手动到：设置 → 辅助功能 → 已下载的应用，找到「轻记 · 下载并导入账单」并打开。")
+            }
         }
     }
 
@@ -642,10 +666,38 @@ fun ProfileScreen(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 StatusChip(a11yOn, if (a11yOn) tr("无障碍已开") else tr("无障碍未开"))
                 StatusChip(diskAccess, if (diskAccess) tr("下载目录自动识别已开") else tr("下载目录自动识别未开"))
+                StatusChip(listenerOn && notifyConnected, if (listenerOn && notifyConnected) tr("通知监听已连接") else tr("通知监听未连接"))
+                StatusChip(batteryOk, if (batteryOk) tr("电池白名单已开") else tr("电池白名单未开"))
                 if (billFolderAuthorized) {
                     StatusChip(billFolderWritable, if (billFolderWritable) tr("账单文件夹可读写") else tr("账单文件夹只读，需重新授权"))
                 } else if (savedFolderConfigured) {
                     StatusChip(false, tr("账单文件夹授权已失效"))
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (!a11yOn) {
+                Button(
+                    onClick = {
+                        val ok = A11ySetup.openAccessibilityDetails(context)
+                        if (!ok) {
+                            resultMsg = tr("这台手机打不开无障碍详情页，请手动到：设置 → 更多设置 → 无障碍 → 无障碍功能，找到「轻记 · 下载并导入账单」并打开。")
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                ) { Text(tr("⚡ 一键开启无障碍模式")) }
+                Spacer(Modifier.height(4.dp))
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                TextButton(onClick = {
+                    val ok = A11ySetup.openAccessibilityDetails(context)
+                    if (!ok) resultMsg = tr("这台手机打不开无障碍详情页，请手动去系统无障碍设置里找到「轻记 · 下载并导入账单」并打开。")
+                }) { Text(if (a11yOn) tr("打开无障碍服务页") else tr("去开启无障碍")) }
+                TextButton(onClick = { A11ySetup.openNotificationListenerSettings(context) }) { Text(tr("通知使用权")) }
+                TextButton(onClick = {
+                    A11ySetup.requestIgnoreBatteryOptimizations(context)
+                }) { Text(if (batteryOk) tr("电池白名单已开") else tr("一键忽略电池优化")) }
+                if (xiaomiDevice) {
+                    TextButton(onClick = { A11ySetup.openAutoStartSettings(context) }) { Text(tr("自启动设置")) }
                 }
             }
             // v1.22：真正持续运行的账单自动检测状态
@@ -837,6 +889,59 @@ fun ProfileScreen(
                     }
                 }) { Text(tr("立即检测")) }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
+            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("自动补漏最近账单"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        tr("打开轻记或通知监听恢复时，每 30 分钟最多自动读取一次微信 / 支付宝当前账单列表，把漏掉的最近几笔补进账本；如果刚有支付通知没解析成功，2 分钟后提前补一次。只读当前屏幕文字，不点任何账单详情、不支付、不转账。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = catchupAuto,
+                    onCheckedChange = { checked ->
+                        catchupAuto = checked
+                        prefs.edit().putBoolean("catchup_auto_enabled", checked).apply()
+                    },
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            OutlinedButton(
+                onClick = {
+                    if (!a11yOn) {
+                        showA11yGuide = true
+                    } else {
+                        val started = AutoBillAccessibilityService.requestCatchup(context, automatic = false)
+                        resultMsg = if (started) tr("正在打开微信 / 支付宝账单列表补漏最近账单，请稍候…") else tr("补漏没有开始：请确认已开启无障碍、付款自动识别总开关，并且至少选择了微信或支付宝。")
+                    }
+                },
+                enabled = !scanState.running,
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(tr("🔎 一键补漏最近账单（只读账单列表）")) }
+            Text(
+                tr("补漏只把列表屏幕上真实出现、且账本里没有的流水写入；同一笔会自动跳过，不会重复记账；全程不点开账单详情、不点支付 / 转账。"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (shownCatchupMsg.isNotBlank() && !scanState.running) {
+                Spacer(Modifier.height(6.dp))
+                Surface(
+                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                        Text(tr("最近一次补漏结果"), style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(2.dp))
+                        Text(shownCatchupMsg, style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+            Spacer(Modifier.height(4.dp))
             TextButton(onClick = { showImportSettings = true }) {
                 Text(tr("导入设置与安全规则（文件夹 / 单个文件 / 演练 / 诊断）"))
             }
@@ -859,6 +964,16 @@ fun ProfileScreen(
                 runCatching { PayNotificationListener.requestRebindIfNeeded(context) }
                 showPayDialog = true
             })
+            HorizontalDivider()
+            PaySwitchRow(
+                tr("USB 连接时屏幕常亮"),
+                tr("连着电脑数据线时保持亮屏方便调试；拔掉数据线立即恢复系统原本的息屏时间（不改任何系统设置）"),
+                usbStayAwake,
+            ) { checked ->
+                usbStayAwake = checked
+                UsbStayAwake.setEnabled(context, checked)
+                resultMsg = if (checked) tr("已开启：连接 USB 时屏幕保持常亮，拔线自动恢复。") else tr("已关闭 USB 屏幕常亮。")
+            }
             HorizontalDivider()
             CompactRow(
                 tr("隐私与安全"),
@@ -1424,7 +1539,7 @@ fun ProfileScreen(
             confirmButton = {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     TextButton(onClick = { openAppDetails() }) { Text(tr("打开应用信息")) }
-                    Button(onClick = { openA11ySettings() }) { Text(tr("去无障碍设置")) }
+                    Button(onClick = { openA11ySettings() }) { Text(tr("⚡ 一键去开启")) }
                 }
             },
             dismissButton = { TextButton(onClick = { showA11yGuide = false }) { Text(tr("知道了")) } },
