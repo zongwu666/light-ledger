@@ -21,6 +21,17 @@ data class ChangelogEntry(
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionCode = 34,
+            versionName = "1.33",
+            date = "2026-12-26",
+            title = "继续调研补齐转账/支付通知漏记：支持「你已向XX转账」「成功支付 / 支付完成 / 付款完成」",
+            points = listOf(
+                "转账漏记修复：真实微信 / 支付宝转账成功通知常写成「你已向张三转账100.00元」「已向对方转账66元」，v1.32 的支付关键词里没有匹配这种句式，会被直接忽略。v1.33 新增「已（成功）向…转账」句式识别，能正确抽出收款人、金额并归入「人情」，对方是泛称（对方 / 朋友 / 好友）时也会记为「XX 转账」",
+                "付款漏记修复：补充「成功支付」「支付完成」「付款完成」等真实通知写法；同时保留对「张三向你转账」「你收到一笔转账」等入账通知的排除，不会把别人转给你的钱记成支出",
+                "新增 4 项单元测试覆盖上述文案（总数 160 项）；其余改动与 v1.32 相同",
+            ),
+        ),
+        ChangelogEntry(
             versionCode = 33,
             versionName = "1.32",
             date = "2026-12-26",
