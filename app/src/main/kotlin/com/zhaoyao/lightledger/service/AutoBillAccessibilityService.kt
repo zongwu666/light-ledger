@@ -49,6 +49,7 @@ import com.zhaoyao.lightledger.util.AutoRecorder
 import com.zhaoyao.lightledger.util.BillAutoDiscovery
 import com.zhaoyao.lightledger.util.BillCandidate
 import com.zhaoyao.lightledger.util.BillImporter
+import com.zhaoyao.lightledger.util.BillScreenParser
 import com.zhaoyao.lightledger.util.BillInboxWatcher
 import com.zhaoyao.lightledger.util.BillScanner
 import com.zhaoyao.lightledger.util.BillVault
@@ -57,6 +58,10 @@ import com.zhaoyao.lightledger.util.Notifier
 import com.zhaoyao.lightledger.util.NavSafety
 import com.zhaoyao.lightledger.util.ParsedBill
 import com.zhaoyao.lightledger.util.PayPageParser
+import com.zhaoyao.lightledger.util.CatchupPlanner
+import com.zhaoyao.lightledger.util.CatchupPolicy
+import com.zhaoyao.lightledger.util.ScreenBillExtractor
+import com.zhaoyao.lightledger.util.ScreenTextNode
 import com.zhaoyao.lightledger.util.ScreenOcr
 import com.zhaoyao.lightledger.util.QuickAddPrefill
 import com.zhaoyao.lightledger.util.RecordDedupe
@@ -94,6 +99,8 @@ data class AutoScanState(
     val message: String = "",
     val finishedAt: Long = 0L,
     val isMock: Boolean = false,
+    /** v1.35：download = 下载并导入账单；catchup = 无障碍补漏最近账单 */
+    val operation: String = "download",
 )
 
 /** 「付款后自动识别」的实时状态，我的页直接订阅显示 */
@@ -124,6 +131,13 @@ class AutoBillAccessibilityService : AccessibilityService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var scanJob: Job? = null
+    private var catchupJob: Job? = null
+    @Volatile
+    private var catchupInFlight = false
+    @Volatile
+    private var lastContainerOcrAt = 0L
+    @Volatile
+    private var payRecordInFlight = false
     private var running = false
     private var stopRequested = false
     private var autoCancelled = false
@@ -188,6 +202,11 @@ class AutoBillAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        // v1.35：记住用户确实开过轻记的无障碍——部分澎湃/小米机型在 App 覆盖升级后会自动关闭它，
+        // 下次升级启动时据此提醒用户一键重新开启，避免付款后一直没反应。
+        runCatching {
+            getSharedPreferences("settings", Context.MODE_PRIVATE).edit().putBoolean("a11y_ever_on", true).apply()
+        }
         ensureScanChannel()
         ensurePayChannel()
         val enabled = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("pay_watch_enabled", true)
@@ -205,6 +224,11 @@ class AutoBillAccessibilityService : AccessibilityService() {
             beginScan(mock, pre, src)
         } else {
             pendingScanAt = 0L
+            val queuedCatchup = pendingCatchupSources
+            if (queuedCatchup.isNotEmpty() && !running) {
+                pendingCatchupSources = emptyList()
+                startCatchup(queuedCatchup, automatic = pendingCatchupAuto)
+            }
         }
     }
 
@@ -230,21 +254,28 @@ class AutoBillAccessibilityService : AccessibilityService() {
             }
         }
         val pkg = ev.packageName?.toString() ?: return
+        if (pkg != "com.tencent.mm") cancelPendingWechatOcr()
         val cls = ev.className?.toString().orEmpty()
         when (pkg) {
             "com.tencent.mm" -> {
                 if (!prefs.getBoolean("pay_watch_wechat", true)) return
                 val qcls = cls.lowercase()
                 // 聊天 / 朋友圈 / 通讯录等页面：连文字都不读，直接返回（隐私最小化）
-                if (WECHAT_CHAT_CLASSES.any { qcls.contains(it.lowercase()) }) return
+                if (WECHAT_CHAT_CLASSES.any { qcls.contains(it.lowercase()) }) {
+                    cancelPendingWechatOcr()
+                    return
+                }
                 // v1.30：微信 8.0.81+ 会把无障碍节点内容清空，支付成功页 / 转账成功页的类名
-                // 可能是通用容器 LauncherUI 或空类名。这里不读任何无障碍文字，只在窗口切换时
-                // 用本机离线 OCR 看一眼屏幕；识别不到「已完成的付款/转账」就丢弃，不保存、不上传。
+                // 可能是通用容器 LauncherUI 或空类名。这里不读任何无障碍文字，只用本机离线 OCR 看屏幕；
+                // v1.35：支付结果页常在容器内异步加载完成（只有 CONTENT_CHANGED 没有新的 WINDOW_STATE_CHANGED），
+                // 所以两种事件都触发 OCR，并由 attemptWechatOcr 在页面未加载完时多次延迟重试。
                 if (WECHAT_CONTAINER_CLASSES.any { qcls.contains(it.lowercase()) } || cls.isBlank()) {
-                    if (ev.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+                    if (ev.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+                        ev.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+                    ) return
                     if (overlayView != null) return
                     lastPayEventClass = cls
-                    recentPayEventTexts.clear()
+                    if (ev.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) recentPayEventTexts.clear()
                     scheduleWechatOcrOnly(pkg)
                     return
                 }
@@ -307,6 +338,9 @@ class AutoBillAccessibilityService : AccessibilityService() {
     private fun cleanup() {
         scanJob?.cancel()
         scanJob = null
+        catchupJob?.cancel()
+        catchupJob = null
+        catchupInFlight = false
         // v1.22：无障碍服务被系统解绑/关闭时，必须把常驻监听从「流程暂停」状态恢复，否则自动检测会一直停着
         runCatching { BillInboxWatcher.setScanFlowActive(false) }
         pendingParse?.let { parseHandler.removeCallbacks(it) }
@@ -370,6 +404,10 @@ class AutoBillAccessibilityService : AccessibilityService() {
         private var pendingScanPrelaunch: String? = null
         @Volatile
         private var pendingScanSource: String? = null
+        @Volatile
+        private var pendingCatchupSources: List<String> = emptyList()
+        @Volatile
+        private var pendingCatchupAuto: Boolean = false
         @Volatile
         private var mockBillBytes: ByteArray? = null
         private const val WATCH_TIMEOUT_MS = 30 * 60_000L
@@ -507,6 +545,95 @@ class AutoBillAccessibilityService : AccessibilityService() {
             return true
         }
 
+        /**
+         * v1.35：无障碍补漏最近账单（只读微信 / 支付宝账单列表，不点详情、不点支付）。
+         * @param automatic=true 时受「30 分钟最多一次 / 未解析支付通知 2 分钟后提前补一次」节流；
+         *        false 表示用户在界面主动点了「一键补漏最近账单」。
+         */
+        fun requestCatchup(
+            context: Context,
+            automatic: Boolean = false,
+            sources: List<String> = listOf("wechat", "alipay"),
+        ): Boolean {
+            val app = context.applicationContext
+            val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+            if (!isServiceEnabled(app)) return false
+            if (!prefs.getBoolean("pay_watch_enabled", true)) return false
+            val wanted = sources.filter { s ->
+                when (s) {
+                    "wechat" -> prefs.getBoolean("pay_watch_wechat", true)
+                    "alipay" -> prefs.getBoolean("pay_watch_alipay", true)
+                    else -> false
+                }
+            }.filter { s ->
+                val pkg = if (s == "wechat") WECHAT_TARGET.pkg else ALIPAY_TARGET.pkg
+                runCatching { app.packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
+            }
+            if (wanted.isEmpty()) return false
+            if (automatic) {
+                if (!prefs.getBoolean("catchup_auto_enabled", true)) return false
+                val now = System.currentTimeMillis()
+                val last = prefs.getLong("catchup_last_at", 0L)
+                val hint = prefs.getLong(PayNotificationListener.KEY_CATCHUP_HINT_AT, 0L)
+                if (!CatchupPolicy.shouldAutoRun(now, last, hint)) return false
+            }
+            val svc = instance
+            if (_state.value.running) {
+                // 正在下载账单或已有补漏在跑，不叠加第二个自动流程
+                return false
+            }
+            if (svc != null) {
+                pendingCatchupSources = emptyList()
+                svc.startCatchup(wanted, automatic)
+                return true
+            }
+            // 开关已开但系统还没绑定：排队，连上后自动跑
+            pendingCatchupSources = wanted
+            pendingCatchupAuto = automatic
+            _state.value = AutoScanState(
+                running = true,
+                stage = "等待系统连接无障碍服务后补漏最近账单…",
+                operation = "catchup",
+            )
+            pendingScope.launch {
+                delay(12_000L)
+                if (pendingCatchupSources.isNotEmpty() && instance == null) {
+                    pendingCatchupSources = emptyList()
+                    _state.value = AutoScanState(
+                        running = false,
+                        message = "补漏没有开始：无障碍开关是开的，但系统一直没把服务连上。请到系统设置 → 无障碍 → 轻记，把开关关掉再重新打开。",
+                        finishedAt = System.currentTimeMillis(),
+                        operation = "catchup",
+                    )
+                }
+            }
+            return true
+        }
+
+        /** 自动补漏（打开轻记 / 通知监听恢复时调用），按节流策略决定是否真的启动 */
+        fun requestAutoCatchupIfDue(context: Context): Boolean =
+            requestCatchup(context, automatic = true)
+
+        /** 通知监听重新绑定成功：仅在用户正看着轻记时触发自动补漏（避免开机后台自动跳去微信/支付宝） */
+        fun notifyListenerRestored(context: Context) {
+            if (!mainVisible) return
+            val svc = instance ?: return
+            if (!svc.catchupInFlight && !_state.value.running) {
+                requestCatchup(context, automatic = true)
+            }
+        }
+
+        @Volatile
+        private var mainVisible = false
+
+        /** 轻记主界面前后台变化：回到前台时尝试自动补漏一次最近账单 */
+        fun setMainVisible(context: Context, visible: Boolean) {
+            mainVisible = visible
+            if (visible) {
+                runCatching { requestAutoCatchupIfDue(context) }
+            }
+        }
+
         private fun cancelScanNotificationCompat(context: Context) {
             try {
                 NotificationManagerCompat.from(context).cancel(SCAN_NOTIFICATION_ID)
@@ -618,7 +745,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         )
         val n = NotificationCompat.Builder(this, SCAN_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("轻记 · 下载并导入账单")
+            .setContentTitle(if (_state.value.operation == "catchup") "轻记 · 补漏最近账单" else "轻记 · 下载并导入账单")
             .setContentText(text)
             .setOngoing(true)
             .setSilent(true)
@@ -724,6 +851,9 @@ class AutoBillAccessibilityService : AccessibilityService() {
         if (_state.value.running || overlayView != null) return
         if (pendingOcrOnly != null && pendingOcrOnlyPkg == pkg) return
         pendingOcrOnly?.let { parseHandler.removeCallbacks(it) }
+        // 避免容器内动画 / 频繁 CONTENT_CHANGED 时连续截图：两次 OCR 之间至少间隔约 1.2 秒
+        val since = SystemClock.uptimeMillis() - lastContainerOcrAt
+        val wait = if (since >= 1200L) 320L else (1200L - since).coerceAtLeast(320L)
         val r = Runnable {
             pendingOcrOnly = null
             pendingOcrOnlyPkg = null
@@ -735,7 +865,13 @@ class AutoBillAccessibilityService : AccessibilityService() {
         }
         pendingOcrOnly = r
         pendingOcrOnlyPkg = pkg
-        parseHandler.postDelayed(r, 300L)
+        parseHandler.postDelayed(r, wait)
+    }
+
+    private fun cancelPendingWechatOcr() {
+        pendingOcrOnly?.let { parseHandler.removeCallbacks(it) }
+        pendingOcrOnly = null
+        pendingOcrOnlyPkg = null
     }
 
     private fun isWechatContainerClass(cls: String): Boolean {
@@ -865,7 +1001,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
 
     private fun wechatPayHintsInEvents(): Boolean {
         val hints = listOf(
-            "支付成功", "付款成功", "交易成功", "支付完成", "付款完成",
+            "支付成功", "付款成功", "交易成功", "支付完成", "已支付", "付款完成",
             "查看账单详情", "账单详情", "支付凭证", "微信支付凭证", "收款方", "支付金额",
             // v1.30：转账结果页关键词
             "转账成功", "转账完成", "已转账", "转账给", "对方已收款", "转账金额", "转账时间",
@@ -878,14 +1014,18 @@ class AutoBillAccessibilityService : AccessibilityService() {
      * v1.30：支持「转账成功 / 已转账 / 对方已收款」转账结果页，找不到结果时最多重试一次；
      * 主容器（LauncherUI）普通页面 OCR 文本很多但不像付款页时不重试，避免反复耗电。
      */
+    /** 每一步 OCR 解析失败后的重试延迟：页面加载慢（支付结果页异步渲染）时多给几次机会 */
+    private val wechatOcrRetryDelays = longArrayOf(380L, 850L, 1600L, 2800L)
+
     private fun attemptWechatOcr(pkg: String, sourceKey: String, sourceLabel: String, retry: Int = 0) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         if (!looksLikeWechatPayClass(lastPayEventClass)) return
         if (_state.value.running || overlayView != null) return
+        if (!isPkgForeground(pkg)) return
         if (wechatOcrInFlight) {
             if (retry == 0) {
                 parseHandler.postDelayed({
-                    if (!_state.value.running && overlayView == null) {
+                    if (!_state.value.running && overlayView == null && isPkgForeground(pkg)) {
                         attemptWechatOcr(pkg, sourceKey, sourceLabel, retry = 1)
                     }
                 }, 600L)
@@ -893,6 +1033,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
             return
         }
         wechatOcrInFlight = true
+        lastContainerOcrAt = SystemClock.uptimeMillis()
         serviceScope.launch {
             var shouldRetry = false
             try {
@@ -905,24 +1046,25 @@ class AutoBillAccessibilityService : AccessibilityService() {
                     ?.filter { it.isNotEmpty() }?.distinct().orEmpty()
                 if (ocrTexts.isNotEmpty()) {
                     val handled = handleParsedTexts(pkg, sourceKey, sourceLabel, ocrTexts, retried = true)
-                    if (!handled && retry < 1) {
+                    if (!handled) {
                         val container = isWechatContainerClass(lastPayEventClass)
-                        // 主容器普通页面通常很多行文字，不像付款页；只有几乎没识别到文字时才重试
-                        shouldRetry = !container || ocrTexts.size <= 4
+                        val sawHint = CatchupPolicy.looksPayRelated(ocrTexts) || wechatPayHintsInEvents()
+                        shouldRetry = CatchupPolicy.shouldRetryPayOcr(retry, container, ocrTexts.size, sawHint)
                     }
-                } else if (retry < 1) {
-                    // 截图/OCR 偶发失败（系统限流或页面还在切换）时补一次
-                    shouldRetry = true
+                } else {
+                    // 截图/OCR 偶发失败（系统限流、页面正在切换）或 page 尚未加载出文字：重试
+                    shouldRetry = CatchupPolicy.shouldRetryPayOcr(retry, container = true, textCount = 0, sawPayHint = false)
                 }
             } finally {
                 wechatOcrInFlight = false
             }
             if (shouldRetry) {
+                val wait = wechatOcrRetryDelays.getOrElse(retry) { 2800L }
                 parseHandler.postDelayed({
-                    if (!_state.value.running && overlayView == null) {
+                    if (!_state.value.running && overlayView == null && isPkgForeground(pkg)) {
                         attemptWechatOcr(pkg, sourceKey, sourceLabel, retry + 1)
                     }
-                }, 650L)
+                }, wait)
             }
         }
     }
@@ -1004,6 +1146,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
     ): Boolean {
         if (_state.value.running) return false
         if (overlayView != null) return false
+        if (payRecordInFlight) return true
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("pay_watch_enabled", true)) return false
         if (!isPkgAllowed(prefs, pkg)) return false
@@ -1071,49 +1214,62 @@ class AutoBillAccessibilityService : AccessibilityService() {
             extId = parsed.extId,
             type = parsed.type,
         )
-        prefs.edit()
-            .putString("watch_last_sig", parsed.signature)
-            .putLong("watch_last_at", now)
-            .putLong("watch_recent_amount", parsed.amountCents)
-            .putInt("watch_recent_type", parsed.type)
-            .putLong("watch_recent_at", now)
-            .putString("watch_recent_merchant", parsed.merchant)
-            .apply()
+        // v1.35：只有真正入账成功 / 确认重复后才写入「已处理」抑制标记；
+        // 如果后台入账失败或页面只是过渡态，下一次事件 / 重试 OCR 仍能正常识别，不会被 45 秒静默吞掉
+        val rememberHandledPay = {
+            prefs.edit()
+                .putString("watch_last_sig", parsed.signature)
+                .putLong("watch_last_at", now)
+                .putLong("watch_recent_amount", parsed.amountCents)
+                .putInt("watch_recent_type", parsed.type)
+                .putLong("watch_recent_at", now)
+                .putString("watch_recent_merchant", parsed.merchant)
+                .apply()
+        }
 
         // v1.18：真实付款默认直接自动入账（不再等用户点「记一笔」），通知里可以一键「撤销」；演练页仍走确认卡
         if (prefs.getBoolean("auto_record", true) && sourceKey != "mockpay") {
+            payRecordInFlight = true
             serviceScope.launch(Dispatchers.IO) {
-                val outcome = AutoRecorder.recordIfNew(repo, prefill, sourceLabel, categoryName, applicationContext)
-                withContext(Dispatchers.Main) {
-                    if (outcome.recorded) {
-                        Notifier.cancelPayPrompt(this@AutoBillAccessibilityService)
-                        Notifier.showAutoRecorded(
-                            context = this@AutoBillAccessibilityService,
-                            recordId = outcome.recordId,
-                            amountCents = parsed.amountCents,
-                            merchantLabel = parsed.merchant,
-                            categoryName = outcome.categoryName,
-                            timeMillis = parsed.timeMillis,
-                        )
-                        _payState.value = _payState.value.copy(
-                            lastHeadline = headlineOf(parsed, sourceLabel, outcome.categoryName),
-                            lastAction = "已自动记账并写入账本（通知栏可点「撤销」）",
-                            lastAt = now,
-                            overlayShown = false,
-                        )
-                    } else {
-                        _payState.value = _payState.value.copy(
-                            lastHeadline = headlineOf(parsed, sourceLabel, outcome.categoryName),
-                            lastAction = if (outcome.duplicate) "账本里已有同金额记录，已跳过重复自动记账" else "金额无效，未自动记账",
-                            lastAt = now,
-                            overlayShown = false,
-                        )
+                try {
+                    val outcome = AutoRecorder.recordIfNew(repo, prefill, sourceLabel, categoryName, applicationContext)
+                    if (outcome.recorded || outcome.duplicate) rememberHandledPay()
+                    withContext(Dispatchers.Main) {
+                        if (outcome.recorded) {
+                            Notifier.cancelPayPrompt(this@AutoBillAccessibilityService)
+                            Notifier.showAutoRecorded(
+                                context = this@AutoBillAccessibilityService,
+                                recordId = outcome.recordId,
+                                amountCents = parsed.amountCents,
+                                merchantLabel = parsed.merchant,
+                                categoryName = outcome.categoryName,
+                                timeMillis = parsed.timeMillis,
+                            )
+                            _payState.value = _payState.value.copy(
+                                lastHeadline = headlineOf(parsed, sourceLabel, outcome.categoryName),
+                                lastAction = "已自动记账并写入账本（通知栏可点「撤销」）",
+                                lastAt = now,
+                                overlayShown = false,
+                            )
+                        } else {
+                            _payState.value = _payState.value.copy(
+                                lastHeadline = headlineOf(parsed, sourceLabel, outcome.categoryName),
+                                lastAction = if (outcome.duplicate) "账本里已有同金额记录，已跳过重复自动记账" else "金额无效，未自动记账",
+                                lastAt = now,
+                                overlayShown = false,
+                            )
+                        }
                     }
+                } catch (_: Throwable) {
+                    // 入账异常时不写 watch_last_sig，让后续事件 / 重试还有机会补上
+                } finally {
+                    payRecordInFlight = false
                 }
             }
             return true
         }
 
+        rememberHandledPay()
         val cardShown = showPayOverlay(prefill, parsed, categoryName, sourceLabel, duplicatePossible)
         var notified = false
         if (sourceKey != "mockpay" && Notifier.canPost(this)) {
@@ -1423,6 +1579,8 @@ class AutoBillAccessibilityService : AccessibilityService() {
     private fun stopScan(reason: String) {
         stopRequested = true
         scanJob?.cancel()
+        catchupJob?.cancel()
+        catchupInFlight = false
         running = false
         runCatching { BillInboxWatcher.setScanFlowActive(false) }
         _state.value = _state.value.copy(
@@ -1519,6 +1677,376 @@ class AutoBillAccessibilityService : AccessibilityService() {
         }
 
         return finishNavigation(target, mock, treeUri, baseline, cats, repo, notes, landed = true)
+    }
+
+    // ------------------------------------------------ v1.35 无障碍补漏最近账单（只读账单列表）
+
+    private fun startCatchup(sources: List<String>, automatic: Boolean) {
+        if (running || catchupInFlight) return
+        running = true
+        catchupInFlight = true
+        stopRequested = false
+        autoCancelled = false
+        cancelPendingWechatOcr()
+        actions.clear()
+        _state.value = AutoScanState(running = true, stage = "准备补漏最近账单…", operation = "catchup")
+        postScanNotification("轻记：正在补漏最近账单…")
+        catchupJob = serviceScope.launch {
+            var summary: String
+            try {
+                summary = withTimeoutOrNull(4 * 60_000L) { runCatchupFlow(sources, automatic) }
+                    ?: "补漏超时已自动结束（没有做任何多余点击）"
+            } catch (e: CancellationException) {
+                if (!autoCancelled) stopRequested = true
+                throw e
+            } catch (e: Exception) {
+                summary = "补漏中断：${e.javaClass.simpleName}: ${e.message ?: ""}（没有做任何多余点击）"
+            }
+            catchupInFlight = false
+            running = false
+            activeNavPkg = ""
+            _state.value = AutoScanState(
+                running = false,
+                stage = "",
+                message = summary,
+                finishedAt = System.currentTimeMillis(),
+                operation = "catchup",
+                actions = actions.toList(),
+            )
+            try {
+                prefs.edit()
+                    .putLong("catchup_last_at", System.currentTimeMillis())
+                    .putString("catchup_last_message", summary)
+                    .apply()
+            } catch (_: Throwable) {
+            }
+            cancelScanNotificationCompat(this@AutoBillAccessibilityService)
+            if (!stopRequested) {
+                try {
+                    startActivity(
+                        Intent(this@AutoBillAccessibilityService, MainActivity::class.java).apply {
+                            addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or
+                                    Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+                            )
+                            putExtra(MainActivity.EXTRA_CATCHUP_MESSAGE, summary)
+                        }
+                    )
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private suspend fun runCatchupFlow(sources: List<String>, automatic: Boolean): String {
+        val app = applicationContext as? LightLedgerApp ?: return "找不到轻记应用上下文，未补漏"
+        val repo = app.repository
+        withContext(Dispatchers.IO) { repo.awaitReady() }
+        val parts = ArrayList<String>()
+        var totalInserted = 0
+        var totalParsed = 0
+        var totalDuplicate = 0
+        for (source in sources) {
+            if (stopRequested) break
+            val target = if (source == "wechat") WECHAT_TARGET else ALIPAY_TARGET
+            val label = target.label
+            val openStage = "正在打开${label}账单列表…"
+            _state.value = _state.value.copy(stage = openStage)
+            postScanNotification(openStage)
+            activeNavPkg = target.pkg
+            lastNavEventAt = SystemClock.uptimeMillis()
+            navRefusedForSafety = false
+            navSafetyReason = ""
+            if (!bringPkgToFront(target.pkg, false)) {
+                parts.add("$label：无法打开 App")
+                continue
+            }
+            awaitUiSettled(target.pkg, 320, 2200)
+            delay(450)
+            val notes = ArrayList<String>()
+            val opened = if (source == "wechat") openWechatBillListForCatchup(target.pkg, notes)
+            else openAlipayBillListForCatchup(target.pkg, notes)
+            if (stopRequested) break
+            if (!opened) {
+                val why = notes.firstOrNull() ?: "没有进入账单列表"
+                addAction("$label 补漏：$why")
+                parts.add("$label：${why.take(36)}")
+                continue
+            }
+            addAction("$label：已进入账单列表，只读识别屏幕流水（不点任何账单详情 / 支付按钮）")
+
+            val parsedAll = ArrayList<ParsedBill>()
+            var fallbackDate: LocalDate? = null
+            val maxPages = if (automatic) 1 else 3
+            var prevSig = ""
+            for (page in 0 until maxPages) {
+                if (stopRequested) break
+                val pageStage = "正在读取${label}账单列表（第 ${page + 1} 页）…"
+                _state.value = _state.value.copy(stage = pageStage)
+                postScanNotification(pageStage)
+                val sb = screenBounds()
+                val today = LocalDate.now()
+                var parsed: List<ParsedBill> = emptyList()
+                var pageSig = ""
+                for (attempt in 0..1) {
+                    if (stopRequested) break
+                    val nodes = captureBillScreenNodes(target.pkg, forceOcr = source == "wechat" || attempt == 1)
+                    if (nodes.isNullOrEmpty()) {
+                        delay(500)
+                        continue
+                    }
+                    pageSig = nodes.map { it.text }.joinToString("|").take(4000)
+                    val pageRes = ScreenBillExtractor.extractPage(nodes, sb.width(), sb.height(), fallbackDate, today)
+                    fallbackDate = pageRes.lastDate ?: fallbackDate
+                    parsed = BillScreenParser.parseRows(
+                        pageRes.rows, System.currentTimeMillis(), ZoneId.systemDefault(), source,
+                    )
+                    if (parsed.isNotEmpty()) break
+                    delay(450)
+                }
+                if (page > 0 && pageSig.isNotEmpty() && pageSig == prevSig) {
+                    addAction("$label：页面已到底（内容没有变化）")
+                    break
+                }
+                if (pageSig.isNotEmpty()) prevSig = pageSig
+                parsedAll.addAll(parsed)
+                addAction("$label 第 ${page + 1} 页：识别到 ${parsed.size} 笔候选流水")
+                if (page >= maxPages - 1) break
+                if (!scrollBillListOnce(target.pkg, source == "wechat")) {
+                    addAction("$label：无法继续向下滚动，结束本页")
+                    break
+                }
+                delay(600)
+                awaitUiSettled(target.pkg, 200, 900)
+            }
+            if (parsedAll.isEmpty()) {
+                parts.add("$label：没有读到可用流水")
+                continue
+            }
+            val applied = withContext(Dispatchers.IO) {
+                repo.awaitReady()
+                val plan = CatchupPlanner.plan(
+                    parsed = parsedAll,
+                    existing = repo.records.value,
+                    sourceKey = source,
+                    now = System.currentTimeMillis(),
+                    categoryIdFor = { m, n, t -> repo.categoryForAuto(m, n, t)?.id ?: -1L },
+                )
+                val added = if (plan.newRecords.isNotEmpty()) repo.addRecordsBulk(plan.newRecords) else (0 to 0)
+                Triple(plan, added.first, added.second)
+            }
+            val plan = applied.first
+            val inserted = applied.second
+            val moreSkipped = applied.third
+            totalParsed += plan.parsedCount
+            totalDuplicate += plan.duplicateCount + moreSkipped
+            totalInserted += inserted
+            addAction("$label 补漏结果：补记 $inserted 笔，跳过已有 ${plan.duplicateCount + moreSkipped} 笔")
+            parts.add("$label：补记 $inserted 笔，跳过已有 ${plan.duplicateCount + moreSkipped} 笔")
+        }
+        activeNavPkg = ""
+        if (stopRequested) {
+            return "已手动停止补漏（本次已补记 $totalInserted 笔）"
+        }
+        val head = if (totalInserted > 0) {
+            "无障碍补漏完成：共补记 $totalInserted 笔，跳过已有 $totalDuplicate 笔。"
+        } else {
+            "无障碍补漏完成：本次没有新增（跳过已有 $totalDuplicate 笔，识别候选 $totalParsed 笔）。"
+        }
+        return if (parts.isEmpty()) head else head + parts.joinToString("；", prefix = "（", postfix = "）")
+    }
+
+    /** 读取账单列表一屏：微信走本机离线 OCR；支付宝优先无障碍节点文本，失败 / 无金额锚点时也退回 OCR */
+    private suspend fun captureBillScreenNodes(pkg: String, forceOcr: Boolean): List<ScreenTextNode>? {
+        if (!forceOcr) {
+            val a11y = collectScreenNodesMulti(pkg)
+            if (a11y.any { ScreenBillExtractor.isAmountText(it.text) }) return a11y
+        }
+        val lines = visualSnapshotWait(pkg, 3200) ?: return null
+        return lines.map { l ->
+            ScreenTextNode(
+                text = PayPageParser.normalize(l.text),
+                left = l.rect.left, top = l.rect.top, right = l.rect.right, bottom = l.rect.bottom,
+            )
+        }.filter { it.text.isNotEmpty() }
+    }
+
+    /** 读取可见无障碍节点的文字与屏幕坐标（只用于账单列表页；不读密码 / 输入框内容） */
+    private fun collectScreenNodesMulti(pkg: String): List<ScreenTextNode> {
+        val out = ArrayList<ScreenTextNode>()
+        val seen = HashSet<String>()
+        val roots = safeRoots(pkg)
+        for (root in roots) {
+            val queue = ArrayDeque<Pair<AccessibilityNodeInfo, Int>>()
+            queue.add(root to 0)
+            var visited = 0
+            while (queue.isNotEmpty() && visited < 1200) {
+                val (n, depth) = queue.removeFirst()
+                visited++
+                try {
+                    if (n.isVisibleToUser && !n.isPassword) {
+                        val raw = n.text?.toString()?.takeIf { it.isNotBlank() }
+                            ?: n.contentDescription?.toString()?.takeIf { it.isNotBlank() }
+                        val t = raw?.let { PayPageParser.normalize(it) }.orEmpty()
+                        if (t.isNotEmpty() && t.length <= 120) {
+                            val r = Rect()
+                            n.getBoundsInScreen(r)
+                            if (r.width() > 0 && r.height() > 0) {
+                                val key = "$t@${r.left},${r.top},${r.right},${r.bottom}"
+                                if (seen.add(key)) out.add(ScreenTextNode(t, r.left, r.top, r.right, r.bottom))
+                            }
+                        }
+                    }
+                    if (depth < 40) {
+                        for (i in 0 until n.childCount) {
+                            val c = try { n.getChild(i) } catch (_: Throwable) { null }
+                            if (c != null) queue.add(c to depth + 1)
+                        }
+                    }
+                } catch (_: Throwable) {
+                }
+            }
+        }
+        return out
+    }
+
+    private suspend fun scrollBillListOnce(pkg: String, preferOcr: Boolean): Boolean {
+        if (!isPkgForeground(pkg)) return false
+        if (!preferOcr) {
+            val roots = safeRoots(pkg)
+            if (roots.isNotEmpty() && tryScrollForward(pkg, roots)) return true
+        }
+        val sb = screenBounds()
+        val ok = swipeVerticalAndWait(
+            sb.exactCenterX(),
+            sb.top + sb.height() * 0.72f,
+            sb.top + sb.height() * 0.34f,
+            360,
+        )
+        if (ok) delay(280)
+        return ok
+    }
+
+    /** 微信：OCR 视觉路径回到首页 → 我 → 服务 → 钱包 → 账单，停在账单列表（不点右上角更多 / 下载账单） */
+    private suspend fun openWechatBillListForCatchup(pkg: String, notes: ArrayList<String>): Boolean {
+        if (!ensureWechatHomeVisual(pkg, notes)) {
+            notes.add("微信没有回到首页，已停止（没有点聊天内容）")
+            return false
+        }
+        suspend fun stage(s: String) {
+            _state.value = _state.value.copy(stage = s)
+            postScanNotification(s)
+        }
+        stage("OCR：正在补漏 → 微信「我」…")
+        if (!visualTapLabel(
+                pkg, "我", expectAnchors = listOf("服务", "朋友圈", "收藏"), waitMs = 4200,
+                region = { r, _, h -> r.centerY() >= h * 0.84f }, minAnchorMatches = 2,
+            )
+        ) {
+            notes.add("OCR 没点动微信底部「我」")
+            return false
+        }
+        stage("OCR：正在补漏 → 微信「服务」…")
+        if (!visualTapLabel(
+                pkg, "服务", expectAnchors = listOf("钱包", "收付款"), waitMs = 4200,
+                requireAnchors = listOf("服务"), region = { r, _, h -> r.centerY().toFloat() in (h * 0.10f)..(h * 0.80f) },
+                minAnchorMatches = 1,
+            )
+        ) {
+            notes.add("OCR 没点动「服务」")
+            return false
+        }
+        stage("OCR：正在补漏 → 微信「钱包」…")
+        if (!visualTapLabel(
+                pkg, "钱包", expectAnchors = listOf("零钱", "零钱通", "银行卡"), waitMs = 4200,
+                requireAnchors = listOf("钱包"), region = { r, _, h -> r.centerY().toFloat() in (h * 0.10f)..(h * 0.80f) },
+                minAnchorMatches = 2,
+            )
+        ) {
+            notes.add("OCR 没点动「钱包」")
+            return false
+        }
+        stage("OCR：正在补漏 → 微信「账单」…")
+        if (!visualTapLabel(
+                pkg, "账单", expectAnchors = listOf("全部账单", "筛选", "统计", "搜索"), waitMs = 4200,
+                requireAnchors = listOf("钱包", "零钱", "零钱通"), minAnchorMatches = 1,
+            )
+        ) {
+            notes.add("OCR 没点动「账单」")
+            return false
+        }
+        if (!visualWaitAnchors(pkg, listOf("筛选", "统计", "全部账单", "搜索"), 3600, minMatches = 1)) {
+            notes.add("账单列表加载超时")
+            return false
+        }
+        return true
+    }
+
+    /** 支付宝：优先无障碍树 我的 → 账单，树不可读 / 点不动时退回 OCR 视觉点击，停在账单列表（不点更多） */
+    private suspend fun openAlipayBillListForCatchup(pkg: String, notes: ArrayList<String>): Boolean {
+        suspend fun stage(s: String) {
+            _state.value = _state.value.copy(stage = s)
+            postScanNotification(s)
+        }
+        var onMe = false
+        for (round in 0..2) {
+            if (stopRequested) return false
+            stage("正在补漏 → 支付宝「我的」…")
+            onMe = clickNavVerified(
+                pkg, "我的", labels = listOf("我的"), isTab = true,
+                expectAnchors = listOf("账单", "总资产", "余额"), waitMs = 3200, attempts = 5,
+            )
+            if (!onMe) {
+                onMe = visualTapLabel(
+                    pkg, "我的", expectAnchors = listOf("账单", "总资产", "余额"), waitMs = 3600,
+                    region = { r, _, h -> r.centerY() >= h * 0.84f }, minAnchorMatches = 1, attempts = 2,
+                )
+            }
+            if (onMe) break
+            if (round < 2) {
+                // 可能还停在支付宝的某个子页面：只按系统返回键退回上一级（遇到输入 / 验证码页会在循环开头被拦截）
+                val texts = collectWindowTexts(safeRoots(pkg))
+                if (NavSafety.hasCredentialWords(texts) || treeHasEditable(safeRoots(pkg))) {
+                    notes.add("当前是身份验证 / 输入页面，已停止")
+                    return false
+                }
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                delay(650)
+                awaitUiSettled(pkg, 250, 1000)
+            }
+        }
+        if (!onMe) {
+            notes.add("没点到支付宝底部「我的」")
+            return false
+        }
+        if (stopRequested) return false
+        stage("正在补漏 → 支付宝「账单」…")
+        var billOk = clickNavVerified(
+            pkg, "账单", labels = listOf("账单"),
+            expectAnchors = ALIPAY_BILL_HUB_ANCHORS, waitMs = 3600, attempts = 8, allowScroll = true,
+        )
+        if (!billOk) {
+            if (visualWaitAnchors(pkg, ALIPAY_BILL_HUB_ANCHORS, 2200, 1)) {
+                billOk = true
+            } else {
+                billOk = visualTapLabel(
+                    pkg, "账单", expectAnchors = ALIPAY_BILL_HUB_ANCHORS, waitMs = 3800,
+                    region = { r, _, h -> r.centerY().toFloat() in (h * 0.12f)..(h * 0.86f) },
+                    minAnchorMatches = 1, attempts = 2,
+                )
+            }
+        }
+        if (!billOk) {
+            notes.add("没点到支付宝「账单」列表")
+            return false
+        }
+        if (!visualWaitAnchors(pkg, ALIPAY_BILL_HUB_ANCHORS, 3200, 1) &&
+            !waitForAnchors(pkg, ALIPAY_BILL_HUB_ANCHORS, 1600)
+        ) {
+            notes.add("支付宝账单列表加载超时")
+            return false
+        }
+        return true
     }
 
     // ------------------------------------------------ v1.16 微信可视化导航（本机离线 OCR，不保存/上传截图）

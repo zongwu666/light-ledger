@@ -8,6 +8,8 @@
     <!-- v1.10 检测更新：仅用于访问 GitHub 更新源与下载新版 APK，不上传任何账本数据 -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- v1.35：连接电脑 USB 时保持屏幕常亮（仅持有亮屏锁，不修改系统息屏设置；拔线立即释放） -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- 防悬浮窗遮挡 / 点按劫持：开启防截屏保护时用 Window.setHideOverlayWindows 挡住盖在轻记上面的悬浮窗 -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- v1.22：常驻扫描 Download / Documents 及常见子目录里新出现的账单文件（csv/xlsx/zip，只按文件名/大小匹配，≤15MB），
@@ -90,6 +92,15 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="com.zhaoyao.lightledger.action.DISMISS_PAY_PROMPT" />
+            </intent-filter>
+        </receiver>
+
+        <receiver
+            android:name=".service.UsbStayAwakeReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.ACTION_POWER_CONNECTED" />
+                <action android:name="android.intent.action.ACTION_POWER_DISCONNECTED" />
             </intent-filter>
         </receiver>
 

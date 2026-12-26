@@ -12,8 +12,8 @@ android {
     applicationId = "com.zhaoyao.lightledger"
     minSdk = 26
     targetSdk = 37
-    versionCode = 35
-    versionName = "1.34"
+    versionCode = 36
+    versionName = "1.35"
     // 只打包手机常见的 arm64-v8a（本机 K70E 及绝大多数在用 Android 手机），APK 体积可缩小一半左右，更新下载更快
     ndk {
       abiFilters += listOf("arm64-v8a")
@@ -89,6 +89,8 @@ dependencies {
   // Local tests: jUnit, coroutines, Android runner
   testImplementation(libs.junit)
   testImplementation(libs.kotlinx.coroutines.test)
+  // v1.35：本地单元测试需要真实 org.json 实现来验证 releases.json 解析（Android 自带的是空桩）
+  testImplementation("org.json:json:20240303")
 
   // Instrumented tests: jUnit rules and runners
   androidTestImplementation(libs.androidx.test.core)

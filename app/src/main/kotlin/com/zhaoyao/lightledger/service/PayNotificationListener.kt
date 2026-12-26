@@ -40,6 +40,8 @@ class PayNotificationListener : NotificationListenerService() {
         markConnected(true)
         // v1.32：系统重新绑定监听（例如刚开权限 / 清理后台后恢复）时，补处理最近 2 分钟内仍挂在通知栏里的支付通知
         runCatching { reconcileActiveNotifications() }
+        // v1.35：监听恢复说明后台可能刚断过，通知无障碍服务在空闲时自动补漏一次最近账单
+        runCatching { AutoBillAccessibilityService.notifyListenerRestored(applicationContext) }
     }
 
     override fun onListenerDisconnected() {
@@ -114,7 +116,19 @@ class PayNotificationListener : NotificationListenerService() {
         ).map { it.trim() }.filter { it.isNotEmpty() }.maxByOrNull { it.length }.orEmpty()
 
         // v1.30：纯逻辑解析器同时支持「付款成功」与「转账成功」通知，并排除别人转给你的通知
-        val parsed = PayNoticeParser.parse(pkg, title, text, debuggable) ?: return
+        val parsed = PayNoticeParser.parse(pkg, title, text, debuggable)
+        if (parsed == null) {
+            // v1.35：支付类通知没解析成功（新文案 / 金额被截断等）时记下漏单提示，
+            // 让无障碍补漏稍后去最近账单列表把这一笔补回来
+            val hintText = "$title $text"
+            if (looksLikeUnparsedPayNotice(hintText)) {
+                prefs.edit()
+                    .putLong(KEY_CATCHUP_HINT_AT, System.currentTimeMillis())
+                    .putString(KEY_CATCHUP_HINT_REASON, "检测到一条未自动解析的支付类通知，将自动补漏最近账单")
+                    .apply()
+            }
+            return
+        }
 
         // v1.32：同一条通知可能因为更新 / 重连补偿被多次回调，按「包名 + 通知 id + tag + postTime」去重
         val seenKey = "${sbn.packageName}|${sbn.id}|${sbn.tag.orEmpty()}|${sbn.postTime}"
@@ -176,6 +190,14 @@ class PayNotificationListener : NotificationListenerService() {
         }, "ll-notify-record").start()
     }
 
+    private fun looksLikeUnparsedPayNotice(text: String): Boolean {
+        val hints = listOf(
+            "支付成功", "付款成功", "交易成功", "已支付", "扣款", "你有一笔", "支出", "消费了", "转账",
+            "付款", "收款到账", "支出提醒", "交易提醒",
+        )
+        return hints.any { text.contains(it) }
+    }
+
     /** 记录已处理的 sbn 标识（最多保留最近 80 条）；返回 true 表示第一次见 */
     private fun rememberSeenKey(prefs: SharedPreferences, key: String): Boolean {
         val prev = prefs.getStringSet(KEY_SEEN, emptySet()) ?: emptySet()
@@ -194,6 +216,8 @@ class PayNotificationListener : NotificationListenerService() {
     companion object {
         private const val KEY_SEEN = "notify_seen_keys_v132"
         private const val KEY_REBIND_LAST = "listener_rebind_last_at"
+        const val KEY_CATCHUP_HINT_AT = "catchup_hint_at"
+        const val KEY_CATCHUP_HINT_REASON = "catchup_hint_reason"
 
         @Volatile
         var connected: Boolean = false
@@ -233,6 +257,22 @@ class PayNotificationListener : NotificationListenerService() {
                 prefs.edit().putLong(KEY_REBIND_LAST, now).apply()
                 requestRebind(ComponentName(app, PayNotificationListener::class.java))
             } catch (_: Throwable) {
+            }
+        }
+
+        /** v1.35：不理会厂商策略，立即向系统请求重绑轻记自己的通知监听（仅用户点「重新连接」或调试排查时调用） */
+        fun requestRebindNow(context: Context): Boolean {
+            if (connected) return true
+            val app = context.applicationContext
+            if (!isListenerEnabled(app)) return false
+            return try {
+                val cn = ComponentName(app, PayNotificationListener::class.java)
+                requestRebind(cn)
+                app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+                    .edit().putLong(KEY_REBIND_LAST, System.currentTimeMillis()).apply()
+                true
+            } catch (_: Throwable) {
+                false
             }
         }
 

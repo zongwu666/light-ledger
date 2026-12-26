@@ -1,0 +1,244 @@
+package com.zhaoyao.lightledger.util
+
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+/** 屏幕上读到的一个文字节点（无障碍节点或本机 OCR 行），坐标为屏幕像素，纯数据方便单测 */
+data class ScreenTextNode(
+    val text: String,
+    val left: Int,
+    val top: Int,
+    val right: Int,
+    val bottom: Int,
+) {
+    val centerY: Int get() = (top + bottom) / 2
+    val centerX: Int get() = (left + right) / 2
+    val height: Int get() = (bottom - top).coerceAtLeast(1)
+    val width: Int get() = (right - left).coerceAtLeast(1)
+}
+
+/** 一屏账单列表提取结果：rows 可直接交给 BillScreenParser.parseRows；lastDate 供下一页做日期兜底 */
+data class ScreenBillPage(
+    val rows: List<List<String>>,
+    val lastDate: LocalDate?,
+    val headerCount: Int = 0,
+)
+
+/**
+ * v1.35：从微信 / 支付宝「账单」列表屏幕（无障碍节点或本机 OCR）里提取一行行流水文字。
+ *
+ * 思路：
+ *  - 列表每行右侧有一个带两位小数的金额；以金额为锚点，把同一行附近的商户 / 说明 / 时间归到一行；
+ *  - 识别「12月22日 周二 / 今天 / 昨天」等日期分组标题，补到只显示「17:16」的行上，避免把 12-22 的账记成今天；
+ *  - 汇总区、筛选栏、按钮等不会产生金额锚点或被过滤，不会当成流水。
+ */
+object ScreenBillExtractor {
+
+    private val DATE_HEADER = Regex(
+        "^(今天|昨天|\\d{4}年\\d{1,2}月\\d{1,2}日|\\d{1,2}月\\d{1,2}日)(?:\\s*(?:周|星期)[一二三四五六日天])?$"
+    )
+    private val BARE_TIME = Regex("^(\\d{1,2})[:：](\\d{2})$")
+    private val HAS_DATE_CONTEXT = Regex(
+        "(今天|昨天|\\d{4}年\\d{1,2}月\\d{1,2}日|\\d{1,2}月\\d{1,2}日|\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[-/.]\\d{1,2})"
+    )
+    private val PURE_NUMBER = Regex("^\\d[\\d,]*\\.\\d{2}$")
+    private val SIGN_ONLY = Regex("^[+\\-−＋－]?[¥￥]?$")
+
+    private val IGNORE_TEXTS = setOf(
+        "账单", "全部账单", "筛选", "搜索", "统计", "常见问题", "导出账单", "收支分析", "账单分类",
+        "全部交易", "全部", "支出", "收入", "合计", "总计", "当前状态", "交易状态", "更多", "完成",
+        "交易提醒", "账单详情", "常见问题解答",
+    )
+
+    /** OCR / 无障碍节点 → 一屏行文本；不会产生任何副作用 */
+    fun extractPage(
+        rawNodes: List<ScreenTextNode>,
+        screenW: Int,
+        screenH: Int,
+        fallbackDate: LocalDate?,
+        today: LocalDate,
+    ): ScreenBillPage {
+        if (screenW <= 0 || screenH <= 0) return ScreenBillPage(emptyList(), fallbackDate)
+        val nodes = mergeAmountFragments(rawNodes.mapNotNull { normalizeNode(it, screenW, screenH) })
+        if (nodes.isEmpty()) return ScreenBillPage(emptyList(), fallbackDate)
+
+        // 先找日期分组标题；记录 y 坐标，供每个金额行匹配「上方最近的日期标题」
+        val headers = ArrayList<Triple<Int, LocalDate, String>>()
+        for (n in nodes) {
+            val m = DATE_HEADER.matchEntire(n.text) ?: continue
+            val date = parseHeaderDate(m.groupValues[1], today) ?: continue
+            headers.add(Triple(n.centerY, date, m.groupValues[1]))
+        }
+        headers.sortBy { it.first }
+
+        // 金额锚点：优先带符号/货币符号；没有则退回两位小数裸金额
+        val amountNodes = nodes.filter { isAmountText(it.text) }
+            .sortedBy { it.centerY }
+        if (amountNodes.isEmpty()) {
+            return ScreenBillPage(emptyList(), headers.lastOrNull()?.second ?: fallbackDate, headers.size)
+        }
+
+        val amountSet = amountNodes.toSet()
+        val headerSet = nodes.filter { DATE_HEADER.matches(it.text) }.toSet()
+        val bandHalf = (screenH * 0.045f).toInt().coerceIn(84, 150)
+
+        // 每个非金额、非标题文字归到最近的一个金额行（距离必须在同一行范围内且唯一）
+        val byAmount = LinkedHashMap<ScreenTextNode, MutableList<ScreenTextNode>>()
+        for (a in amountNodes) byAmount[a] = ArrayList()
+        for (n in nodes) {
+            if (n in amountSet || n in headerSet) continue
+            var best: ScreenTextNode? = null
+            var bestDist = Int.MAX_VALUE
+            for (a in amountNodes) {
+                val d = kotlin.math.abs(n.centerY - a.centerY)
+                if (d <= bandHalf && d < bestDist) {
+                    best = a
+                    bestDist = d
+                }
+            }
+            if (best != null) byAmount[best]?.add(n)
+        }
+
+        var lastHeaderDate: LocalDate? = fallbackDate
+        val rows = ArrayList<List<String>>()
+        var lastResolvedDate = headers.lastOrNull()?.second ?: fallbackDate
+        for (a in amountNodes) {
+            val header = headers.lastOrNull { it.first < a.centerY - 8 }
+            val rowDate = header?.second ?: lastHeaderDate ?: fallbackDate
+            val dateLabelText = when {
+                header != null -> header.third
+                fallbackDate != null -> formatFullDate(fallbackDate)
+                else -> "今天"
+            }
+            val members = byAmount[a].orEmpty()
+                .sortedWith(compareBy<ScreenTextNode> { it.top }.thenBy { it.left })
+            val texts = ArrayList<String>()
+            var timeInjected = false
+            var hasAnyTimeNode = false
+            for (m in members) {
+                val t = m.text
+                if (t in IGNORE_TEXTS) continue
+                val looksTime = BillScreenParser.parseTimeLabel(t, timeNowFor(today), java.time.ZoneId.systemDefault()) != null ||
+                    BARE_TIME.matches(t) || t.startsWith("今天") || t.startsWith("昨天")
+                if (looksTime) {
+                    hasAnyTimeNode = true
+                    val enriched = enrichTimeLabel(t, dateLabelText)
+                    if (!timeInjected) {
+                        texts.add(enriched)
+                        timeInjected = true
+                    }
+                    continue
+                }
+                // 行内的重复文字（OCR 偶发把同一文字切两行）保留一次
+                if (texts.none { it == t }) texts.add(t)
+            }
+            // 没有识别到时间时，用分组日期补一个时间标签（12:00），避免落到「现在」
+            if (!hasAnyTimeNode) {
+                texts.add("$dateLabelText 12:00")
+            }
+            if (texts.isEmpty()) continue
+            texts.add(a.text.trim())
+            rows.add(texts)
+            // 列表从新到旧排列：下一页的日期兜底应跟随当前最后一行的日期，不能取 max（否则跨天时下一页会用错日期）
+            if (rowDate != null) lastResolvedDate = rowDate
+        }
+        return ScreenBillPage(rows, lastResolvedDate, headers.size)
+    }
+
+    private fun normalizeNode(n: ScreenTextNode, screenW: Int, screenH: Int): ScreenTextNode? {
+        val t = n.text
+            .replace('\u00A0', ' ')
+            .replace('\u3000', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        if (t.isEmpty()) return null
+        if (t.length > 120) return null
+        val top = n.top.coerceIn(0, screenH)
+        val bottom = n.bottom.coerceIn(0, screenH)
+        if (bottom - top <= 0) return null
+        val cy = (top + bottom) / 2
+        // 只读账单列表内容区，排除状态栏 / 顶部导航 / 底部 Tab
+        if (cy < screenH * 0.11f || cy > screenH * 0.91f) return null
+        val left = n.left.coerceIn(0, screenW)
+        val right = n.right.coerceIn(left + 1, screenW)
+        if (right - left < 2) return null
+        return ScreenTextNode(t, left, top, right, bottom)
+    }
+
+    /** OCR 有时把「-¥」与「9.00」切成两个相邻节点：合并成金额文本 */
+    private fun mergeAmountFragments(nodes: List<ScreenTextNode>): List<ScreenTextNode> {
+        if (nodes.size < 2) return nodes
+        val removed = HashSet<ScreenTextNode>()
+        val added = ArrayList<ScreenTextNode>()
+        for (sign in nodes) {
+            if (sign in removed) continue
+            if (!SIGN_ONLY.matches(sign.text)) continue
+            if (sign.text.isEmpty()) continue
+            // 没有数字部分的不合并（单独的 '-' / '¥' 不是金额）；只合并紧邻右侧的两位小数数字
+            val num = nodes.filter { it !== sign && it !in removed && PURE_NUMBER.matches(it.text) }
+                .filter { kotlin.math.abs(it.centerY - sign.centerY) <= sign.height / 2 + 12 }
+                .filter { it.left >= sign.right - 8 && it.left - sign.right <= 120 }
+                .minByOrNull { it.left - sign.right }
+                ?: continue
+            removed.add(sign)
+            removed.add(num)
+            added.add(
+                ScreenTextNode(
+                    text = sign.text + num.text,
+                    left = minOf(sign.left, num.left),
+                    top = minOf(sign.top, num.top),
+                    right = maxOf(sign.right, num.right),
+                    bottom = maxOf(sign.bottom, num.bottom),
+                )
+            )
+        }
+        if (removed.isEmpty()) return nodes
+        return nodes.filter { it !in removed } + added
+    }
+
+    fun isAmountText(text: String): Boolean {
+        val t = text.trim()
+        if (t.length < 4 || t.length > 16) return false
+        return BillScreenParser.parseAmountText(t) != null
+    }
+
+    private fun enrichTimeLabel(timeText: String, dateLabelText: String): String {
+        val t = timeText.trim()
+        if (t.isEmpty()) return dateLabelText
+        if (HAS_DATE_CONTEXT.containsMatchIn(t)) return t
+        // "今天 17:16" / "昨天 17:16" 自身已带日期语义
+        if (t.startsWith("今天") || t.startsWith("昨天")) return t
+        if (BARE_TIME.matches(t) && dateLabelText != "今天") {
+            return "$dateLabelText $t"
+        }
+        return t
+    }
+
+    fun parseHeaderDate(token: String, today: LocalDate): LocalDate? {
+        return try {
+            when {
+                token == "今天" -> today
+                token == "昨天" -> today.minusDays(1)
+                token.contains("年") -> {
+                    val m = Regex("^(\\d{4})年(\\d{1,2})月(\\d{1,2})日$").matchEntire(token) ?: return null
+                    LocalDate.of(m.groupValues[1].toInt(), m.groupValues[2].toInt(), m.groupValues[3].toInt())
+                }
+                else -> {
+                    val m = Regex("^(\\d{1,2})月(\\d{1,2})日$").matchEntire(token) ?: return null
+                    var d = LocalDate.of(today.year, m.groupValues[1].toInt(), m.groupValues[2].toInt())
+                    if (d.isAfter(today.plusDays(1))) d = d.minusYears(1)
+                    d
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    private fun formatFullDate(d: LocalDate): String = d.format(DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.US))
+
+    /** 只用于判断某个文字是否像时间；不参与最终时间归属 */
+    private fun timeNowFor(today: LocalDate): Long =
+        today.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() + 12 * 3600_000L
+}

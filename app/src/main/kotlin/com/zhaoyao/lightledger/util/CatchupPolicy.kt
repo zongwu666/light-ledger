@@ -1,0 +1,39 @@
+package com.zhaoyao.lightledger.util
+
+/**
+ * v1.35：无障碍补漏策略的纯逻辑部分。
+ * - 自动补漏触发时机：打开轻记 / 通知监听恢复时，30 分钟内最多自动补一次；
+ *   如果刚有「支付类通知没解析成功」的漏单提示，可 2 分钟后提前补一次。
+ * - 微信支付页 OCR 重试时机：页面还在加载 / 文字很少 / 含有支付关键词但尚未解析成功时多试几次，
+ *   普通聊天列表等有大量无关文字的页面不反复 OCR（隐私 + 省电）。
+ */
+object CatchupPolicy {
+    const val AUTO_INTERVAL_MS = 30 * 60_000L
+    const val HINT_INTERVAL_MS = 2 * 60_000L
+
+    fun shouldAutoRun(now: Long, lastAutoAt: Long, hintAt: Long, intervalMs: Long = AUTO_INTERVAL_MS): Boolean {
+        if (lastAutoAt <= 0L) return true
+        // 用户手动改过系统时间导致 lastAutoAt 在未来：不要被卡死到「未来时间」才允许自动补漏
+        if (now < lastAutoAt) return true
+        val elapsed = now - lastAutoAt
+        if (elapsed >= intervalMs) return true
+        // 未解析支付通知的提示出现在上次自动补漏之后，并已过去 2 分钟：提前补一次
+        return hintAt > lastAutoAt && now >= hintAt && (now - hintAt) >= HINT_INTERVAL_MS
+    }
+
+    fun shouldRetryPayOcr(attempt: Int, container: Boolean, textCount: Int, sawPayHint: Boolean): Boolean {
+        if (attempt >= 4) return false
+        if (sawPayHint) return true
+        if (textCount == 0) return container
+        return container && textCount <= 4
+    }
+
+    /** 只看「支付/转账已经完成」的结果页关键词；聊天列表里的「微信支付」服务号不会命中，避免反复 OCR */
+    fun looksPayRelated(texts: List<String>): Boolean {
+        val hints = listOf(
+            "支付成功", "付款成功", "交易成功", "支付完成", "已支付", "已转账", "转账成功", "转账完成",
+            "对方已收款", "查看账单详情", "微信支付凭证", "支付凭证", "收款方", "转账给", "转账金额",
+        )
+        return texts.any { t -> hints.any { t.contains(it) } }
+    }
+}

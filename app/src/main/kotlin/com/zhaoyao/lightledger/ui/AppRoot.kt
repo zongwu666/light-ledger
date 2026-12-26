@@ -25,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -39,6 +40,7 @@ import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.DateRange
@@ -74,6 +76,8 @@ import com.zhaoyao.lightledger.data.RemoteRelease
 import com.zhaoyao.lightledger.data.TYPE_EXPENSE
 import com.zhaoyao.lightledger.data.TxRecord
 import com.zhaoyao.lightledger.data.UpdateClient
+import com.zhaoyao.lightledger.service.AutoBillAccessibilityService
+import com.zhaoyao.lightledger.util.A11ySetup
 import com.zhaoyao.lightledger.util.centsToYuan
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -121,12 +125,19 @@ fun AppRoot(
     var startupLocalEntry by remember { mutableStateOf<ChangelogEntry?>(null) }
     var startupLocalFrom by remember { mutableStateOf<String?>(null) }
     var startupRemote by remember { mutableStateOf<RemoteRelease?>(null) }
+    var showA11yRestore by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val seen = updatePrefs.getInt("seen_version_code", 0)
         if (installedCode > 0 && installedCode > seen) {
             delay(380)
             startupLocalFrom = if (seen > 0) Changelog.forCode(seen)?.versionName else null
             startupLocalEntry = Changelog.currentFor(installedCode)
+            // v1.35：部分小米/澎湃系统在覆盖升级后会自动关闭第三方无障碍；如果用户之前开过，更新后提醒重新开启
+            if (updatePrefs.getBoolean("a11y_ever_on", false) &&
+                !AutoBillAccessibilityService.isServiceEnabled(appContext)
+            ) {
+                showA11yRestore = true
+            }
         }
         delay(500)
         // 自动检查失败时保持安静（离线 / 网络受限时不影响使用），手动检测会给出明确提示
@@ -410,5 +421,27 @@ fun AppRoot(
                 },
             )
         }
+    }
+
+    // v1.35：更新后若发现系统把轻记无障碍关了，一键引导重新开启（避免付款识别一直没反应）
+    if (startupLocalEntry == null && startupRemote == null && showA11yRestore) {
+        AlertDialog(
+            onDismissRequest = { showA11yRestore = false },
+            title = { Text(tr("更新后需要重新开启无障碍")) },
+            text = {
+                Text(
+                    tr("部分小米 / 澎湃系统会在更新轻记后自动关闭轻记的无障碍服务，导致付款、转账自动记账和自动补漏暂时失效。请点「一键开启」，在系统页面找到「轻记 · 下载并导入账单」并打开开关（澎湃 OS 通常在页面底部「已下载的应用」里）。"),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showA11yRestore = false
+                    A11ySetup.openAccessibilityDetails(appContext)
+                }) { Text(tr("一键开启")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showA11yRestore = false }) { Text(tr("稍后再说")) }
+            },
+        )
     }
 }

@@ -44,13 +44,17 @@ object PayPageParser {
     )
 
     // v1.30：加入「转账成功 / 已转账」等转账结果页文案（微信、支付宝转账成功页/详情页）
-    private val SUCCESS_STATE_WORDS = setOf("支付成功", "付款成功", "转账成功", "已转账", "转账完成")
+    // v1.35：补充「已支付 / 交易成功 / 支付完成」等常见结果页文案，并支持 OCR 把「支付 + 成功」拆成两行
+    private val SUCCESS_STATE_WORDS = setOf(
+        "支付成功", "付款成功", "转账成功", "已转账", "转账完成", "已支付", "交易成功", "支付完成",
+    )
     private val TRANSFER_SUCCESS_WORDS = setOf("转账成功", "已转账", "转账完成")
+    private val ALL_STATE_WORDS = SUCCESS_STATE_WORDS + setOf("交易完成", "已转出")
 
     private val DETAIL_STATES_ORDERED = listOf(
         "对方已收款", "对方已收钱", "已存入零钱", "免密支付成功", "自动扣款成功", "还款成功",
         "转账成功", "转账完成", "已转账",
-        "交易成功", "支付成功", "付款成功", "收款成功", "已收款", "已收钱", "交易完成", "支付完成",
+        "交易成功", "支付成功", "付款成功", "已支付", "收款成功", "已收款", "已收钱", "交易完成", "支付完成",
     )
     // 付款方视角：转账成功 / 已转账 / 对方已收款，一律算支出（不能因为含「已收款」误判成收入）
     private val TRANSFER_EXPENSE_STATES = setOf("转账成功", "已转账", "转账完成", "对方已收款", "对方已收钱")
@@ -119,7 +123,7 @@ object PayPageParser {
         "查看全部", "全部账单", "收起全部", "展开全部", "已收起", "轻记",
         "转账成功", "已转账", "转账完成", "对方已收款", "转账", "零钱", "零钱通", "银行卡", "余额", "余额宝",
         "花呗", "立即通知收款人", "通知对方已转账", "转账详情", "查看转账详情", "申请转账电子凭证",
-        "转账给", "收款", "付款",
+        "转账给", "收款", "付款", "微信支付", "支付宝", "支付宝支付", "云闪付", "已支付",
     )
 
     private val NOISE_CONTAINS = listOf(
@@ -135,7 +139,7 @@ object PayPageParser {
     private val TIME_LIKE = Regex("^\\d{1,2}[:：]\\d{2}([:：]\\d{2})?$")
     private val TIME_SECONDS = Regex("(\\d{1,2})[:：](\\d{2})[:：](\\d{2})")
     private val LONG_ID = Regex("^[A-Za-z0-9*_\\-]{10,}$")
-    private val INLINE_SUCCESS = Regex("^(?:支付成功|付款成功|转账成功|已转账|转账完成)\\s*[:：]?\\s*([+\\-]?)\\s*[¥￥]\\s*([0-9,]+(?:\\.\\d{1,2})?)(?:元)?$")
+    private val INLINE_SUCCESS = Regex("^(?:支付成功|付款成功|转账成功|已转账|转账完成|已支付|交易成功|支付完成)\\s*[:：]?\\s*([+\\-]?)\\s*[¥￥]\\s*([0-9,]+(?:\\.\\d{1,2})?)(?:元)?$")
     private val INLINE_TRANSFER_TO = Regex("^已?转账给\\s*\\S+?\\s*([+\\-]?)\\s*[¥￥]\\s*([0-9,]+(?:\\.\\d{1,2})?)")
     private val TRANSFER_TO_RE = Regex("^(?:已)?转账给\\s*(.+)$")
     private val TRANSFER_BY_RE = Regex("^向\\s*(.+?)\\s*转账(?:成功|完成)?$")
@@ -155,6 +159,32 @@ object PayPageParser {
         return s.replace(SPACES, " ").trim()
     }
 
+    /** v1.35：OCR 偶发把「支付」「成功」或「已」「支付」拆成前后两行，这里只在两个片段都短且能拼成已知状态词时合并 */
+    private fun mergeSplitStateTexts(texts: List<String>): List<String> {
+        if (texts.size < 2) return texts
+        val prefixes = setOf("支付", "付款", "转账", "交易", "已", "收款")
+        val suffixes = setOf("成功", "完成", "支付", "转账", "收款")
+        val out = ArrayList<String>(texts.size)
+        var i = 0
+        while (i < texts.size) {
+            val a = texts[i]
+            if (i + 1 < texts.size && a.length <= 2 && a in prefixes) {
+                val b = texts[i + 1]
+                if (b.length <= 2 && b in suffixes) {
+                    val joined = a + b
+                    if (joined in ALL_STATE_WORDS || joined == "已收款" || joined == "已收钱") {
+                        out.add(joined)
+                        i += 2
+                        continue
+                    }
+                }
+            }
+            out.add(a)
+            i++
+        }
+        return out
+    }
+
     fun parse(
         rawTexts: List<String>,
         sourceKey: String,
@@ -162,15 +192,27 @@ object PayPageParser {
         zone: ZoneId = ZoneId.systemDefault(),
         allowDetail: Boolean = true,
     ): Result? {
-        val texts = rawTexts.map { normalize(it) }.filter { it.isNotEmpty() }
+        val texts = mergeSplitStateTexts(rawTexts.map { normalize(it) }.filter { it.isNotEmpty() })
         if (texts.isEmpty()) return null
         // 1) 密码键盘 / 确认支付 / 付款码等流程页：绝不打扰
         if (texts.any { t -> BLOCK_WORDS.any { t.contains(it) } }) return null
         // 2) 先按「账单详情」解析（带真实支付时间）；失败再按「支付成功页」解析
         if (allowDetail) {
             parseDetail(texts, sourceKey, now, zone)?.let { return it }
+            // v1.35 修复：旧账单详情页（例如 3 天前的交易）即使带「交易成功」也不能降级成「支付成功页」按当前时间入账
+            if (hasStaleDetailTime(texts, now, zone)) return null
         }
         return parseSuccess(texts, sourceKey, now)
+    }
+
+    /** 页面上有可解析的支付时间，且时间在未来 5 分钟之后或早于 24 小时前 */
+    private fun hasStaleDetailTime(texts: List<String>, now: Long, zone: ZoneId): Boolean {
+        val timeMillis = firstValueAfter(texts, DETAIL_TIME_LABELS) { raw ->
+            if (isTimeLike(raw) || DATE_LIKE.containsMatchIn(raw)) parseTimeWithSeconds(raw, now, zone) else null
+        } ?: texts.firstNotNullOfOrNull { t ->
+            if (DATE_LIKE.containsMatchIn(t)) parseTimeWithSeconds(t, now, zone) else null
+        } ?: return false
+        return timeMillis > now + 5 * 60_000L || now - timeMillis > 24 * 3600_000L
     }
 
     // ------------------------------------------------------------------ 支付成功页
