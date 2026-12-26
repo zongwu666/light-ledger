@@ -26,6 +26,12 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
+- **v1.30 修复转账 / 付款漏记**：
+  - **转账成功页 / 详情页**：解析器新增「转账成功 / 已转账 / 转账完成 / 对方已收款」等状态词，支持「转账给某某 / 向某某转账」「转账时间 / 转账金额 / 转账对象」；付款方转账一律记支出，收款人作为商户、备注「转账」自动归到「人情」；「对方已收款」不再被误判成收入
+  - **微信 8.0.81+ 空无障碍树**：支付 / 转账成功页可能落在 `LauncherUI` 或空类名容器里，旧逻辑直接返回连 OCR 都不跑；现在主容器不读无障碍文字，只在窗口切换时用本机离线 OCR 看一眼屏幕，识别不到已完成的付款 / 转账就丢弃（图片只在内存处理、不保存不上传）
+  - **支付通知**：新增「转账成功 / 已转账 / 转账完成」等触发词并提取转账对象；排除「张三向你转账 / 转账给你 / 请收款 / 待确认收款」等转入或未完成提醒
+  - **兜底与重连**：常驻通知新增「识别当前页」按钮，自动识别没赶上时停在结果页点一下即可本机 OCR 补记；无障碍事件会节流请求通知监听重新绑定，减少后台被清理后收不到通知
+  - 覆盖安装保留全部已有数据；更新前仍自动备份账本
 - **v1.29 去重性能加固**：启动自动清理与大批量导入先按「同金额 + 同收支 + 2 分钟时间窗」过滤，再进入模糊匹配；交易单号正则预编译，多年账单不再拖慢启动。去重口径与 v1.28 完全一致
 - **v1.28 重复账单根治**：
   - 修复合并账单 / 重复导入产生的微信、支付宝同交易单号 `xxx` 与 `xxx#2` 漏判：按「平台 + 基础单号 + 金额 + 收支」判为同一笔，只保留原始单号行
@@ -95,13 +101,13 @@
 
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
-- v1.29 APK：[GitHub Release v1.29](https://github.com/zongwu666/light-ledger/releases/tag/v1.29)
+- v1.30 APK：[GitHub Release v1.30](https://github.com/zongwu666/light-ledger/releases/tag/v1.30)
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.29-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.29-调试版.apk`。
+1. 把 `轻记-v1.30-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.30-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
 4. 想让应用显示其他语言：**我的 → 外观与语言**，选择后立即生效，下次启动自动记住。
@@ -144,6 +150,12 @@
 - **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
 - **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
 - **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
+- **v1.30 transfer / payment auto-record fixes**:
+  - **Transfer success & detail pages**: the parser now recognises 转账成功 / 已转账 / 转账完成 / 对方已收款, `转账给某某` / `向某某转账`, 转账时间 / 转账金额 / 转账对象; outgoing transfers are always expenses with the recipient as merchant and note 转账 (category 人情); 对方已收款 is no longer misread as income
+  - **WeChat 8.0.81+ blank accessibility trees**: payment / transfer result pages may live in the generic `LauncherUI` or an empty class; the old code returned early and never ran OCR. Main containers now read no accessibility text at all and only take an on-device offline OCR look on window changes; anything that is not a completed payment / transfer is discarded (image stays in memory, never saved or uploaded)
+  - **Pay notifications**: adds transfer trigger words and extracts the recipient; excludes incoming or unfinished alerts such as 向你转账 / 转账给你 / 请收款 / 待确认收款
+  - **Fallback & rebind**: the ongoing notification adds a 「识别当前页」 action to run on-device OCR on the current WeChat / Alipay result page; accessibility events periodically request a notification-listener rebind if the system unbound it in the background
+  - Overwrite installs keep all existing data; the ledger is still backed up automatically before updates
 - **v1.29 dedupe performance hardening**: startup cleanup and large imports now pre-filter by amount + type + 2-minute time window before fuzzy matching, and the `#n` transaction-ID regex is precompiled, so multi-year histories no longer slow down launch. Same dedupe rules as v1.28
 - **v1.28 duplicate-bill root-cause fixes**:
   - Fixes leaked duplicates from merged/re-imported WeChat & Alipay bills where the second copy of the same transaction ID got a `#2` suffix (`xxx` vs `xxx#2`): payment bills are now deduped by platform + base transaction ID + amount + type, keeping the clean unnumbered row
@@ -211,13 +223,13 @@
 
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
-- v1.29 APK: [GitHub Release v1.29](https://github.com/zongwu666/light-ledger/releases/tag/v1.29)
+- v1.30 APK: [GitHub Release v1.30](https://github.com/zongwu666/light-ledger/releases/tag/v1.30)
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.29-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.29-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.30-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.30-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
 3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.
 

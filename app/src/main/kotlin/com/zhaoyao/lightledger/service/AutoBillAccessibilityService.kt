@@ -134,6 +134,13 @@ class AutoBillAccessibilityService : AccessibilityService() {
     private val uiHandler = Handler(Looper.getMainLooper())
     private var pendingParse: Runnable? = null
     private var pendingParsePkg: String? = null
+    // v1.30：微信 8.0.81+ 无障碍树被清空时，主容器/未知类不读无障碍文字，只用离线 OCR 看屏幕
+    private var pendingOcrOnly: Runnable? = null
+    private var pendingOcrOnlyPkg: String? = null
+    @Volatile
+    private var wechatOcrInFlight = false
+    @Volatile
+    private var lastListenerRebindAt = 0L
     private var overlayView: View? = null
     private var overlayHideRunnable: Runnable? = null
     private var lastShownPrefill: QuickAddPrefill? = null
@@ -186,6 +193,8 @@ class AutoBillAccessibilityService : AccessibilityService() {
         val enabled = getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("pay_watch_enabled", true)
         _payState.value = _payState.value.copy(enabled = enabled, listening = enabled)
         if (enabled) syncPayWatchNotification() else cancelPayWatchNotification()
+        // 覆盖安装 / 系统清理后台后，通知监听可能还没重新绑定；无障碍连上时顺手请求一次
+        runCatching { PayNotificationListener.requestRebindIfNeeded(this) }
         // 用户在等系统连接时点了「开始自动扫描」：连上后自动接着跑
         val queuedAt = pendingScanAt
         if (queuedAt != 0L && SystemClock.uptimeMillis() - queuedAt <= 60_000L) {
@@ -212,13 +221,33 @@ class AutoBillAccessibilityService : AccessibilityService() {
         }
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
         if (!prefs.getBoolean("pay_watch_enabled", true)) return
+        // v1.30：系统清理后台后通知监听可能没重新绑定；借着无障碍事件节流请求一次 rebind（只涉及轻记自己的通知监听）
+        if (!PayNotificationListener.connected) {
+            val nowUp = SystemClock.uptimeMillis()
+            if (nowUp - lastListenerRebindAt > 15_000L) {
+                lastListenerRebindAt = nowUp
+                runCatching { PayNotificationListener.requestRebindIfNeeded(this) }
+            }
+        }
         val pkg = ev.packageName?.toString() ?: return
         val cls = ev.className?.toString().orEmpty()
         when (pkg) {
             "com.tencent.mm" -> {
                 if (!prefs.getBoolean("pay_watch_wechat", true)) return
+                val qcls = cls.lowercase()
                 // 聊天 / 朋友圈 / 通讯录等页面：连文字都不读，直接返回（隐私最小化）
-                if (WECHAT_CHAT_CLASSES.any { cls.contains(it) }) return
+                if (WECHAT_CHAT_CLASSES.any { qcls.contains(it.lowercase()) }) return
+                // v1.30：微信 8.0.81+ 会把无障碍节点内容清空，支付成功页 / 转账成功页的类名
+                // 可能是通用容器 LauncherUI 或空类名。这里不读任何无障碍文字，只在窗口切换时
+                // 用本机离线 OCR 看一眼屏幕；识别不到「已完成的付款/转账」就丢弃，不保存、不上传。
+                if (WECHAT_CONTAINER_CLASSES.any { qcls.contains(it.lowercase()) } || cls.isBlank()) {
+                    if (ev.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+                    if (overlayView != null) return
+                    lastPayEventClass = cls
+                    recentPayEventTexts.clear()
+                    scheduleWechatOcrOnly(pkg)
+                    return
+                }
             }
             "com.eg.android.AlipayGphone" -> {
                 if (!prefs.getBoolean("pay_watch_alipay", true)) return
@@ -283,6 +312,10 @@ class AutoBillAccessibilityService : AccessibilityService() {
         pendingParse?.let { parseHandler.removeCallbacks(it) }
         pendingParse = null
         pendingParsePkg = null
+        pendingOcrOnly?.let { parseHandler.removeCallbacks(it) }
+        pendingOcrOnly = null
+        pendingOcrOnlyPkg = null
+        wechatOcrInFlight = false
         parseHandler.removeCallbacksAndMessages(null)
         uiHandler.removeCallbacksAndMessages(null)
         overlayHideRunnable = null
@@ -312,14 +345,18 @@ class AutoBillAccessibilityService : AccessibilityService() {
 
         // v1.7 付款后自动识别
         const val ACTION_PAUSE_PAY_WATCH = "com.zhaoyao.lightledger.action.PAUSE_PAY_WATCH"
+        const val ACTION_CAPTURE_PAY_NOW = "com.zhaoyao.lightledger.action.CAPTURE_PAY_NOW"
         const val PAY_WATCH_CHANNEL_ID = "pay_watch"
         const val PAY_WATCH_NOTIFICATION_ID = 7202
 
         /** 微信聊天 / 朋友圈 / 通讯录等页面类名：命中就连文字都不读（隐私最小化） */
         private val WECHAT_CHAT_CLASSES = listOf(
-            "LauncherUI", "ChattingUI", "SnsTimeLineUI", "ContactList", "Conversation", "Finder",
+            "ChattingUI", "SnsTimeLineUI", "ContactList", "Conversation", "Finder",
             "ContactInfoUI", "ChatroomContactUI",
         )
+
+        /** 微信主容器类名：不读取无障碍文字，只允许在窗口切换时做本机离线 OCR 兜底 */
+        private val WECHAT_CONTAINER_CLASSES = listOf("LauncherUI")
 
         @Volatile
         private var instance: AutoBillAccessibilityService? = null
@@ -348,6 +385,20 @@ class AutoBillAccessibilityService : AccessibilityService() {
         fun setPayWatchEnabled(context: Context, enabled: Boolean) {
             context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
                 .edit().putBoolean("pay_watch_enabled", enabled).apply()
+        }
+
+        /**
+         * v1.30：常驻通知上的「识别当前页」按钮。只在用户主动点击时识别当前前台页面
+         * （仅支持微信 / 支付宝），用本机离线 OCR 读当前屏幕并走同一套解析 / 自动入账流程。
+         */
+        fun captureCurrentPageNow(context: Context) {
+            val svc = instance ?: return
+            svc.uiHandler.post {
+                try {
+                    svc.captureCurrentPageFromAction()
+                } catch (_: Throwable) {
+                }
+            }
         }
 
         /** 「我的」页拨动任一付款识别开关后调用：同步状态并刷新常驻通知 */
@@ -617,15 +668,21 @@ class AutoBillAccessibilityService : AccessibilityService() {
             Intent(this, PayWatchActionReceiver::class.java).setAction(ACTION_PAUSE_PAY_WATCH),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
+        val captureNow = PendingIntent.getBroadcast(
+            this, 7205,
+            Intent(this, PayWatchActionReceiver::class.java).setAction(ACTION_CAPTURE_PAY_NOW),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val n = NotificationCompat.Builder(this, PAY_WATCH_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_view)
-            .setContentTitle("轻记 · 付款识别运行中（只读）")
-            .setContentText("付完款后只读成功页并弹确认卡，不点按钮、不改设置；点此打开或暂停")
+            .setContentTitle("轻记 · 付款/转账识别运行中（只读）")
+            .setContentText("付完款或转完账会自动记账；没识别到时停在成功页点「识别当前页」")
             .setOngoing(true)
             .setSilent(true)
             .setShowWhen(false)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setContentIntent(open)
+            .addAction(0, "识别当前页", captureNow)
             .addAction(0, "暂停", pause)
             .build()
         try {
@@ -656,6 +713,34 @@ class AutoBillAccessibilityService : AccessibilityService() {
         pendingParse = r
         pendingParsePkg = pkg
         parseHandler.postDelayed(r, delayMs)
+    }
+
+    /**
+     * v1.30：微信 8.0.81+ 清空无障碍节点后，主容器 / 未知类窗口切换时的纯 OCR 通道。
+     * 不调用 collectTextsMulti，不读取任何无障碍文字；只把当前屏幕截图在本机内存做 OCR，
+     * 解析不到已完成的支付 / 转账结果就完整丢弃。
+     */
+    private fun scheduleWechatOcrOnly(pkg: String) {
+        if (_state.value.running || overlayView != null) return
+        if (pendingOcrOnly != null && pendingOcrOnlyPkg == pkg) return
+        pendingOcrOnly?.let { parseHandler.removeCallbacks(it) }
+        val r = Runnable {
+            pendingOcrOnly = null
+            pendingOcrOnlyPkg = null
+            val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+            if (!prefs.getBoolean("pay_watch_enabled", true)) return@Runnable
+            if (!prefs.getBoolean("pay_watch_wechat", true)) return@Runnable
+            if (_state.value.running || overlayView != null) return@Runnable
+            attemptWechatOcr(pkg, "wechat", "微信", retry = 0)
+        }
+        pendingOcrOnly = r
+        pendingOcrOnlyPkg = pkg
+        parseHandler.postDelayed(r, 300L)
+    }
+
+    private fun isWechatContainerClass(cls: String): Boolean {
+        val c = cls.lowercase()
+        return c.isBlank() || WECHAT_CONTAINER_CLASSES.any { c.contains(it.lowercase()) }
     }
 
     /** 合并 rootInActiveWindow 与所有属于该包的交互窗口（微信 / 支付宝的账单文本常在兄弟 WebView 窗口里） */
@@ -732,9 +817,11 @@ class AutoBillAccessibilityService : AccessibilityService() {
             else -> "演练"
         }
 
-        val a11yTexts = collectTextsMulti(pkg)
+        // v1.30：主容器只走 OCR 通道，绝不从无障碍树读取文字
+        val isWechatContainer = isWechat && isWechatContainerClass(lastPayEventClass)
+        val a11yTexts = if (isWechatContainer) emptyList() else collectTextsMulti(pkg)
         // 微信 8.0.81+ 可能只返回空树，但内容变化事件本身仍带文字：把事件文字作为补充
-        val texts = if (isWechat) (a11yTexts + recentPayEventTexts).distinct() else a11yTexts
+        val texts = if (isWechat && !isWechatContainer) (a11yTexts + recentPayEventTexts).distinct() else a11yTexts
         if (texts.isEmpty()) {
             if (isWechat) {
                 // 微信 8.0.81+ 对第三方无障碍做了限制，支付成功页 / WebView 可能返回空树：
@@ -765,9 +852,14 @@ class AutoBillAccessibilityService : AccessibilityService() {
      */
     private fun looksLikeWechatPayClass(cls: String): Boolean {
         val c = cls.lowercase()
-        if (c.isNotBlank() && WECHAT_CHAT_CLASSES.any { c.contains(it.lowercase()) }) return false
-        if (c.isNotBlank() && listOf("wallet", "pay", "webview", "appbrand", "order", "trade", "success", "bill", "voucher")
-                .any { c.contains(it) }) return true
+        if (WECHAT_CHAT_CLASSES.any { c.contains(it.lowercase()) }) return false
+        // v1.30：LauncherUI / 空类名只允许走「纯 OCR」通道；事件入口没有读取无障碍文字
+        if (isWechatContainerClass(cls)) return true
+        if (listOf(
+                "wallet", "pay", "webview", "appbrand", "order", "trade", "success", "bill", "voucher",
+                "remittance", "transfer", "receipt", "envelope", "redpacket", "hongbao", "withdraw",
+                "recharge", "balance", "facetoface", "offlinepay",
+            ).any { c.contains(it) }) return true
         return wechatPayHintsInEvents()
     }
 
@@ -775,24 +867,116 @@ class AutoBillAccessibilityService : AccessibilityService() {
         val hints = listOf(
             "支付成功", "付款成功", "交易成功", "支付完成", "付款完成",
             "查看账单详情", "账单详情", "支付凭证", "微信支付凭证", "收款方", "支付金额",
+            // v1.30：转账结果页关键词
+            "转账成功", "转账完成", "已转账", "转账给", "对方已收款", "转账金额", "转账时间",
         )
         return recentPayEventTexts.any { t -> hints.any { t.contains(it) } }
     }
 
-    /** v1.19：微信支付成功页返回空无障碍树时，用本机离线 OCR 读取当前前台页面（不保存、不上传） */
-    private fun attemptWechatOcr(pkg: String, sourceKey: String, sourceLabel: String) {
+    /**
+     * v1.19：微信支付成功页返回空无障碍树时，用本机离线 OCR 读取当前前台页面（不保存、不上传）。
+     * v1.30：支持「转账成功 / 已转账 / 对方已收款」转账结果页，找不到结果时最多重试一次；
+     * 主容器（LauncherUI）普通页面 OCR 文本很多但不像付款页时不重试，避免反复耗电。
+     */
+    private fun attemptWechatOcr(pkg: String, sourceKey: String, sourceLabel: String, retry: Int = 0) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
         if (!looksLikeWechatPayClass(lastPayEventClass)) return
-        serviceScope.launch {
-            val lines = try {
-                visualSnapshotForPay(pkg)
-            } catch (_: Throwable) {
-                null
+        if (_state.value.running || overlayView != null) return
+        if (wechatOcrInFlight) {
+            if (retry == 0) {
+                parseHandler.postDelayed({
+                    if (!_state.value.running && overlayView == null) {
+                        attemptWechatOcr(pkg, sourceKey, sourceLabel, retry = 1)
+                    }
+                }, 600L)
             }
-            if (lines.isNullOrEmpty()) return@launch
-            val ocrTexts = lines.map { PayPageParser.normalize(it.text) }.filter { it.isNotEmpty() }.distinct()
-            if (ocrTexts.isNotEmpty()) {
-                handleParsedTexts(pkg, sourceKey, sourceLabel, ocrTexts, retried = true)
+            return
+        }
+        wechatOcrInFlight = true
+        serviceScope.launch {
+            var shouldRetry = false
+            try {
+                val lines = try {
+                    visualSnapshotForPay(pkg)
+                } catch (_: Throwable) {
+                    null
+                }
+                val ocrTexts = lines?.map { PayPageParser.normalize(it.text) }
+                    ?.filter { it.isNotEmpty() }?.distinct().orEmpty()
+                if (ocrTexts.isNotEmpty()) {
+                    val handled = handleParsedTexts(pkg, sourceKey, sourceLabel, ocrTexts, retried = true)
+                    if (!handled && retry < 1) {
+                        val container = isWechatContainerClass(lastPayEventClass)
+                        // 主容器普通页面通常很多行文字，不像付款页；只有几乎没识别到文字时才重试
+                        shouldRetry = !container || ocrTexts.size <= 4
+                    }
+                } else if (retry < 1) {
+                    // 截图/OCR 偶发失败（系统限流或页面还在切换）时补一次
+                    shouldRetry = true
+                }
+            } finally {
+                wechatOcrInFlight = false
+            }
+            if (shouldRetry) {
+                parseHandler.postDelayed({
+                    if (!_state.value.running && overlayView == null) {
+                        attemptWechatOcr(pkg, sourceKey, sourceLabel, retry + 1)
+                    }
+                }, 650L)
+            }
+        }
+    }
+
+    private fun foregroundPayPackage(): String? {
+        val candidates = ArrayList<String>(2)
+        try {
+            rootInActiveWindow?.packageName?.toString()?.takeIf { it.isNotEmpty() }?.let { candidates.add(it) }
+        } catch (_: Throwable) {
+        }
+        try {
+            windows?.firstOrNull { it.isActive }?.root?.packageName?.toString()?.takeIf { it.isNotEmpty() }?.let { candidates.add(it) }
+        } catch (_: Throwable) {
+        }
+        return candidates.firstOrNull { it == "com.tencent.mm" || it == "com.eg.android.AlipayGphone" }
+    }
+
+    /** 用户点常驻通知「识别当前页」：不依赖无障碍事件是否触发，直接 OCR 当前微信 / 支付宝页面 */
+    private fun captureCurrentPageFromAction() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return
+        if (_state.value.running || overlayView != null) return
+        val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("pay_watch_enabled", true)) return
+        val pkg = foregroundPayPackage() ?: return
+        if (!isPkgAllowed(prefs, pkg)) return
+        val sourceKey: String
+        val sourceLabel: String
+        when (pkg) {
+            "com.tencent.mm" -> { sourceKey = "wechat"; sourceLabel = "微信" }
+            "com.eg.android.AlipayGphone" -> { sourceKey = "alipay"; sourceLabel = "支付宝" }
+            else -> return
+        }
+        // 微信聊天 / 朋友圈等隐私页面不提供手动识别（与自动通道相同的边界）
+        if (pkg == "com.tencent.mm" && !looksLikeWechatPayClass(lastPayEventClass)) {
+            // 允许手动识别当前微信页面：仅在当前活动类名不是聊天页时放行；类名未知/空则按容器放行
+            val c = lastPayEventClass.lowercase()
+            if (WECHAT_CHAT_CLASSES.any { c.contains(it.lowercase()) }) return
+        }
+        if (wechatOcrInFlight) return
+        wechatOcrInFlight = true
+        serviceScope.launch {
+            try {
+                val lines = try {
+                    visualSnapshotForPay(pkg)
+                } catch (_: Throwable) {
+                    null
+                }
+                val ocrTexts = lines?.map { PayPageParser.normalize(it.text) }
+                    ?.filter { it.isNotEmpty() }?.distinct().orEmpty()
+                if (ocrTexts.isNotEmpty()) {
+                    handleParsedTexts(pkg, sourceKey, sourceLabel, ocrTexts, retried = true)
+                }
+            } finally {
+                wechatOcrInFlight = false
             }
         }
     }
@@ -817,12 +1001,12 @@ class AutoBillAccessibilityService : AccessibilityService() {
         sourceLabel: String,
         texts: List<String>,
         retried: Boolean,
-    ) {
-        if (_state.value.running) return
-        if (overlayView != null) return
+    ): Boolean {
+        if (_state.value.running) return false
+        if (overlayView != null) return false
         val prefs = getSharedPreferences("settings", Context.MODE_PRIVATE)
-        if (!prefs.getBoolean("pay_watch_enabled", true)) return
-        if (!isPkgAllowed(prefs, pkg)) return
+        if (!prefs.getBoolean("pay_watch_enabled", true)) return false
+        if (!isPkgAllowed(prefs, pkg)) return false
         val isWechat = pkg == "com.tencent.mm"
         val now = System.currentTimeMillis()
         val allowDetail = prefs.getBoolean("pay_watch_detail", true)
@@ -836,22 +1020,22 @@ class AutoBillAccessibilityService : AccessibilityService() {
                     parseHandler.postDelayed({ captureAndParse(pkg, retried = true) }, 650L)
                 }
             }
-            return
+            return false
         }
 
-        val app = applicationContext as? LightLedgerApp ?: return
+        val app = applicationContext as? LightLedgerApp ?: return false
         val repo = app.repository
 
         if (parsed.kind == PayPageParser.KIND_DETAIL) {
             // 详情页只补录 24 小时内的新账单；更早的旧账单直接忽略，不打扰
-            if (now - parsed.timeMillis > 24 * 3600_000L || parsed.timeMillis > now + 5 * 60_000L) return
+            if (now - parsed.timeMillis > 24 * 3600_000L || parsed.timeMillis > now + 5 * 60_000L) return true
             if (repo.recentSimilar(parsed.amountCents, parsed.type, parsed.timeMillis, 120_000L, parsed.merchant)) {
                 _payState.value = _payState.value.copy(
                     lastHeadline = headlineOf(parsed, sourceLabel, repo.categoryForAuto(parsed.merchant, parsed.note, parsed.type)?.name ?: "其他"),
                     lastAction = "账单详情在账本里已有同金额记录，静默跳过",
                     lastAt = now,
                 )
-                return
+                return true
             }
         }
 
@@ -860,10 +1044,10 @@ class AutoBillAccessibilityService : AccessibilityService() {
         // 用户手动点「不记」的页面单独用 watch_skip_* 抑制 10 分钟，不影响同店同价的新付款。
         val skipSig = prefs.getString("watch_skip_sig", "").orEmpty()
         val skipAt = prefs.getLong("watch_skip_at", 0L)
-        if (skipSig == parsed.signature && now - skipAt < 600_000L) return
+        if (skipSig == parsed.signature && now - skipAt < 600_000L) return true
         val lastSig = prefs.getString("watch_last_sig", "").orEmpty()
         val lastAt = prefs.getLong("watch_last_at", 0L)
-        if (lastSig == parsed.signature && now - lastAt < 45_000L) return
+        if (lastSig == parsed.signature && now - lastAt < 45_000L) return true
         val recentAmt = prefs.getLong("watch_recent_amount", -1L)
         val recentType = prefs.getInt("watch_recent_type", -1)
         val recentAt = prefs.getLong("watch_recent_at", 0L)
@@ -871,7 +1055,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         // v1.24：商户名明显不同（例如刚在食堂花 9 元、又在另一家店花 9 元）不再被同金额窗口误拦
         val recentMerchantSame = recentMerchant.isBlank() || parsed.merchant.isBlank() ||
             RecordDedupe.merchantCompatible(recentMerchant, parsed.merchant)
-        if (recentAmt == parsed.amountCents && recentType == parsed.type && recentMerchantSame && now - recentAt < 120_000L) return
+        if (recentAmt == parsed.amountCents && recentType == parsed.type && recentMerchantSame && now - recentAt < 120_000L) return true
 
         val duplicatePossible = repo.recentSimilar(parsed.amountCents, parsed.type, parsed.timeMillis, 120_000L, parsed.merchant)
         val cat = repo.categoryForAuto(parsed.merchant, parsed.note, parsed.type)
@@ -927,7 +1111,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
                     }
                 }
             }
-            return
+            return true
         }
 
         val cardShown = showPayOverlay(prefill, parsed, categoryName, sourceLabel, duplicatePossible)
@@ -948,6 +1132,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
             lastAt = now,
             overlayShown = cardShown,
         )
+        return true
     }
 
     private fun isPkgAllowed(prefs: android.content.SharedPreferences, pkg: String): Boolean = when (pkg) {

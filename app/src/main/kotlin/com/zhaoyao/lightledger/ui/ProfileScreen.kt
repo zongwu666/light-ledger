@@ -1082,7 +1082,7 @@ fun ProfileScreen(
                 ) {
                     Text(tr("付款后自动记账"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(
-                        tr("付完款后，轻记读取「支付成功 / 账单详情」页或支付通知里的金额与商户，直接自动记一笔（按店名智能分类，同一笔 90 秒内只记一次），并在通知栏留一个「撤销」按钮；关掉下面的「付款完成后自动入账」则退回确认提醒。全程不点付款、不输入、不改任何设置。"),
+                        tr("付完款 / 转完账后，轻记读取「支付成功 / 转账成功 / 账单详情」页或支付通知里的金额与商户 / 收款人，直接自动记一笔（按店名智能分类，同一笔 2 分钟内只记一次），并在通知栏留一个「撤销」按钮；关掉下面的「付款完成后自动入账」则退回确认提醒。全程不点付款、不输入、不改任何设置。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1102,16 +1102,16 @@ fun ProfileScreen(
                         savePayPref("pay_watch_enabled", checked)
                     }
                     HorizontalDivider()
-                    PaySwitchRow(tr("通知使用权"), tr("读取微信 / 支付宝 / 淘宝 / 京东 / 拼多多的支付成功通知（不读聊天内容）"), listenerOn) { _ ->
+                    PaySwitchRow(tr("通知使用权"), tr("读取微信 / 支付宝 / 淘宝 / 京东 / 拼多多的支付成功与转账通知（不读聊天内容）"), listenerOn) { _ ->
                         openNotificationSettings()
                     }
                     HorizontalDivider()
-                    PaySwitchRow(tr("支付宝"), tr("识别支付成功页与账单详情页"), payWatchAlipay) { checked ->
+                    PaySwitchRow(tr("支付宝"), tr("识别支付成功、转账成功页与账单详情页"), payWatchAlipay) { checked ->
                         payWatchAlipay = checked
                         savePayPref("pay_watch_alipay", checked)
                     }
                     HorizontalDivider()
-                    PaySwitchRow(tr("微信"), tr("微信新版限制第三方无障碍读取账单页时会给提示，不做任何绕过"), payWatchWechat) { checked ->
+                    PaySwitchRow(tr("微信"), tr("识别支付成功、转账成功页；新版微信清空无障碍节点时用本机离线 OCR 兜底（只读当前屏幕，不保存不上传）"), payWatchWechat) { checked ->
                         payWatchWechat = checked
                         savePayPref("pay_watch_wechat", checked)
                     }
@@ -1143,7 +1143,7 @@ fun ProfileScreen(
                     }
                     if (payState.wechatBlank) {
                         Text(
-                            tr("⚠️ 微信当前版本屏蔽了无障碍节点：轻记会用本机离线 OCR 尝试识别支付成功页（图片只在内存处理、不保存不上传）；若仍没识别，请同时开启通知使用权，或稍后用微信账单导入。"),
+                            tr("⚠️ 微信当前版本屏蔽了无障碍节点：轻记会用本机离线 OCR 尝试识别支付成功页 / 转账成功页（图片只在内存处理、不保存不上传）；若仍没识别，请同时开启通知使用权，或稍后用微信账单导入。"),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                         )

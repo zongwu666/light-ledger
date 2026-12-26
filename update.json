@@ -1,22 +1,23 @@
 {
-  "versionCode": 30,
-  "versionName": "1.29",
-  "date": "2026-12-25",
-  "title": "去重性能加固：多年账单每次启动自动清理不再拖慢启动",
+  "versionCode": 31,
+  "versionName": "1.30",
+  "date": "2026-12-26",
+  "title": "修复转账/付款漏记：转账成功页与详情页 + 支付通知 + 新版微信离线 OCR 兜底",
   "points": [
-    "v1.28 把重复账单清理改成每次启动都跑之后，如果导入过 2024–2026 多年账单、几千条同金额流水（比如食堂 9 元、12 元很多笔），逐对做单号正则和模糊匹配可能拖慢启动；v1.29 修复这个性能隐患",
-    "优化一：交易单号 #n 后缀正则改为预编译，不再每次比较都新建正则对象；优化二：先做一次零开销的时间判断，只有同金额、同收支且时间相差不超过 2 分钟的流水才进入模糊匹配，其余直接跳过",
-    "去重口径完全不变：v1.28 的微信 / 支付宝「基础交易单号 + 金额 + 收支」去重、每次启动自动清理、优先保留原始单号、保留淘宝/京东/拼多多同订单多商品行、保留不同真实单号消费，全部保留",
-    "多年账单自动导入 / 合并也共用同一去重器，因此大批量导入同样受益；覆盖安装保留数据，更新前自动备份"
+    "转账漏记根因：旧解析器只认「支付成功 / 付款成功」，不认微信 / 支付宝转账成功页的「转账成功 / 已转账 / 转账完成 / 对方已收款」文案，也不认「转账给某某 / 向某某转账」和「转账时间 / 转账金额」；现在转账成功页和转账详情页都会识别为支出，收款人作为商户、分类归到「人情」，付款方视角的「对方已收款」不会被误判成收入",
+    "付款漏记根因一（微信新版）：微信 8.0.81+ 会清空所有页面的无障碍节点，支付成功页可能落在 LauncherUI / 空类名容器里，旧逻辑一看到 LauncherUI 就直接返回，连本机离线 OCR 都不会跑；现在对主容器不读任何无障碍文字，只在窗口切换时用本机离线 OCR 看一眼当前屏幕，识别不到已完成的付款 / 转账就丢弃（图片只在内存处理，不保存不上传）",
+    "付款漏记根因二（通知）：支付通知解析新增「转账成功 / 已转账 / 转账完成」等触发词并提取转账对象；同时排除「张三向你转账 / 转账给你 / 请收款 / 待确认收款」等别人转给你或还没完成的提醒，避免误记成支出",
+    "新增兜底：如果自动识别还是没赶上（例如系统限流截图），付完款 / 转完账停在结果页，下拉通知栏点常驻通知里的「识别当前页」即可立刻用本机离线 OCR 补记；另外无障碍事件触发时会节流请求通知监听重新绑定，减少后台被清理后收不到通知的情况",
+    "同步修复：转账 / 支付通知与页面识别在同金额判重时能正确合并成同一笔，不会重复记两条；覆盖安装保留全部已有数据，更新前仍自动备份账本"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.30/light-ledger-v1.30.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.30/light-ledger-v1.30.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.30/light-ledger-v1.30.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.30/light-ledger-v1.30.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.30/light-ledger-v1.30.apk"
   ],
-  "apkSize": 35663664,
-  "sha256": "980e6c7a8c8f7e6d8cee839ffde17aa8e82755497c7f49e8c477a65e53ed3191",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.29"
+  "apkSize": 35684635,
+  "sha256": "688ee79f59521a08e3ec92e088c3a8ffd658293b2804fec545449c5df57c2e15",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.30"
 }

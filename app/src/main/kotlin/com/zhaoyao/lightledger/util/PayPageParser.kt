@@ -40,15 +40,21 @@ object PayPageParser {
     private val BLOCK_WORDS = listOf(
         "请输入支付密码", "请验证支付密码", "输入支付密码", "确认支付", "立即支付", "立即付款", "去支付",
         "待支付", "正在支付", "支付中", "付款码", "收付款", "向商家付款", "确认付款", "支付密码",
-        "开通免密", "免密支付开通",
+        "开通免密", "免密支付开通", "确认转账", "立即转账", "请输入转账金额",
     )
 
-    private val SUCCESS_STATE_WORDS = setOf("支付成功", "付款成功")
+    // v1.30：加入「转账成功 / 已转账」等转账结果页文案（微信、支付宝转账成功页/详情页）
+    private val SUCCESS_STATE_WORDS = setOf("支付成功", "付款成功", "转账成功", "已转账", "转账完成")
+    private val TRANSFER_SUCCESS_WORDS = setOf("转账成功", "已转账", "转账完成")
 
-    private val DETAIL_STATES = setOf(
+    private val DETAIL_STATES_ORDERED = listOf(
+        "对方已收款", "对方已收钱", "已存入零钱", "免密支付成功", "自动扣款成功", "还款成功",
+        "转账成功", "转账完成", "已转账",
         "交易成功", "支付成功", "付款成功", "收款成功", "已收款", "已收钱", "交易完成", "支付完成",
-        "免密支付成功", "自动扣款成功", "还款成功", "已存入零钱",
     )
+    // 付款方视角：转账成功 / 已转账 / 对方已收款，一律算支出（不能因为含「已收款」误判成收入）
+    private val TRANSFER_EXPENSE_STATES = setOf("转账成功", "已转账", "转账完成", "对方已收款", "对方已收钱")
+    private val INCOME_STATES = setOf("收款成功", "已收款", "已收钱", "已存入零钱")
 
     private val DETAIL_REJECT_WORDS = setOf(
         "已全额退款", "全额退款", "已退款", "退款成功", "退款中", "交易关闭", "等待付款", "待付款",
@@ -64,7 +70,8 @@ object PayPageParser {
         "支付方式", "付款方式", "交易方式", "收款方", "收款方全称", "收款方名称", "收款人", "付款方",
         "商户全称", "商户名称", "商家名称", "商品说明", "商品", "支付时间", "付款时间", "创建时间",
         "交易单号", "订单号", "商户单号", "当前状态", "交易状态", "付款金额", "账单详情",
-        "查看账单详情", "实付金额", "收单机构", "交易号",
+        "查看账单详情", "实付金额", "收单机构", "交易号", "转账说明", "转账时间", "转账金额", "转账对象",
+        "收款账户", "对方账户", "付款账户", "转账给",
     )
 
     /** 「标签 → 值」结构的标签（用于把值节点标成已消费，避免被当成商户名） */
@@ -72,27 +79,30 @@ object PayPageParser {
         "支付方式", "付款方式", "交易方式", "交易状态", "当前状态", "支付时间", "付款时间", "创建时间",
         "交易时间", "收款时间", "到账时间", "交易单号", "订单号", "商户单号", "收单机构", "商品说明",
         "商品", "付款方留言", "转账说明", "备注", "收款方备注", "交易说明", "服务详情", "付款金额",
-        "实付金额", "订单金额", "支付金额", "收款金额", "实际支付", "收款方", "收款人", "收款方全称",
-        "收款方名称", "商户全称", "商户名称",
+        "实付金额", "订单金额", "支付金额", "转账金额", "收款金额", "实际支付", "收款方", "收款人", "收款方全称",
+        "收款方名称", "商户全称", "商户名称", "收款账户", "对方账户", "付款账户", "转账对象", "转账时间",
+        "附言",
     )
 
     private val SUCCESS_MERCHANT_LABELS = listOf(
         "收款方全称", "收款方名称", "收款方", "收款人", "商户全称", "商户名称", "商家名称",
+        "收款账户", "对方账户", "转账对象",
     )
-    private val SUCCESS_FALLBACK_MERCHANT_LABELS = listOf("商品说明", "商品", "订单标题", "交易说明")
+    private val SUCCESS_FALLBACK_MERCHANT_LABELS = listOf("商品说明", "商品", "订单标题", "交易说明", "附言")
     private val DETAIL_MERCHANT_LABELS = listOf(
-        "收款方全称", "收款方名称", "收款方", "商户全称", "商户名称", "收款人", "付款方",
+        "收款方全称", "收款方名称", "收款方", "商户全称", "商户名称", "收款人", "付款方", "收款账户",
+        "对方账户", "转账对象",
     )
     private val DETAIL_NOTE_LABELS = listOf(
-        "商品说明", "商品", "转账说明", "备注", "付款方留言", "收款方备注", "交易说明", "服务详情",
+        "商品说明", "商品", "转账说明", "备注", "付款方留言", "收款方备注", "交易说明", "服务详情", "附言",
     )
-    private val SUCCESS_AMOUNT_LABELS = listOf("实付金额", "实际支付", "付款金额", "支付金额", "支付成功金额")
+    private val SUCCESS_AMOUNT_LABELS = listOf("实付金额", "实际支付", "付款金额", "支付金额", "支付成功金额", "转账金额")
     private val DETAIL_AMOUNT_LABELS = listOf(
-        "订单金额", "支付金额", "实付金额", "付款金额", "实际支付", "收款金额", "交易金额",
+        "订单金额", "支付金额", "实付金额", "付款金额", "实际支付", "收款金额", "交易金额", "转账金额",
     )
-    private val SUCCESS_TIME_LABELS = listOf("支付时间", "付款时间", "创建时间", "交易时间", "收款时间", "到账时间", "时间")
+    private val SUCCESS_TIME_LABELS = listOf("支付时间", "付款时间", "创建时间", "交易时间", "转账时间", "收款时间", "到账时间", "时间")
     private val DETAIL_TIME_LABELS = listOf(
-        "支付时间", "付款时间", "创建时间", "交易时间", "收款时间", "到账时间", "时间",
+        "支付时间", "付款时间", "创建时间", "交易时间", "转账时间", "收款时间", "到账时间", "时间",
     )
 
     private val INCOME_WORDS = listOf("收款成功", "已收钱", "已收款", "已存入零钱", "到账成功", "收款到账", "收入")
@@ -107,12 +117,16 @@ object PayPageParser {
         "收单机构", "交易号", "备注", "转账说明", "付款方留言", "收款方备注", "交易说明", "服务详情",
         "收入", "支出", "合计", "总计", "筛选", "搜索", "账单", "账单分类", "常见问题", "导出账单",
         "查看全部", "全部账单", "收起全部", "展开全部", "已收起", "轻记",
+        "转账成功", "已转账", "转账完成", "对方已收款", "转账", "零钱", "零钱通", "银行卡", "余额", "余额宝",
+        "花呗", "立即通知收款人", "通知对方已转账", "转账详情", "查看转账详情", "申请转账电子凭证",
+        "转账给", "收款", "付款",
     )
 
     private val NOISE_CONTAINS = listOf(
-        "支付成功", "付款成功", "交易成功", "收款成功", "交易完成", "支付完成", "查看详情", "查看账单",
-        "账单详情", "支付时间", "创建时间", "订单号", "交易单号", "商户单号", "当前状态", "交易状态",
-        "支付方式", "付款方式", "商品说明", "收款方", "付款方", "实付金额", "订单金额", "支付金额",
+        "支付成功", "付款成功", "交易成功", "收款成功", "转账成功", "转账完成", "已转账", "转账给",
+        "交易完成", "支付完成", "查看详情", "查看账单", "账单详情", "支付时间", "创建时间", "订单号",
+        "交易单号", "商户单号", "当前状态", "交易状态", "支付方式", "付款方式", "商品说明", "收款方",
+        "付款方", "实付金额", "订单金额", "支付金额", "转账金额", "立即通知收款人", "通知对方已转账",
         "¥", "￥", "演练", "非真实交易", "不会产生真实扣款",
     )
 
@@ -121,7 +135,11 @@ object PayPageParser {
     private val TIME_LIKE = Regex("^\\d{1,2}[:：]\\d{2}([:：]\\d{2})?$")
     private val TIME_SECONDS = Regex("(\\d{1,2})[:：](\\d{2})[:：](\\d{2})")
     private val LONG_ID = Regex("^[A-Za-z0-9*_\\-]{10,}$")
-    private val INLINE_SUCCESS = Regex("^(?:支付成功|付款成功)\\s*[:：]?\\s*([+\\-]?)\\s*[¥￥]\\s*([0-9,]+(?:\\.\\d{1,2})?)(?:元)?$")
+    private val INLINE_SUCCESS = Regex("^(?:支付成功|付款成功|转账成功|已转账|转账完成)\\s*[:：]?\\s*([+\\-]?)\\s*[¥￥]\\s*([0-9,]+(?:\\.\\d{1,2})?)(?:元)?$")
+    private val INLINE_TRANSFER_TO = Regex("^已?转账给\\s*\\S+?\\s*([+\\-]?)\\s*[¥￥]\\s*([0-9,]+(?:\\.\\d{1,2})?)")
+    private val TRANSFER_TO_RE = Regex("^(?:已)?转账给\\s*(.+)$")
+    private val TRANSFER_BY_RE = Regex("^向\\s*(.+?)\\s*转账(?:成功|完成)?$")
+    private val TRAILING_AMOUNT_RE = Regex("\\s*[¥￥]?\\s*\\d[\\d,]*(?:\\.\\d{1,2})?\\s*元?\\s*$")
     private val CURRENCY_IN_TEXT = Regex("([+\\-]?)\\s*[¥￥]\\s*([0-9,]+(?:\\.\\d{1,2})?)")
     private val YUAN_IN_TEXT = Regex("^([+\\-]?)\\s*([0-9,]+(?:\\.\\d{1,2})?)\\s*元$")
     // 前缀可以是 符号 / 货币 的任意组合（如 "¥-"、"-¥"、"+¥"），数字主体可选千分位与 1~2 位小数
@@ -171,17 +189,25 @@ object PayPageParser {
         // v1.19：新版微信支付成功页常见结构是「支付成功 + 金额 + 查看账单详情」，
         // 没有「完成」也没有多处标签；有「查看账单详情」这个结果页专属按钮时也认为是真结果页
         val hasBillDetailButton = texts.any { it == "查看账单详情" || it == "账单详情" }
-        if (!hasDone && labelCount < 2 && !hasTitle && !hasBillDetailButton) return null
+        // v1.30：微信/支付宝转账成功页可能只有「转账成功 + 金额 + 转账给对方 + 完成」，
+        // 把「转账给xxx」也视为转账结果页结构
+        val isTransfer = texts.any { t -> TRANSFER_SUCCESS_WORDS.any { t.contains(it) } }
+        val transferRecipient = texts.firstNotNullOfOrNull { extractTransferRecipient(it) }
+        val hasStructure = hasDone || labelCount >= 2 || hasTitle || hasBillDetailButton ||
+            (isTransfer && (transferRecipient != null || labelCount >= 1))
+        if (!hasStructure) return null
 
         val isPaySuccess = texts.any { t -> SUCCESS_STATE_WORDS.any { t.contains(it) } }
         val type = successType(am, isPaySuccess, texts)
         val defaultLabel = defaultLabel(sourceKey)
 
         val merchantRaw = firstValueAfter(texts, SUCCESS_MERCHANT_LABELS) { validMerchant(it) }
+            ?: transferRecipient
             ?: firstValueAfter(texts, SUCCESS_FALLBACK_MERCHANT_LABELS) { validMerchant(it) }
             ?: fallbackMerchant(texts)
         val merchant = merchantRaw ?: defaultLabel
-        val note = defaultLabel
+        // 转账页备注写「转账」，自动分类归到「人情」
+        val note = if (isTransfer) "转账" else defaultLabel
 
         return build(sourceKey, KIND_SUCCESS, am.cents, type, merchant, note, now, false, now)
     }
@@ -201,9 +227,10 @@ object PayPageParser {
         if (texts.any { t -> DETAIL_REJECT_WORDS.any { t == it || t.contains(it) } }) return null
         if (texts.any { t -> DETAIL_REJECT_CONTAINS.any { t.contains(it) } }) return null
 
-        val stateIdx = texts.indexOfFirst { it in DETAIL_STATES }
-        if (stateIdx < 0) return null
-        val state = texts[stateIdx]
+        val stateHit = findDetailState(texts) ?: return null
+        val stateIdx = stateHit.first
+        val state = stateHit.second
+        val isTransfer = state in TRANSFER_EXPENSE_STATES || texts.any { t -> t.contains("转账给") || t.contains("转账说明") || t.contains("转账时间") }
 
         // 时间：必须能从标签或日期文本解析出来，绝不用「现在」顶替旧账单时间
         val timeMillis = firstValueAfter(texts, DETAIL_TIME_LABELS) { raw ->
@@ -245,15 +272,18 @@ object PayPageParser {
             ?: return null
 
         val type = when {
+            // v1.30：付款方转账（转账成功 / 已转账 / 对方已收款）即使含「已收款」也必须是支出
+            state in TRANSFER_EXPENSE_STATES -> TYPE_EXPENSE
             am.type == TYPE_EXPENSE -> TYPE_EXPENSE
             am.type == TYPE_INCOME -> TYPE_INCOME
-            state == "收款成功" || state == "已收款" || state == "已收钱" || state == "已存入零钱" -> TYPE_INCOME
+            state in INCOME_STATES -> TYPE_INCOME
             texts.any { t -> t.contains("到账成功") || t.contains("收款到账") } -> TYPE_INCOME
             else -> TYPE_EXPENSE
         }
 
         val defaultLabel = defaultLabel(sourceKey)
         val merchant = firstValueAfter(texts, DETAIL_MERCHANT_LABELS) { validMerchant(it) }
+            ?: texts.firstNotNullOfOrNull { extractTransferRecipient(it) }
             ?: fallbackMerchant(texts)
             ?: defaultLabel
         val note = firstValueAfter(texts, DETAIL_NOTE_LABELS) { raw ->
@@ -261,7 +291,7 @@ object PayPageParser {
             if (v.isNotEmpty() && v.length <= 80 && v !in NOISE_EXACT && parsePureAmount(v) == null &&
                 !isTimeLike(v) && !DATE_LIKE.containsMatchIn(v)
             ) v else null
-        } ?: defaultLabel
+        } ?: if (isTransfer) "转账" else defaultLabel
 
         return build(sourceKey, KIND_DETAIL, am.cents, type, merchant, note, timeMillis, true, now)
     }
@@ -296,10 +326,10 @@ object PayPageParser {
     // ------------------------------------------------------------------ 金额解析
 
     private fun inlineAmount(text: String): Am? {
-        val m = INLINE_SUCCESS.matchEntire(text) ?: return null
-        val cents = toCents(m.groupValues[2]) ?: return null
+        val m = INLINE_SUCCESS.matchEntire(text) ?: INLINE_TRANSFER_TO.find(text) ?: return null
+        val cents = toCents(m.groupValues[m.groupValues.size - 1]) ?: return null
         if (cents <= 0L) return null
-        val sign = m.groupValues[1]
+        val sign = m.groupValues[m.groupValues.size - 2]
         val type = when (sign) {
             "+" -> TYPE_INCOME
             "-" -> TYPE_EXPENSE
@@ -374,6 +404,32 @@ object PayPageParser {
             head.any { it == '¥' || it == '￥' || it == '+' || it == '-' }
         }.mapNotNull { parsePureAmount(it) }.distinctBy { it.cents to it.type }
         return if (prefixed.size == 1) prefixed[0] else null
+    }
+
+    // ------------------------------------------------------------------ 转账 / 详情状态辅助（v1.30）
+
+    /** 详情页状态词：支持「当前状态：转账成功」这类带标签的写法，也支持单独一行的状态词 */
+    private fun findDetailState(texts: List<String>): Pair<Int, String>? {
+        val prefix = Regex("^(?:当前状态|交易状态|状态)\\s*[:：]?\\s*")
+        for ((i, raw) in texts.withIndex()) {
+            val t = normalize(raw)
+            if (t in DETAIL_STATES_ORDERED) return i to t
+            val stripped = t.replace(prefix, "")
+            if (stripped != t && stripped in DETAIL_STATES_ORDERED) return i to stripped
+        }
+        return null
+    }
+
+    /** 从「转账给张三」「向张三转账成功」里提取收款人/转账对象 */
+    private fun extractTransferRecipient(raw: String): String? {
+        val t = normalize(raw)
+        val m = TRANSFER_TO_RE.matchEntire(t) ?: TRANSFER_BY_RE.matchEntire(t) ?: return null
+        var name = m.groupValues[1].trim(' ', '：', ':', '，', ',', '>', '›', '·', '•')
+        name = name.substringBefore('¥').substringBefore('￥').trim()
+        name = TRAILING_AMOUNT_RE.replace(name, "").trim()
+        if (name.isEmpty() || name.length > 24) return null
+        if (name in setOf("对方", "朋友", "好友", "他人", "零钱", "银行卡")) return null
+        return validMerchant(name)
     }
 
     private fun toCents(num: String): Long? {
