@@ -1,21 +1,21 @@
 {
-  "versionCode": 34,
-  "versionName": "1.33",
+  "versionCode": 35,
+  "versionName": "1.34",
   "date": "2026-12-26",
-  "title": "继续调研补齐转账/支付通知漏记：支持「你已向XX转账」「成功支付 / 支付完成 / 付款完成」",
+  "title": "修复刚发新版本时更新检查可能读到旧缓存、误报已是最新版本",
   "points": [
-    "转账漏记修复：真实微信 / 支付宝转账成功通知常写成「你已向张三转账100.00元」「已向对方转账66元」，v1.32 的支付关键词里没有匹配这种句式，会被直接忽略。v1.33 新增「已（成功）向…转账」句式识别，能正确抽出收款人、金额并归入「人情」，对方是泛称（对方 / 朋友 / 好友）时也会记为「XX 转账」",
-    "付款漏记修复：补充「成功支付」「支付完成」「付款完成」等真实通知写法；同时保留对「张三向你转账」「你收到一笔转账」等入账通知的排除，不会把别人转给你的钱记成支出",
-    "新增 4 项单元测试覆盖上述文案（总数 160 项）；其余改动与 v1.32 相同"
+    "问题来源：实测推送新 update.json 后，GitHub Raw 的 CDN 节点还会短暂返回上一个版本；旧逻辑只要 Raw 先返回就立即结束并采用，导致刚发版时点「检测更新」误报「已是最新版本」，要过几分钟再查才看得到",
+    "修复方式：直连 GitHub Raw 的 update.json 也带时间戳参数穿透 CDN 缓存（加速代理仍保持不带参数的简洁 URL）；并发检查不再因为 Raw 先返回就提前结束，而是等待最多 1.8 秒让其他更新源返回更高的 versionCode 后再取最高版本",
+    "包含 v1.33 的「你已向XX转账」「成功支付 / 支付完成 / 付款完成」通知漏记修复；单元测试 160 项全部通过"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.33/light-ledger-v1.33.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.33/light-ledger-v1.33.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.33/light-ledger-v1.33.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.33/light-ledger-v1.33.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.33/light-ledger-v1.33.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk"
   ],
   "apkSize": 35696464,
-  "sha256": "b5a01c1f85caa581661dfdcfbf1d37245eee930f74db0f43dc4146cd7aed9f58",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.33"
+  "sha256": "b0193f8a0fb7c0c34d97037362b02eaa7e2316fdd8a625398f61d1d85756df3d",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.34"
 }

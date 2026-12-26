@@ -53,8 +53,9 @@ object UpdateClient {
         val raw = "https://raw.githubusercontent.com/$REPO_OWNER/$REPO_NAME/main/update.json"
         val path = "$REPO_OWNER/$REPO_NAME@main/update.json"
         return listOf(
-            // 注意：加速代理的 URL 本身不能再带 ?t= 查询参数，否则部分代理会返回 404/403；Raw 无 CDN 缓存不需要穿透
-            raw,
+            // v1.34：直连 Raw 也带时间戳穿透 Fastly 缓存（刚推送 update.json 后旧缓存可能还停留几分钟）；
+            // 加速代理的 URL 本身不能再带 ?t= 查询参数，否则部分代理会返回 404/403，所以代理仍用不带参数的 raw
+            "$raw?t=$bust",
             "https://ghfast.top/$raw",
             "https://gh-proxy.com/$raw",
             "https://ghproxy.net/$raw",
@@ -73,7 +74,7 @@ object UpdateClient {
 
     /**
      * 并发请求所有更新源，取「版本号最高」的有效结果；避免某个 CDN 节点还缓存着旧 update.json 时，
-     * 旧版本先返回就把真正的新版本盖掉。GitHub Raw 没有 CDN 缓存，谁先拿到 Raw 的结果就直接采用。
+     * 旧版本先返回就把真正的新版本盖掉。v1.34：Raw 带时间戳穿透缓存，并等最多 1.8 秒收齐镜像结果。
      */
     suspend fun fetchLatest(): Result<RemoteRelease> = withContext(Dispatchers.IO) {
         val urls = updateJsonUrls()
@@ -103,10 +104,8 @@ object UpdateClient {
                 if (r != null) {
                     if (best == null) firstSuccessAt = System.currentTimeMillis()
                     best = pickNewerRelease(best, r)
-                    // Raw 源直连 GitHub、无 CDN 缓存，拿到了就是最新权威结果，无需再等镜像
-                    if (url.startsWith("https://raw.githubusercontent.com/")) {
-                        return@withContext Result.success(best)
-                    }
+                    // v1.34：不再因为 Raw 先返回就提前结束——Raw 节点可能还缓存着旧版本，
+                    // 统一等镜像最多 1.8 秒把更高的 versionCode 带回来，避免刚发版时误报「已是最新版本」
                 } else {
                     lastError = res.exceptionOrNull() ?: lastError
                 }
