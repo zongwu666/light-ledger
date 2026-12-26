@@ -1,25 +1,25 @@
 {
-  "versionCode": 32,
-  "versionName": "1.31",
+  "versionCode": 33,
+  "versionName": "1.32",
   "date": "2026-12-26",
-  "title": "多轮回归测试修复：支付通知漏记/金额取错、自动记账误合并、账单导入兼容与分类准确性",
+  "title": "联网调研深度修复：通知监听防小米解绑与断线补偿、真实通知文案/金额识别、商户分类记忆污染、账单方向与金额兼容",
   "points": [
-    "支付通知漏记：以前只要通知里带「收款」「到账」就被整体排除，但付款通知常写「收款方：肯德基」「收款方已到账」，导致付款不记账。现在只排除明确的退款 / 别人转给你 / 未完成短语，并支持「你已成功向李四转账」这类文案，收款人作为商户、归类「人情」",
-    "支付金额取错：通知里同时出现「立减 / 红包 / 优惠」和「实付」金额时，优先取支付语境里的实付金额、排除优惠金额（如「使用5元红包，实付25元」记 25 元）；0 元不入账；支持千分位金额",
-    "自动记账误删 / 重复：自动记账与正式账单在 2 分钟内只有商户兼容（为空 / 相同 / 泛化平台名）才合并，不再把「第一食堂」和 42 秒后的「蜜雪冰城」当成同一笔删掉；同店同价不同商品、无交易单号也不会被吞；同毫秒不再无条件判重；分平台开关生效，通知取最长正文",
-    "账单导入兼容：支付宝旧版导出没有「交易时间」列（只有交易创建时间 / 付款时间）也能识别；无付款时间回退创建时间；微信 / 支付宝转账行按交易类型归到「人情」；拼多多「订单成交时间」等订单表头可识别，并跳过拼单中 / 待分享 / 等待买家付款 / 作废等未成交订单；CSV 支持引号内逗号、换行与转义；损坏的 xlsx 给出明确提示",
-    "分类与自动归档：美团 / 饿了么等平台名配合商品说明判断（打车 / 快车 / 单车归「交通」，黄焖鸡等仍归「餐饮」）；学校 / 食堂规则优先「餐饮」；自动移动账单时遇到同名但内容不同的文件自动加时间戳，不覆盖旧账单",
-    "识别服务与界面：切换自动识别开关时立即刷新无障碍监听并请求重新绑定通知监听；「付款后自动识别」状态显示更准确；无障碍账单页解析补齐纯日期（如「12月31日」按 12:00）与跨年日期归属；单元测试从 93 项扩充到 137 项全部通过",
-    "覆盖安装保留全部已有数据，更新前仍自动备份账本"
+    "通知监听在小米 / 红米 / POCO（MIUI、HyperOS）上不再自动 requestRebind：调研确认这类系统主动重绑可能把监听解绑后回不来，导致「通知使用权开着却收不到支付通知」；其他机型改为最多 60 秒节流重试，断开后延迟重连。系统重新连上监听时还会补处理最近 2 分钟内仍挂在通知栏的支付通知，避免刚付完款断线漏记",
+    "通知监听状态不再只看权限开关：「我的 → 付款后自动识别」会显示通知监听服务是否真的连上；如果权限已开但服务未连接，会给出明确提示和「打开通知使用权设置（把轻记关掉再打开一次）」按钮，小米 / 澎湃 OS 同时提示开启自启动与省电无限制",
+    "通知去重与时间：跳过 Android 群组汇总通知（FLAG_GROUP_SUMMARY），避免聚合通知把多笔支付再记一次或串金额；同一条通知按「包名 + 通知 id + tag + 发布时间」去重；记账时间优先用系统记录的 postTime，延迟送达也不会记成错误时间",
+    "真实通知文案与金额：支持支付宝「你有一笔3.54元的支出，点此查看详情」、微信「微信·现在 / 微信支付 已支付¥9.70」、自动扣款「已扣款 / 扣款成功」、转账「转给 / 转账至」；金额在「支出」前后都能识别，「1元话费券 / 3元奖励」这类奖励金额不会被当成实付",
+    "分类记忆修复：微信支付 / 支付宝等平台泛称不再写入商户记忆；自动记账和批量导入的分类不再冒充「你手动改过的分类」，只有手动记账 / 手动修改才记；美团 / 饿了么等混合平台按每次商品说明分类，不会一次打车后把所有外卖都锁成交通（或反过来）",
+    "账单导入兼容：金额带负号时按绝对值和收/支方向正常入账；支付宝旧版「收/支」为空时从「资金状态=已收入 / 已支出」补方向，余额宝收益等不再漏掉；金额支持 =\\\"1,234.56\\\" 公式包裹、引号、货币代码与全角空格，并加溢出保护",
+    "更新弹窗下载进度回调切回主线程再更新 Compose 状态，避免后台线程并发改状态；单元测试从 137 项扩充到 156 项全部通过；覆盖安装保留全部已有数据，更新前仍自动备份账本"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.31/light-ledger-v1.31.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.32/light-ledger-v1.32.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.31/light-ledger-v1.31.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.31/light-ledger-v1.31.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.31/light-ledger-v1.31.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.31/light-ledger-v1.31.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.32/light-ledger-v1.32.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.32/light-ledger-v1.32.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.32/light-ledger-v1.32.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.32/light-ledger-v1.32.apk"
   ],
-  "apkSize": 35859061,
-  "sha256": "07d330c2e3c2cf6c222533bdc7ab08154ab0e12b65d0465999b0eeeac75a0036",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.31"
+  "apkSize": 35696464,
+  "sha256": "70632577468f7bcf8d38739383995bbf6f1134cb2a672cf39539e2f32102b584",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.32"
 }

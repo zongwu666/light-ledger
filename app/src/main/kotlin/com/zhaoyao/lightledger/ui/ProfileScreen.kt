@@ -98,11 +98,6 @@ import java.time.LocalDate
 import java.util.Date
 import java.util.Locale
 
-private fun isListenerEnabled(context: Context): Boolean {
-    val enabled = Settings.Secure.getString(context.contentResolver, "enabled_notification_listeners") ?: return false
-    return enabled.split(':').any { it.contains(context.packageName) }
-}
-
 private fun queryDisplayName(context: Context, uri: Uri): String {
     var name = tr("账单文件")
     try {
@@ -141,7 +136,10 @@ fun ProfileScreen(
     var showTemplates by remember { mutableStateOf(false) }
     var resultMsg by remember { mutableStateOf<String?>(null) }
     var autoRecord by remember { mutableStateOf(prefs.getBoolean("auto_record", true)) }
-    var listenerOn by remember { mutableStateOf(isListenerEnabled(context)) }
+    var listenerOn by remember { mutableStateOf(PayNotificationListener.isListenerEnabled(context)) }
+    // v1.32：「通知使用权已开」不等于监听服务真的连上了；订阅服务真实连接状态用于状态提示
+    val notifyConnected by PayNotificationListener.connectedFlow.collectAsState()
+    val xiaomiDevice = remember { PayNotificationListener.isXiaomiDevice() }
     var a11yOn by remember { mutableStateOf(AutoBillAccessibilityService.isServiceEnabled(context)) }
     var diskAccess by remember { mutableStateOf(BillAutoDiscovery.hasAccess(context)) }
     val scanState by AutoBillAccessibilityService.state.collectAsState()
@@ -223,7 +221,7 @@ fun ProfileScreen(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                listenerOn = isListenerEnabled(context)
+                listenerOn = PayNotificationListener.isListenerEnabled(context)
                 a11yOn = AutoBillAccessibilityService.isServiceEnabled(context)
                 // v1.31：回到页面时同步无障碍监听状态与通知监听绑定，避免已开启却显示「需权限 / 等待连接」
                 runCatching { AutoBillAccessibilityService.refreshWatch(context) }
@@ -366,6 +364,7 @@ fun ProfileScreen(
             appendLine("时间：${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())}")
             appendLine("系统：Android ${Build.VERSION.RELEASE}（API ${Build.VERSION.SDK_INT}）/ ${Build.MANUFACTURER} ${Build.MODEL} / ${Build.DISPLAY}")
             appendLine("无障碍开关：${if (a11yOn) "已开启" else "未开启"}（isServiceEnabled=${AutoBillAccessibilityService.isServiceEnabled(context)}）")
+            appendLine("通知使用权：${if (listenerOn) "已开启" else "未开启"}（监听服务已连接=$notifyConnected，小米/澎湃系=${xiaomiDevice}）")
             appendLine("下载目录自动识别：${if (diskAccess) "已开启" else "未开启"}")
             appendLine("账单文件夹：${if (billFolderAuthorized) "已授权" else "未授权"}（可写=$billFolderWritable）")
             appendLine("常驻自动检测：${if (watchReady) "运行中（4秒轮询 + FileObserver）" else "未就绪"}")
@@ -559,11 +558,13 @@ fun ProfileScreen(
         2 -> tr("深色")
         else -> tr("跟随系统")
     }
+    val listenerReady = listenerOn && notifyConnected
     val payStatusText = when {
         !payWatchEnabled -> tr("已暂停")
-        autoRecord && listenerOn && payState.listening -> tr("自动入账中")
+        autoRecord && listenerReady && payState.listening -> tr("自动入账中")
         // v1.26：通知监听本身就能自动入账，无障碍没开时不再误显示成「等待连接」
-        autoRecord && listenerOn -> tr("自动入账中（通知）")
+        autoRecord && listenerReady -> tr("自动入账中（通知）")
+        autoRecord && listenerOn && !notifyConnected -> tr("已开启 · 通知监听未连接")
         autoRecord && payState.listening -> tr("自动入账中（无障碍）")
         autoRecord && a11yOn -> tr("已开启 · 无障碍连接中")
         autoRecord -> tr("已开启 · 需通知/无障碍权限")
@@ -852,7 +853,7 @@ fun ProfileScreen(
             CompactRow(tr("外观与语言"), "$themeText · ${Lang.current.nativeName}", onClick = { showAppearance = true })
             HorizontalDivider()
             CompactRow(tr("付款后自动识别"), payStatusText, onClick = {
-                listenerOn = isListenerEnabled(context)
+                listenerOn = PayNotificationListener.isListenerEnabled(context)
                 a11yOn = AutoBillAccessibilityService.isServiceEnabled(context)
                 runCatching { AutoBillAccessibilityService.refreshWatch(context) }
                 runCatching { PayNotificationListener.requestRebindIfNeeded(context) }
@@ -1138,8 +1139,10 @@ fun ProfileScreen(
                             Text(
                                 when {
                                     !payWatchEnabled -> tr("⚪ 已暂停：打开总开关后恢复识别")
-                                    autoRecord && listenerOn && payState.listening -> tr("🟢 自动记账中：支付成功页 / 支付通知 / 账单详情页都会直接入账，可在通知栏撤销")
-                                    autoRecord && listenerOn -> tr("🟢 通知自动记账中：支付成功通知会直接入账，可在通知栏撤销；无障碍未开启，暂时读不到支付成功页")
+                                    autoRecord && listenerOn && !notifyConnected ->
+                                        tr("🟡 通知使用权已开，但通知监听服务当前未连接：请在下方打开系统设置，把轻记的「通知使用权」关掉再打开一次")
+                                    autoRecord && listenerReady && payState.listening -> tr("🟢 自动记账中：支付成功页 / 支付通知 / 账单详情页都会直接入账，可在通知栏撤销")
+                                    autoRecord && listenerReady -> tr("🟢 通知自动记账中：支付成功通知会直接入账，可在通知栏撤销；无障碍未开启，暂时读不到支付成功页")
                                     autoRecord && payState.listening -> tr("🟢 无障碍自动记账中：支付成功页 / 账单详情页会直接入账；通知使用权未开，微信新版可能屏蔽无障碍节点，建议同时开启作为备用")
                                     autoRecord && a11yOn -> tr("🟡 无障碍已授权，等待系统连接服务；开启通知使用权可立即自动入账")
                                     autoRecord -> tr("🔴 还没开启权限：请至少开启「通知使用权」或下方无障碍服务，付款后才能自动入账")
@@ -1149,6 +1152,20 @@ fun ProfileScreen(
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                             )
+                            if (payWatchEnabled && listenerOn && !notifyConnected) {
+                                Text(
+                                    if (xiaomiDevice) {
+                                        tr("小米 / 红米 / 澎湃 OS 提示：请到系统设置把轻记的「通知使用权」关掉再打开一次（系统会重新绑定监听）；并确认轻记已开启自启动、省电策略为「无限制」。")
+                                    } else {
+                                        tr("覆盖安装或系统清理后台后可能出现这种情况：打开系统设置把轻记的「通知使用权」关掉再打开一次即可重新连接。")
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error,
+                                )
+                                OutlinedButton(onClick = { openNotificationSettings() }, modifier = Modifier.fillMaxWidth()) {
+                                    Text(tr("打开通知使用权设置（把轻记关掉再打开一次）"))
+                                }
+                            }
                             if (payState.lastHeadline.isNotBlank()) {
                                 Text(tr("上次识别：") + payState.lastHeadline, style = MaterialTheme.typography.bodySmall, fontWeight = FontWeight.Medium)
                             }

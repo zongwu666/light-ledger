@@ -292,13 +292,19 @@ class LedgerRepository(context: Context) {
         }
     }
 
-    /** 自动识别选分类：优先用你以前给这个商户改过的分类（商户记忆），其次关键词猜，最后「其他」 */
+    /** 自动识别选分类：优先用你以前手动改过的分类（商户记忆），其次关键词猜，最后「其他」 */
     fun categoryForAuto(merchant: String, note: String, type: Int): Category? {
         val cats = _categories.value
-        rememberedCategoryId(merchant, type)?.let { id ->
-            cats.firstOrNull { it.id == id && it.type == type }?.let { return it }
-        }
         val guess = AutoCategory.categoryNameForMerchant(merchant, note, type)
+        rememberedCategoryId(merchant, type)?.let { id ->
+            cats.firstOrNull { it.id == id && it.type == type }?.let { remembered ->
+                // v1.32：美团 / 饿了么这类混合平台，如果本次商品说明能明确识别出另一种分类（例如打车→交通），
+                // 以本次说明为准，避免旧记忆把同一平台的外卖和打车永远锁成同一类
+                val ambiguousConflict = AutoCategory.isAmbiguousPlatform(merchant) && note.isNotBlank() &&
+                    guess != "其他" && guess != remembered.name
+                if (!ambiguousConflict) return remembered
+            }
+        }
         return cats.firstOrNull { it.type == type && it.name == guess }
             ?: cats.firstOrNull { it.type == type && it.name == "其他" }
             ?: cats.firstOrNull { it.type == type }
@@ -316,6 +322,8 @@ class LedgerRepository(context: Context) {
     }
 
     private fun merchantKey(merchant: String, type: Int): String? {
+        // v1.32：微信支付 / 支付宝等泛称不能写进商户记忆（否则第一次的偶然分类会锁死之后所有通知的分类）
+        if (RecordDedupe.isGenericMerchant(merchant)) return null
         val m = merchant.trim().lowercase(java.util.Locale.ROOT)
         if (m.isEmpty()) return null
         return "$type|${m.take(32)}"
@@ -444,10 +452,10 @@ class LedgerRepository(context: Context) {
     }
 
     @Synchronized
-    fun addRecord(record: TxRecord): Long {
+    fun addRecord(record: TxRecord, rememberCategory: Boolean = true): Long {
         awaitReady()
         val id = db.writableDatabase.insert("transactions", null, recordValues(record))
-        if (id > 0) rememberMerchant(record.merchant, record.type, record.categoryId)
+        if (id > 0 && rememberCategory) rememberMerchant(record.merchant, record.type, record.categoryId)
         reloadInternal()
         return id
     }
@@ -491,7 +499,7 @@ class LedgerRepository(context: Context) {
             "transactions", null, values, SQLiteDatabase.CONFLICT_IGNORE
         )
         if (id > 0) {
-            rememberMerchant(record.merchant, record.type, record.categoryId)
+            // v1.32：删除记录时商户记忆并未清除，撤销恢复无需再次写入（自动记账也不应污染商户记忆）
             reloadInternal()
         }
         return id
@@ -629,7 +637,6 @@ class LedgerRepository(context: Context) {
         // v1.23：统一去重器。除了交易单号 / 完全相同时间，还能识别「付款时自动记的一笔 + 之后导入账单」
         // 之间相差几秒的同一笔交易，以及跨年度重叠账单里带 #2 后缀的同一单号。
         val deduper = RecordDedupe.Deduper(_records.value)
-        val merchantAdds = LinkedHashMap<String, Long>()
         val d = db.writableDatabase
         var inserted = 0
         var skipped = 0
@@ -641,11 +648,6 @@ class LedgerRepository(context: Context) {
                     continue
                 }
                 d.insert("transactions", null, recordValues(r))
-                if (r.categoryId > 0) {
-                    merchantKey(r.merchant, r.type)?.let { k ->
-                        if (!merchantAdds.containsKey(k)) merchantAdds[k] = r.categoryId
-                    }
-                }
                 deduper.add(r)
                 inserted++
             }
@@ -653,7 +655,7 @@ class LedgerRepository(context: Context) {
         } finally {
             d.endTransaction()
         }
-        mergeMerchantMemory(merchantAdds)
+        // v1.32：批量导入的分类是自动猜测出来的，不写入商户记忆（只有用户手动记账 / 手动改分类才记）
         reloadInternal()
         return inserted to skipped
     }

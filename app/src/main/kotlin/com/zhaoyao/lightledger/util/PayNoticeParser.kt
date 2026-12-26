@@ -39,7 +39,9 @@ object PayNoticeParser {
 
     private val PAY_WORDS = listOf(
         "已支付", "支付成功", "付款成功", "已付款", "成功付款", "付款金额", "支出", "消费",
+        "已扣款", "扣款成功", "成功扣款",
         "转账成功", "转账完成", "已转账", "成功转账", "你已转账", "成功向", "已成功向",
+        "已转给", "转给", "转账至", "转至",
     )
     private val SHOP_PAY_WORDS = listOf("支付成功", "付款成功", "已付款", "已支付", "支付完成", "付款完成", "成功付款", "扣款成功")
 
@@ -56,7 +58,7 @@ object PayNoticeParser {
         "等待确认收款", "已收钱", "收到转账", "请收款", "收款到账", "收款成功", "到账成功",
     )
 
-    private val TRANSFER_TO_NAME = Regex("(?:已)?转账给\\s*([^\\s¥￥,，。:：]{1,20})")
+    private val TRANSFER_TO_NAME = Regex("(?:已)?(?:转账给|转给|转账至|转至)\\s*([^\\s¥￥,，。:：]{1,20})")
     private val TRANSFER_BY_NAME = Regex("向\\s*([^\\s¥￥,，。:：]{1,20})\\s*转账")
     private val GENERIC_NAMES = setOf("对方", "朋友", "好友", "他人", "零钱", "银行卡", "你", "您")
 
@@ -94,7 +96,7 @@ object PayNoticeParser {
         if (amount <= 0L) return null
 
         val transferName = if (!isShopping) transferRecipientName(combined) else null
-        val isTransfer = transferName != null || (!isShopping && listOf("转账成功", "转账完成", "已转账", "成功转账", "你已转账").any { combined.contains(it) })
+        val isTransfer = transferName != null || (!isShopping && listOf("转账成功", "转账完成", "已转账", "成功转账", "你已转账", "转给", "转账至").any { combined.contains(it) })
 
         // 商户名：转账优先用收款人；购物 App 直接用平台名；
         // 微信 / 支付宝等：真实商户标题优先，标题只是「交易提醒 / 支付成功」等泛化文案时改从正文「收款方：XX」提取

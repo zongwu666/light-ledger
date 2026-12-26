@@ -34,15 +34,22 @@ fun centsToYuan(cents: Long): String {
     return (if (neg) "-" else "") + "¥" + grouped + "." + frac
 }
 
-/** "12.5" / "¥1,234.56" -> cents */
+/** "12.5" / "¥1,234.56" / "=1,234.56" / "CNY 8.80" -> cents（v1.32：清洗引号 / 等号 / 全角空格并防止溢出） */
 fun parseYuanToCents(text: String): Long? {
-    val cleaned = text.trim()
-        .replace("¥", "").replace("￥", "").replace(",", "").replace("元", "")
-        .replace(" ", "")
+    val cleaned = text.removePrefix("\uFEFF").trim()
+        .replace("−", "-")
+        .replace("¥", "").replace("￥", "")
+        .replace(",", "").replace("，", "")
+        .replace("元", "")
+        .replace("CNY", "", ignoreCase = true).replace("RMB", "", ignoreCase = true)
+        .replace("\"", "").replace("'", "").replace("=", "")
+        .filterNot { it.isWhitespace() || it == '\u00A0' || it == '\u3000' }
     if (cleaned.isEmpty()) return null
     return try {
-        BigDecimal(cleaned).multiply(BigDecimal(100)).setScale(0, RoundingMode.HALF_UP).toLong()
-    } catch (e: Exception) {
+        val cents = BigDecimal(cleaned).multiply(BigDecimal(100)).setScale(0, RoundingMode.HALF_UP)
+        if (cents < BigDecimal(Long.MIN_VALUE) || cents > BigDecimal(Long.MAX_VALUE)) return null
+        cents.toLong()
+    } catch (_: Exception) {
         null
     }
 }
@@ -50,8 +57,8 @@ fun parseYuanToCents(text: String): Long? {
 /** 从支付通知文案里提取金额（v1.26：支持 ¥1,234.50 千分位，避免只截到逗号前的数字） */
 private val NOTIFY_AMOUNT_YUAN_RE = Regex("(?:¥|￥|人民币)?\\s*((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?)\\s*元")
 private val NOTIFY_AMOUNT_SYMBOL_RE = Regex("(?:¥|￥)\\s*((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?)")
-private val NOTIFY_PAY_CONTEXT_RE = Regex("(已支付|支付成功|付款成功|已付款|成功付款|付款金额|实付|支付|付款|消费|扣款|转账)")
-private val NOTIFY_DISCOUNT_CONTEXT_RE = Regex("(优惠|立减|满减|红包|抵扣|返现|折扣|券|省)")
+private val NOTIFY_PAY_CONTEXT_RE = Regex("(已支付|支付成功|付款成功|已付款|成功付款|付款金额|实付|支付|付款|消费|支出|扣款|转账)")
+private val NOTIFY_DISCOUNT_CONTEXT_RE = Regex("(优惠|立减|满减|红包|抵扣|返现|折扣|券|省|奖励|赠|抽奖|中奖|代金)")
 
 private data class AmountCandidate(val start: Int, val end: Int, val cents: Long)
 
@@ -96,10 +103,23 @@ fun parseNotificationAmount(text: String): Long? {
 
     data class Scored(val candidate: AmountCandidate, val distance: Int)
 
+    // v1.32：除了金额前面的「已支付 / 实付 / 消费」，也识别金额紧跟的「的支出 / 消费 / 付款…」
+    // （支付宝真实通知就是「你有一笔3.54元的支出，点击领1元话费券」这种金额在关键词前面的写法）
+    fun postPayDistance(c: AmountCandidate): Int? {
+        val suffix = text.substring(c.end, minOf(text.length, c.end + 5))
+        val m = NOTIFY_PAY_CONTEXT_RE.find(suffix) ?: return null
+        return m.range.first
+    }
+
     val withPayContext = pool.mapNotNull { c ->
         val prefix = text.substring(maxOf(0, c.start - 12), c.start)
-        val dist = lastKeywordDistance(prefix, NOTIFY_PAY_CONTEXT_RE)
-        if (dist != null && dist <= 8) Scored(c, dist) else null
+        val preDist = lastKeywordDistance(prefix, NOTIFY_PAY_CONTEXT_RE)
+        val postDist = postPayDistance(c)
+        when {
+            postDist != null -> Scored(c, postDist)
+            preDist != null && preDist <= 8 -> Scored(c, preDist + 1)
+            else -> null
+        }
     }
     val chosen = withPayContext.minWithOrNull(compareBy<Scored> { it.distance }.thenBy { it.candidate.start })?.candidate
         ?: pool.first()

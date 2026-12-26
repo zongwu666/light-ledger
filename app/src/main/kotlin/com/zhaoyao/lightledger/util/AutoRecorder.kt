@@ -53,7 +53,8 @@ object AutoRecorder {
             source = prefill.source.ifBlank { "auto" },
             extId = prefill.extId,
         )
-        val id = repo.addRecord(record)
+        // v1.32：自动分类不算「用户改过的分类」，不写入商户记忆，避免下一次同平台不同店铺被锁死成第一次的分类
+        val id = repo.addRecord(record, rememberCategory = false)
         return AutoRecordOutcome(id > 0, false, id, catName)
     }
 

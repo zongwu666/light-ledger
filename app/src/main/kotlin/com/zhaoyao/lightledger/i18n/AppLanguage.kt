@@ -53,6 +53,7 @@ fun translate(zh: String, lang: AppLanguage): String {
         else -> return zh
     }
     map[zh]?.let { return it }
+    V132_MAP[lang]?.get(zh)?.let { return it }
     V122_MAP[lang]?.get(zh)?.let { return it }
     V118_MAP[lang]?.get(zh)?.let { return it }
     V117_MAP[lang]?.get(zh)?.let { return it }

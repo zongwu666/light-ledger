@@ -140,6 +140,8 @@ object BillImporter {
         // v1.31：支付宝同时有「交易创建时间」和「付款时间」，部分收入 / 转账行付款时间为空，回退到创建时间
         val iTimeFallback = col(listOf("交易创建时间", "创建时间", "下单时间", "订单创建时间"))
         val iDir = col(listOf("收/支", "收支"))
+        // v1.32：支付宝旧版流水里余额宝收益等收入行的「收/支」可能为空，方向写在「资金状态=已收入/已支出」里
+        val iFundStatus = col(listOf("资金状态", "收支状态"))
         val iAmount = col(listOf("金额(元)", "金额（元）", "金额", "交易金额"))
         val iMerchant = col(listOf("交易对方", "商户名称", "交易商户", "对方户名", "商户"))
         val iGoods = col(listOf("商品说明", "商品", "交易说明", "商品名称", "交易备注"))
@@ -180,7 +182,13 @@ object BillImporter {
             val timeStr = cell(iTime).ifBlank { if (iTimeFallback >= 0 && iTimeFallback != iTime) cell(iTimeFallback) else "" }
             if (parseDateTimeMillis(timeStr) == null) continue
 
-            val dir = cell(iDir)
+            val dirRaw = cell(iDir)
+            val fund = if (iFundStatus >= 0 && iFundStatus != iDir) cell(iFundStatus) else ""
+            val dir = if (dirRaw.isNotBlank()) dirRaw else when {
+                fund.contains("已收入") || fund == "收入" || fund.contains("已收款") || fund == "已收" -> "收入"
+                fund.contains("已支出") || fund == "支出" || fund.contains("已付款") -> "支出"
+                else -> ""
+            }
             val type = when {
                 dir.contains("不计") -> { skipped++; continue }
                 dir == "支出" || dir == "支" || dir.contains("支出") -> TYPE_EXPENSE
@@ -190,7 +198,9 @@ object BillImporter {
             val status = cell(iStatus)
             if (PAY_SKIP_STATUS.any { status.contains(it) }) { skipped++; continue }
 
-            val amount = parseYuanToCents(cell(iAmount).replace("+", "")) ?: run { skipped++; continue }
+            // v1.32：部分平台模板的「金额」列带负号，不能直接丢弃；统一按绝对值和「收/支」方向记账
+            val parsedAmount = parseYuanToCents(cell(iAmount).replace("+", "")) ?: run { skipped++; continue }
+            val amount = kotlin.math.abs(parsedAmount)
             if (amount <= 0) { skipped++; continue }
             val timeMillis = parseDateTimeMillis(timeStr) ?: run { skipped++; continue }
 
@@ -279,7 +289,9 @@ object BillImporter {
             val status = cell(iStatus)
             if (ORDER_SKIP_STATUS.any { status.contains(it) }) { skipped++; continue }
 
-            val amount = parseYuanToCents(cell(iAmount).replace("+", "")) ?: run { skipped++; continue }
+            val amount = kotlin.math.abs(
+                parseYuanToCents(cell(iAmount).replace("+", "")) ?: run { skipped++; continue }
+            )
             if (amount <= 0) { skipped++; continue }
 
             val shop = cell(iMerchant).ifBlank { platformName }
