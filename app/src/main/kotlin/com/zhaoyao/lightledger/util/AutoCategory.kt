@@ -30,7 +30,7 @@ object AutoCategory {
     )
 
     private val transportKeywords = listOf(
-        "滴滴", "花小猪", "T3出行", "曹操出行", "高德打车", "打车", "出租", "网约车", "顺风车",
+        "滴滴", "花小猪", "T3出行", "曹操出行", "高德打车", "打车", "出租", "网约车", "顺风车", "快车", "专车", "拼车", "骑行",
         "地铁", "公交", "轨道交通", "乘车码", "通卡", "一卡通", "交通卡",
         "哈啰", "青桔", "美团单车", "共享单车", "单车", "12306", "铁路", "火车", "高铁", "动车",
         "航空", "机票", "机场", "船票", "加油", "中国石化", "中石化", "中国石油", "中石油", "壳牌", "道达尔",
@@ -98,6 +98,13 @@ object AutoCategory {
     fun categoryNameFor(text: String, type: Int): String {
         val t = text.trim()
         if (t.isEmpty()) return "其他"
+        if (type != TYPE_INCOME) {
+            if (mealStores.any { t.contains(it, ignoreCase = true) }) return "餐饮"
+            val dHit = diningKeywords.any { t.contains(it, ignoreCase = true) }
+            val tHit = transportKeywords.any { t.contains(it, ignoreCase = true) }
+            // v1.31：像「美团打车」「美团单车」这种同时带餐饮平台名和交通词的，按交通算
+            if (dHit && tHit) return "交通"
+        }
         val rules = if (type == TYPE_INCOME) incomeRules else expenseRules
         for ((keywords, name) in rules) {
             if (keywords.any { t.contains(it, ignoreCase = true) }) return name
@@ -117,10 +124,24 @@ object AutoCategory {
             val tHit = transportKeywords.any { merchant.contains(it, ignoreCase = true) }
             if (dHit && tHit) return "交通"
             val byMerchant = categoryNameFor(merchant, type)
-            if (byMerchant != "其他") return byMerchant
+            if (byMerchant != "其他") {
+                // v1.31：「美团」「美团外卖」「饿了么」既是餐饮平台也可能是打车/单车平台；
+                // 当商户名只有平台泛称时，以商品说明（打车 / 快车 / 单车…）为准，避免把打车记成吃饭
+                if (byMerchant == "餐饮" && isAmbiguousFoodPlatform(merchant) && detail.isNotBlank()) {
+                    val byDetail = categoryNameFor(detail, type)
+                    if (byDetail != "其他" && byDetail != "餐饮") return byDetail
+                }
+                return byMerchant
+            }
         }
         val byDetail = categoryNameFor(detail, type)
         if (byDetail != "其他") return byDetail
         return categoryNameFor("$merchant $detail", type)
+    }
+
+    private fun isAmbiguousFoodPlatform(merchant: String): Boolean {
+        var rest = merchant.trim()
+        for (w in listOf("美团", "饿了么", "外卖")) rest = rest.replace(w, "")
+        return rest.none { it.isLetterOrDigit() }
     }
 }

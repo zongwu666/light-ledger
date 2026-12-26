@@ -80,6 +80,7 @@ import com.zhaoyao.lightledger.data.TYPE_EXPENSE
 import com.zhaoyao.lightledger.data.TYPE_INCOME
 import com.zhaoyao.lightledger.data.Template
 import com.zhaoyao.lightledger.service.AutoBillAccessibilityService
+import com.zhaoyao.lightledger.service.PayNotificationListener
 import com.zhaoyao.lightledger.util.BackupCodec
 import com.zhaoyao.lightledger.util.BillAutoDiscovery
 import com.zhaoyao.lightledger.util.BillInboxWatcher
@@ -206,6 +207,7 @@ fun ProfileScreen(
     fun savePayPref(key: String, value: Boolean) {
         prefs.edit().putBoolean(key, value).apply()
         AutoBillAccessibilityService.refreshWatch(context)
+        runCatching { PayNotificationListener.requestRebindIfNeeded(context) }
     }
 
     val incomingBackup by BackupInbox.incoming.collectAsState()
@@ -223,6 +225,9 @@ fun ProfileScreen(
             if (event == Lifecycle.Event.ON_RESUME) {
                 listenerOn = isListenerEnabled(context)
                 a11yOn = AutoBillAccessibilityService.isServiceEnabled(context)
+                // v1.31：回到页面时同步无障碍监听状态与通知监听绑定，避免已开启却显示「需权限 / 等待连接」
+                runCatching { AutoBillAccessibilityService.refreshWatch(context) }
+                runCatching { PayNotificationListener.requestRebindIfNeeded(context) }
                 diskAccess = BillAutoDiscovery.hasAccess(context)
                 val savedTree = prefs.getString("bill_tree_uri", null)?.takeIf { it.isNotBlank() }?.let { Uri.parse(it) }
                 savedFolderConfigured = savedTree != null
@@ -560,6 +565,7 @@ fun ProfileScreen(
         // v1.26：通知监听本身就能自动入账，无障碍没开时不再误显示成「等待连接」
         autoRecord && listenerOn -> tr("自动入账中（通知）")
         autoRecord && payState.listening -> tr("自动入账中（无障碍）")
+        autoRecord && a11yOn -> tr("已开启 · 无障碍连接中")
         autoRecord -> tr("已开启 · 需通知/无障碍权限")
         !a11yOn -> tr("确认提醒 · 未开无障碍")
         payState.listening -> tr("确认提醒 · 监听中")
@@ -845,7 +851,13 @@ fun ProfileScreen(
             HorizontalDivider()
             CompactRow(tr("外观与语言"), "$themeText · ${Lang.current.nativeName}", onClick = { showAppearance = true })
             HorizontalDivider()
-            CompactRow(tr("付款后自动识别"), payStatusText, onClick = { showPayDialog = true })
+            CompactRow(tr("付款后自动识别"), payStatusText, onClick = {
+                listenerOn = isListenerEnabled(context)
+                a11yOn = AutoBillAccessibilityService.isServiceEnabled(context)
+                runCatching { AutoBillAccessibilityService.refreshWatch(context) }
+                runCatching { PayNotificationListener.requestRebindIfNeeded(context) }
+                showPayDialog = true
+            })
             HorizontalDivider()
             CompactRow(
                 tr("隐私与安全"),
@@ -1094,7 +1106,7 @@ fun ProfileScreen(
                     }
                     PaySwitchRow(tr("付款完成后自动入账"), tr("开启后不再弹确认卡，直接写入账本；通知栏可撤销"), autoRecord) { checked ->
                         autoRecord = checked
-                        prefs.edit().putBoolean("auto_record", checked).apply()
+                        savePayPref("auto_record", checked)
                     }
                     HorizontalDivider()
                     PaySwitchRow(tr("付款后自动识别总开关"), tr("关闭后完全不读支付页面和支付通知，常驻通知也一起收起"), payWatchEnabled) { checked ->
@@ -1129,6 +1141,7 @@ fun ProfileScreen(
                                     autoRecord && listenerOn && payState.listening -> tr("🟢 自动记账中：支付成功页 / 支付通知 / 账单详情页都会直接入账，可在通知栏撤销")
                                     autoRecord && listenerOn -> tr("🟢 通知自动记账中：支付成功通知会直接入账，可在通知栏撤销；无障碍未开启，暂时读不到支付成功页")
                                     autoRecord && payState.listening -> tr("🟢 无障碍自动记账中：支付成功页 / 账单详情页会直接入账；通知使用权未开，微信新版可能屏蔽无障碍节点，建议同时开启作为备用")
+                                    autoRecord && a11yOn -> tr("🟡 无障碍已授权，等待系统连接服务；开启通知使用权可立即自动入账")
                                     autoRecord -> tr("🔴 还没开启权限：请至少开启「通知使用权」或下方无障碍服务，付款后才能自动入账")
                                     !a11yOn -> tr("⚪ 还没开启无障碍服务")
                                     payState.listening -> tr("🟢 正在监听：付完款会弹确认卡，点「记一笔」才会入库")

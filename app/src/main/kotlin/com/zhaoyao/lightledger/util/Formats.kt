@@ -50,10 +50,60 @@ fun parseYuanToCents(text: String): Long? {
 /** 从支付通知文案里提取金额（v1.26：支持 ¥1,234.50 千分位，避免只截到逗号前的数字） */
 private val NOTIFY_AMOUNT_YUAN_RE = Regex("(?:¥|￥|人民币)?\\s*((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?)\\s*元")
 private val NOTIFY_AMOUNT_SYMBOL_RE = Regex("(?:¥|￥)\\s*((?:\\d{1,3}(?:,\\d{3})+|\\d+)(?:\\.\\d{1,2})?)")
+private val NOTIFY_PAY_CONTEXT_RE = Regex("(已支付|支付成功|付款成功|已付款|成功付款|付款金额|实付|支付|付款|消费|扣款|转账)")
+private val NOTIFY_DISCOUNT_CONTEXT_RE = Regex("(优惠|立减|满减|红包|抵扣|返现|折扣|券|省)")
 
+private data class AmountCandidate(val start: Int, val end: Int, val cents: Long)
+
+/**
+ * v1.31：通知里可能同时有「红包 / 优惠」金额和实付金额（例如「使用5元红包，实付25元」
+ * 「支付成功，立减1元，实付11元」），以前一律取第一个金额会记错。
+ * 现在优先取靠近「实付 / 已支付 / 转账 / 消费」等关键词、且不紧挨着「优惠 / 立减 / 红包」的金额。
+ */
 fun parseNotificationAmount(text: String): Long? {
-    val m = NOTIFY_AMOUNT_YUAN_RE.find(text) ?: NOTIFY_AMOUNT_SYMBOL_RE.find(text) ?: return null
-    return parseYuanToCents(m.groupValues[1])
+    val candidates = ArrayList<AmountCandidate>()
+    for (re in listOf(NOTIFY_AMOUNT_YUAN_RE, NOTIFY_AMOUNT_SYMBOL_RE)) {
+        for (m in re.findAll(text)) {
+            val cents = parseYuanToCents(m.groupValues[1]) ?: continue
+            val start = m.range.first
+            if (candidates.none { it.start == start }) {
+                candidates.add(AmountCandidate(start, m.range.last + 1, cents))
+            }
+        }
+    }
+    if (candidates.isEmpty()) return null
+    candidates.sortBy { it.start }
+
+    fun lastKeywordDistance(prefix: String, re: Regex): Int? {
+        val m = re.findAll(prefix).lastOrNull() ?: return null
+        return prefix.length - (m.range.last + 1)
+    }
+
+    fun isDiscount(c: AmountCandidate): Boolean {
+        val prefix = text.substring(maxOf(0, c.start - 12), c.start)
+        val suffix = text.substring(c.end, minOf(text.length, c.end + 4))
+        val discDist = lastKeywordDistance(prefix, NOTIFY_DISCOUNT_CONTEXT_RE)
+        val payDist = lastKeywordDistance(prefix, NOTIFY_PAY_CONTEXT_RE)
+        // v1.31：如果紧挨金额的是「实付 / 已支付 / 付款…」等支付词，即使前 3 个字里出现「红包 / 优惠」
+        // （例如「红包，实付25元」）也不能把实付金额当成优惠金额排除
+        val prefixDisc = discDist != null && discDist <= 3 && (payDist == null || discDist < payDist)
+        val suffixDisc = NOTIFY_DISCOUNT_CONTEXT_RE.containsMatchIn(suffix.take(3))
+        return prefixDisc || suffixDisc
+    }
+
+    val nonDiscount = candidates.filterNot(::isDiscount)
+    val pool = if (nonDiscount.isNotEmpty()) nonDiscount else candidates
+
+    data class Scored(val candidate: AmountCandidate, val distance: Int)
+
+    val withPayContext = pool.mapNotNull { c ->
+        val prefix = text.substring(maxOf(0, c.start - 12), c.start)
+        val dist = lastKeywordDistance(prefix, NOTIFY_PAY_CONTEXT_RE)
+        if (dist != null && dist <= 8) Scored(c, dist) else null
+    }
+    val chosen = withPayContext.minWithOrNull(compareBy<Scored> { it.distance }.thenBy { it.candidate.start })?.candidate
+        ?: pool.first()
+    return chosen.cents
 }
 
 /** 数字键盘算式求值：支持 + 和 -，例如 "12+8" -> 20；不合法返回 null */
