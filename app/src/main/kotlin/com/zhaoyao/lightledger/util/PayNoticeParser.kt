@@ -4,6 +4,8 @@ package com.zhaoyao.lightledger.util
  * 纯逻辑：从支付类 App 的通知文案里判断「这是一笔已经完成的付款 / 转账」并抽出金额、商户。
  * v1.30：补齐转账成功通知（「你已转账给张三 ¥100.00」「向张三转账成功」），
  * 同时排除别人转给你的通知（「张三向你转账」「转账给你」「请收款」等）。
+ * v1.31：修复「收款方：XX」被宽泛的「收款」关键词误排除、通知标题是「交易提醒」时商户名错误、
+ * 金额混入优惠/红包金额等问题。
  */
 object PayNoticeParser {
 
@@ -37,26 +39,50 @@ object PayNoticeParser {
 
     private val PAY_WORDS = listOf(
         "已支付", "支付成功", "付款成功", "已付款", "成功付款", "付款金额", "支出", "消费",
-        "转账成功", "转账完成", "已转账", "成功转账", "你已转账",
+        "转账成功", "转账完成", "已转账", "成功转账", "你已转账", "成功向", "已成功向",
     )
     private val SHOP_PAY_WORDS = listOf("支付成功", "付款成功", "已付款", "已支付", "支付完成", "付款完成", "成功付款", "扣款成功")
+
+    /**
+     * v1.31：不再用宽泛的「收款」「到账」做排除——付款通知常带「收款方：肯德基」「收款方已到账」，
+     * 以前会被误当成收款通知丢掉。这里只保留明确的「别人转给你 / 未完成 / 退款」短语；
+     * 收款方发来的入账通知本身不含 PAY_WORDS，也不会被误记成支出。
+     */
     private val EXCLUDE_WORDS = listOf(
-        "收款", "到账", "退款", "退货", "待付款", "未付款", "未支付", "待支付", "去支付", "请支付", "支付失败", "扣款失败",
-        // v1.30：别人转给你的 / 还没确认收款的转账通知不能记成支出
-        "向你转账", "向你发起转账", "向你的转账", "转账给你", "转给你", "待你确认", "待确认收款", "等待确认收款",
-        "已收钱", "收到转账", "退款", "已退回",
+        "退款", "退货", "已退回", "待付款", "未付款", "未支付", "待支付", "去支付", "请支付",
+        "支付失败", "扣款失败", "交易关闭", "订单关闭",
+        // 别人转给你的 / 还没确认收款的转账通知不能记成支出
+        "向你转账", "向你发起转账", "向你的转账", "转账给你", "转给你", "待你确认", "待确认收款",
+        "等待确认收款", "已收钱", "收到转账", "请收款", "收款到账", "收款成功", "到账成功",
     )
 
     private val TRANSFER_TO_NAME = Regex("(?:已)?转账给\\s*([^\\s¥￥,，。:：]{1,20})")
     private val TRANSFER_BY_NAME = Regex("向\\s*([^\\s¥￥,，。:：]{1,20})\\s*转账")
     private val GENERIC_NAMES = setOf("对方", "朋友", "好友", "他人", "零钱", "银行卡", "你", "您")
 
+    /** 支付通知正文里的收款方（「收款方：肯德基」「商户：瑞幸咖啡」） */
+    private val PAYEE_NAME = Regex("(?:收款方|收款人|商户名称|商家名称|商户|商家)[:：]\\s*([^\\s,，。;；¥￥]{1,30})")
+
+    /** 这些标题只是通知类型 / 平台名，不是真实商户名，不能拿来当商户 */
+    private val GENERIC_TITLES = listOf(
+        "微信支付", "微信", "支付宝", "支付", "付款", "交易提醒", "支付提醒", "付款提醒", "消费提醒",
+        "账单提醒", "扣款提醒", "通知", "服务通知", "消息", "支付成功", "付款成功", "交易成功",
+    )
+
     fun labelFor(pkg: String, debuggable: Boolean): String? =
         APP_LABELS[pkg] ?: if (debuggable && pkg == "com.android.shell") "测试支付" else null
+
+    /** 分平台开关在 settings.xml 里的键；返回 null 表示该平台只受总开关控制 */
+    fun watchPrefKey(pkg: String): String? = when (pkg) {
+        "com.tencent.mm" -> "pay_watch_wechat"
+        "com.eg.android.AlipayGphone" -> "pay_watch_alipay"
+        else -> null
+    }
 
     fun parse(pkg: String, titleRaw: String, textRaw: String, debuggable: Boolean): Parsed? {
         val label = labelFor(pkg, debuggable) ?: return null
         val isShopping = pkg in SHOPPING_APPS
+        val title = titleRaw.trim()
         val combined = "$titleRaw $textRaw".trim()
         if (combined.isBlank()) return null
 
@@ -65,19 +91,37 @@ object PayNoticeParser {
         if (EXCLUDE_WORDS.any { combined.contains(it) }) return null
 
         val amount = parseNotificationAmount(combined) ?: return null
+        if (amount <= 0L) return null
 
         val transferName = if (!isShopping) transferRecipientName(combined) else null
         val isTransfer = transferName != null || (!isShopping && listOf("转账成功", "转账完成", "已转账", "成功转账", "你已转账").any { combined.contains(it) })
 
-        // 商户名：转账优先用收款人；购物 App 直接用平台名；微信 / 支付宝等若标题是商户名（不是「微信支付」「支付宝」）就用标题
+        // 商户名：转账优先用收款人；购物 App 直接用平台名；
+        // 微信 / 支付宝等：真实商户标题优先，标题只是「交易提醒 / 支付成功」等泛化文案时改从正文「收款方：XX」提取
         val merchant = when {
             isShopping -> label
             transferName != null -> transferName
-            titleRaw.isNotBlank() && !titleRaw.contains("微信") && !titleRaw.contains("支付宝") &&
-                !titleRaw.contains("转账") -> titleRaw.trim()
-            else -> if (isTransfer) "$label 转账" else label
+            title.isNotBlank() && !isGenericTitle(title) -> title
+            isTransfer -> payeeNameFromText(textRaw) ?: "$label 转账"
+            else -> payeeNameFromText(textRaw) ?: label
         }
         return Parsed(label, amount, merchant, isShopping, isTransfer, combined)
+    }
+
+    private fun isGenericTitle(title: String): Boolean {
+        val t = title.trim(' ', '\n', '\t', '·', '•', '|', '-')
+        if (t.isEmpty()) return true
+        if (t in GENERIC_TITLES) return true
+        return t.contains("微信") || t.contains("支付宝") || t.contains("转账") ||
+            t.contains("提醒") || t.contains("通知") || t == "支付成功" || t == "付款成功"
+    }
+
+    private fun payeeNameFromText(text: String): String? {
+        val raw = PAYEE_NAME.find(text)?.groupValues?.get(1) ?: return null
+        val name = raw.trim(' ', '：', ':', '，', ',', '。', '.', '>', '›', '·', '•')
+        if (name.isEmpty() || name in GENERIC_NAMES) return null
+        if (name.all { it.isDigit() }) return null
+        return name
     }
 
     private fun transferRecipientName(combined: String): String? {

@@ -286,6 +286,8 @@ class LedgerRepository(context: Context) {
             if (diff > windowMs) return@any false
             if (probe.isBlank() || it.merchant.isBlank()) return@any true
             if (RecordDedupe.merchantCompatible(probe, it.merchant)) return@any true
+            // v1.31：平台泛称（微信支付 / 支付宝 / 淘宝等）与真实店名不算不同商户
+            if (RecordDedupe.isGenericMerchant(probe) || RecordDedupe.isGenericMerchant(it.merchant)) return@any true
             diff <= 20_000L
         }
     }

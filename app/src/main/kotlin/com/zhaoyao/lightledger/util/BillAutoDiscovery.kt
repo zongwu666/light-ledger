@@ -242,8 +242,11 @@ object BillAutoDiscovery {
         // 优先：移入用户选择的账单文件夹
         if (treeUri != null) {
             if (source != null && isSourceDirectlyInsideTree(treeUri, source)) return null
-            val targetName = uniqueTreeName(context, treeUri, safeName, bytes.size.toLong())
-            val alreadyExists = targetName == safeName && treeHasSameFile(context, treeUri, safeName, bytes)
+            val existingNames = treeChildNames(context, treeUri)
+            val sameContent = safeName in existingNames && treeHasSameFile(context, treeUri, safeName, bytes)
+            // v1.31：只要同名但内容不同就换名，哪怕文件大小碰巧一样，也绝不覆盖旧账单
+            val targetName = if (!sameContent && safeName in existingNames) uniqueNameFor(safeName, existingNames) else safeName
+            val alreadyExists = sameContent
             val ok = alreadyExists || archiveToTree(context, treeUri, targetName, bytes)
             if (ok) {
                 val deleted = if (source != null && source.exists()) runCatching { source.delete() }.getOrDefault(false) else true
@@ -267,7 +270,8 @@ object BillAutoDiscovery {
                 if (sameContent) {
                     sameExists = true
                 } else {
-                    dst = File(dir, "${safeName.substringBeforeLast('.')}_${System.currentTimeMillis()}.${safeName.substringAfterLast('.')}")
+                    val taken = dir.listFiles()?.map { it.name }?.toSet() ?: emptySet()
+                    dst = File(dir, uniqueNameFor(safeName, taken))
                 }
             }
             if (sameExists) {
@@ -368,35 +372,44 @@ object BillAutoDiscovery {
         }
     }
 
-    /** 目标文件夹已有同名不同大小的文件时换一个名字，避免覆盖旧账单 */
-    private fun uniqueTreeName(context: Context, treeUri: Uri, name: String, size: Long): String {
-        return try {
+    /** 列出目标文件夹根目录里的文件名（用于安全改名；查询失败返回空集合） */
+    private fun treeChildNames(context: Context, treeUri: Uri): Set<String> {
+        val out = HashSet<String>()
+        try {
             val rootId = DocumentsContract.getTreeDocumentId(treeUri)
             val children = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, rootId)
-            var sameNameOtherSize = false
             context.contentResolver.query(
                 children,
-                arrayOf(
-                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
-                    DocumentsContract.Document.COLUMN_SIZE,
-                ),
+                arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
                 null, null, null,
             )?.use { c ->
-                while (c.moveToNext()) {
-                    if (c.getString(0) == name && c.getLong(1) != size) {
-                        sameNameOtherSize = true
-                        break
-                    }
-                }
+                while (c.moveToNext()) c.getString(0)?.let { out.add(it) }
             }
-            if (sameNameOtherSize) {
-                val dot = name.lastIndexOf('.')
-                if (dot > 0) "${name.substring(0, dot)}_${System.currentTimeMillis()}${name.substring(dot)}"
-                else "${name}_${System.currentTimeMillis()}"
-            } else name
         } catch (_: Throwable) {
-            name
         }
+        return out
+    }
+
+    /** 同名文件已存在（且内容不同）时生成不冲突的新文件名，保留扩展名 */
+    internal fun uniqueNameFor(name: String, taken: Set<String>, stamp: Long = System.currentTimeMillis()): String {
+        if (name !in taken) return name
+        val dot = name.lastIndexOf('.')
+        val stem: String
+        val ext: String
+        if (dot > 0) {
+            stem = name.substring(0, dot)
+            ext = name.substring(dot)
+        } else {
+            stem = name
+            ext = ""
+        }
+        var candidate = "${stem}_$stamp$ext"
+        var n = 2
+        while (candidate in taken) {
+            candidate = "${stem}_${stamp}_$n$ext"
+            n++
+        }
+        return candidate
     }
 
     private fun archiveToTree(context: Context, treeUri: Uri, name: String, bytes: ByteArray): Boolean {
