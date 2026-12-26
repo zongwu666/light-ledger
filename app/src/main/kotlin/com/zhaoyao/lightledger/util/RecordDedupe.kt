@@ -108,7 +108,7 @@ object RecordDedupe {
     private val GENERIC_MERCHANTS = listOf(
         "微信支付", "微信", "支付宝", "淘宝", "天猫", "京东", "拼多多", "抖音", "闲鱼",
         "交易提醒", "支付提醒", "付款提醒", "消费提醒", "服务通知", "支付成功", "付款成功",
-        "支付", "付款", "通知", "商家", "商户", "收款方",
+        "支付", "付款", "通知", "商家", "商户", "收款方", "测试支付",
     )
 
     fun isGenericMerchant(merchant: String): Boolean {

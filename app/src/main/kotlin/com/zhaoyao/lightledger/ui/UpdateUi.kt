@@ -167,7 +167,10 @@ fun UpdatePromptDialog(
                 }
                 installState = InstallState.Downloading(0f)
                 val file = UpdateClient.downloadApk(context, r) { p ->
-                    installState = InstallState.Downloading(p)
+                    // v1.32：下载进度回调来自后台线程，切回主线程再写 Compose 状态，避免并发重组异常 / 进度丢失
+                    scope.launch(Dispatchers.Main.immediate) {
+                        if (installState is InstallState.Downloading) installState = InstallState.Downloading(p)
+                    }
                 }
                 installState = InstallState.Installing
                 val ok = UpdateClient.installApk(context, file)
