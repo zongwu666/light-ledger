@@ -139,9 +139,12 @@ object AutoCategory {
         return categoryNameFor("$merchant $detail", type)
     }
 
-    private fun isAmbiguousFoodPlatform(merchant: String): Boolean {
+    /** v1.32：把「美团 / 美团外卖 / 饿了么」这类既做外卖又做出行的平台泛称开放给仓库层判断 */
+    fun isAmbiguousPlatform(merchant: String): Boolean {
         var rest = merchant.trim()
         for (w in listOf("美团", "饿了么", "外卖")) rest = rest.replace(w, "")
         return rest.none { it.isLetterOrDigit() }
     }
+
+    private fun isAmbiguousFoodPlatform(merchant: String): Boolean = isAmbiguousPlatform(merchant)
 }
