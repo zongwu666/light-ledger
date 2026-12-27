@@ -26,6 +26,13 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
+- **v1.36 补漏链路真机跑通 + 更新后无障碍自动恢复（重要）**：
+  - **真一键开启无障碍**：v1.35 的按钮只是跳系统设置页，并没有真正打开服务。v1.36 新增 `WRITE_SECURE_SETTINGS` 权限（需电脑 ADB 授权一次：`adb shell pm grant com.zhaoyao.lightledger android.permission.WRITE_SECURE_SETTINGS`），授权后点「⚡ 一键开启无障碍模式」会直接打开轻记自己的无障碍服务（只追加轻记一项，不改其他无障碍服务）；覆盖更新或重启后会自动把被澎湃系统关掉的服务重新加回启用列表，不再出现「更新后无障碍悄悄失效、补漏和付款识别都没反应」
+  - **微信补漏改走安全路径**：从微信首页「微信支付」官方会话 → 底部「我的账单」→「账单明细」读取列表，不再点「我 → 服务 → 钱包」，全程不触发支付密码 / 指纹验证，不点任何账单详情或支付按钮；自动处理微信下拉成「最近的小程序」、账单 WebView 无障碍节点为空（用窗口切换事件记录的前台包名兜底）、OCR 把「我的账单 支付服务」合成一行、截图过密返回空等问题
+  - **补漏更完整**：手动补漏最多翻 8 页（约 3~5 天），自动补漏仍只读 1 页；微信账单 WebView 底部可读到 0.955H，避免最下面一行日期被切掉
+  - **修复支付宝补漏「无法打开 App」**：澎湃系统会拦截后台无障碍服务拉起另一个 App（系统日志 `Abort background activity starts`）；现在拉起前短暂挂一个 4×4 透明无障碍浮层（不需额外权限），满足系统「应用有可见窗口」的后台启动豁免，微信补完自动切到支付宝账单继续补
+  - **修复同分钟两笔同金额被误删**：12-24 21:48 微信红包 +12.00 与 21:49 转账 +12.00 因同平台 / 同金额 / 2 分钟内被旧规则判重，后一笔一直补不上；现在该规则只用于「屏幕补漏记录 vs 同平台正式账单」，两条不同商户的屏幕补漏记录都会保留
+  - **真机实测与隐私**：12-24 至 12-27 漏账共 10 笔全部补回（含 12-27 当天 -12.00、12-25/26 的 7 笔、12-24 两笔 +12.00），重跑补漏 0 新增、账本 3080 条无重复；发布包不再输出含商户 / 金额的 OCR 诊断日志；覆盖安装保留全部已有数据
 - **v1.35 无障碍自动补漏 + 任意版本选择更新 + 一键开启无障碍 + 付款识别修复 + USB 连接常亮**：
   - **无障碍自动补漏最近账单**：打开轻记或通知监听恢复时每 30 分钟最多自动读取一次微信 / 支付宝当前账单列表，把屏幕上真实出现、账本里没有的最近几笔补进账本；刚有一条支付类通知没解析成功时约 2 分钟后提前补一次；「我的 → 账单自动导入」也可手动「一键补漏最近账单」（自动读 1 页、手动最多读 3 页）。只读当前屏幕账单列表文字，不点详情、不支付、不转账；按金额 + 时间 / 单号自动去重，已有同一笔会跳过
   - **任意版本一键选择更新（升级 / 降级 / 重装）**：「我的 → 检测更新」新增版本选择器，从多源 `releases.json` + `update.json` 列出 GitHub 全部已发布版本；新版 / 同版直接覆盖安装并保留全部数据（安装前自动备份到「下载/轻记备份」）；降级旧版会先自动备份当前账本，并校验 APK 包名 / 版本 / 签名后另存安装包，再引导「卸载当前版本 → 安装旧版 → 从备份恢复」；低于 v1.17 的旧版没有内置恢复功能会明确提示
@@ -132,14 +139,15 @@
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
 - 全部版本列表（`releases.json`）：[`releases.json`](releases.json)
-- v1.35 APK：[GitHub Release v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35)（历史版本：[v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33) · [v1.32](https://github.com/zongwu666/light-ledger/releases/tag/v1.32) · [v1.31](https://github.com/zongwu666/light-ledger/releases/tag/v1.31)）
+- v1.36 APK：[GitHub Release v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36)（历史版本：[v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33) · [v1.32](https://github.com/zongwu666/light-ledger/releases/tag/v1.32)）
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.35-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.35-调试版.apk`。
+1. 把 `轻记-v1.36-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.36-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
+3. 想让「⚡ 一键开启无障碍模式」直接生效、并在覆盖更新后自动恢复无障碍：连电脑执行一次 `adb shell pm grant com.zhaoyao.lightledger android.permission.WRITE_SECURE_SETTINGS`（只需一次，后续覆盖更新会保留；不授权也能用，只是仍跳系统辅助功能页手动开启）。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
 4. 想让应用显示其他语言：**我的 → 外观与语言**，选择后立即生效，下次启动自动记住。
 
@@ -285,14 +293,15 @@
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
 - All releases manifest: [`releases.json`](releases.json)
-- v1.35 APK: [GitHub Release v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) (older: [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33) · [v1.32](https://github.com/zongwu666/light-ledger/releases/tag/v1.32) · [v1.31](https://github.com/zongwu666/light-ledger/releases/tag/v1.31))
+- v1.36 APK: [GitHub Release v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36) (older: [v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33) · [v1.32](https://github.com/zongwu666/light-ledger/releases/tag/v1.32))
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.35-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.35-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.36-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.36-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
+3. For the one-tap accessibility toggle and automatic restore after updates, run once: `adb shell pm grant com.zhaoyao.lightledger android.permission.WRITE_SECURE_SETTINGS` (optional; without it the button still opens the system accessibility page).
 3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.
 
 ### Build

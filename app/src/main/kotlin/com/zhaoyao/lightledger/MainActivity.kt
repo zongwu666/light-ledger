@@ -208,6 +208,10 @@ class MainActivity : ComponentActivity() {
                     val ok = com.zhaoyao.lightledger.util.A11ySetup.openAccessibilityDetails(this)
                     Toast.makeText(this, "debug a11y opened=$ok", Toast.LENGTH_SHORT).show()
                 }
+                "enable_a11y" -> {
+                    val ok = com.zhaoyao.lightledger.util.A11ySetup.enableAccessibilityDirectly(this)
+                    Toast.makeText(this, "debug enable_a11y direct=$ok enabled=${AutoBillAccessibilityService.isServiceEnabled(this)}", Toast.LENGTH_LONG).show()
+                }
             }
             return
         }

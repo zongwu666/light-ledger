@@ -26,7 +26,7 @@ data class ParsedBill(
 object BillScreenParser {
 
     /** 金额必须带两位小数，避免把时间 12:05、序号、筛选里的数字误当金额 */
-    private val AMOUNT_RE = Regex("^([+\\-−＋－])?\\s*[¥￥]?\\s*(\\d{1,3}(?:,\\d{3})*|\\d+)\\.(\\d{2})$")
+    private val AMOUNT_RE = Regex("^([+\\-−＋－–—﹣])?\\s*[¥￥]?\\s*(\\d{1,3}(?:,\\d{3})*|\\d+)\\.(\\d{2})$")
 
     /** 不导入的行：退款 / 关闭 / 未付款等（钱没有真正花出去或不是这笔支出） */
     private val SKIP_ROW_WORDS = listOf(
@@ -141,7 +141,7 @@ object BillScreenParser {
         val sign = m.groupValues[1]
         val type = when (sign) {
             "+", "＋" -> TYPE_INCOME
-            "-", "−", "－" -> TYPE_EXPENSE
+            "-", "−", "－", "–", "—", "﹣" -> TYPE_EXPENSE
             else -> -1
         }
         return cents to type

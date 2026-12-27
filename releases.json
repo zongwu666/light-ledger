@@ -1,6 +1,30 @@
 {
   "releases": [
     {
+      "versionCode": 37,
+      "versionName": "1.36",
+      "date": "2026-12-27",
+      "title": "轻记 v1.36 — 补漏链路真机跑通：微信走安全账单页、支付宝自动切换、同分钟两笔同额不再误删，更新后无障碍自动恢复",
+      "points": [
+        "真一键开启无障碍与更新后自动恢复：新增 WRITE_SECURE_SETTINGS（需电脑 ADB 授权一次 adb shell pm grant com.zhaoyao.lightledger android.permission.WRITE_SECURE_SETTINGS），点「⚡ 一键开启无障碍模式」直接打开轻记自己的服务（只追加轻记一项）；覆盖更新/重启后自动把被澎湃系统关掉的无障碍重新加回，补漏与付款识别不再悄悄失效",
+        "微信补漏改走安全路径：从「微信支付」官方会话 → 我的账单 → 账单明细读取流水，不再点「我 → 服务 → 钱包」，全程不触发支付密码/指纹验证，不点任何账单详情或支付按钮；自动处理微信下拉成最近小程序、账单 WebView 无障碍节点为空、OCR 标签合并错位、连续截图返回空等问题",
+        "补漏范围与准确度：手动补漏最多翻 8 页（约 3~5 天），自动补漏仍读 1 页；微信账单底部可读到 0.955H 避免最下面一行日期被切掉",
+        "修复支付宝补漏「无法打开 App」：澎湃系统拦截后台无障碍服务拉起另一个 App（Abort background activity starts），现在拉起前短暂挂 4×4 透明无障碍浮层（无需额外权限）满足系统「有可见窗口」豁免，微信补完自动切到支付宝继续补",
+        "修复同分钟两笔同金额误判重复：12-24 21:48 微信红包 +12.00 与 21:49 转账 +12.00 曾因同平台同金额 2 分钟内被吞掉一笔；现在该规则只用于屏幕补漏 vs 同平台正式账单，两条不同商户的屏幕补漏记录都会保留",
+        "真机实测：12-24 至 12-27 漏账 10 笔全部补回（含 12-27 当天 -12.00、12-25/26 的 7 笔、12-24 两笔 +12.00），重跑补漏 0 新增、账本 3080 条无重复；覆盖安装保留全部数据；发布包不再输出含商户/金额的 OCR 日志"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk"
+      ],
+      "apkSize": 35997019,
+      "sha256": "79f9072b31a64a764bc3e33e68e015082b1811674de1368dce8563e823bb8feb",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.36"
+    },
+    {
       "versionCode": 36,
       "versionName": "1.35",
       "date": "2026-12-26",

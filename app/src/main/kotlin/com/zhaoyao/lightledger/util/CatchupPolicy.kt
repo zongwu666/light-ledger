@@ -36,4 +36,14 @@ object CatchupPolicy {
         )
         return texts.any { t -> hints.any { t.contains(it) } }
     }
+
+    /**
+     * v1.36：微信首页顶部标题；有未读消息时 OCR 会读成「微信(1)」「微信（3）」甚至「微信 1」，
+     * 以前只认完全等于「微信」导致有未读时永远判断「没有回到首页」，补漏直接中止。
+     */
+    fun isWechatHomeTitle(raw: String): Boolean {
+        val t = raw.replace(Regex("\\s+"), "").trim { !it.isLetterOrDigit() }
+        if (t == "微信") return true
+        return Regex("^微信[（(]?\\d{1,2}[)）]?$").matches(t)
+    }
 }

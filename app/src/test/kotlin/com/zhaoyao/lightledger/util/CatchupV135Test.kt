@@ -1,6 +1,7 @@
 package com.zhaoyao.lightledger.util
 
 import com.zhaoyao.lightledger.data.TYPE_EXPENSE
+import com.zhaoyao.lightledger.data.TYPE_INCOME
 import com.zhaoyao.lightledger.data.TxRecord
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -126,6 +127,186 @@ class CatchupV135Test {
         assertEquals(LocalDate.of(2026, 1, 5), ScreenBillExtractor.parseHeaderDate("今天", today))
         assertEquals(LocalDate.of(2026, 1, 4), ScreenBillExtractor.parseHeaderDate("昨天", today))
         assertEquals(null, ScreenBillExtractor.parseHeaderDate("不是日期", today))
+    }
+
+    @Test
+    fun wechatHomeTitleAcceptsUnreadCountBadge() {
+        assertTrue(CatchupPolicy.isWechatHomeTitle("微信"))
+        assertTrue(CatchupPolicy.isWechatHomeTitle("微信(1)"))
+        assertTrue(CatchupPolicy.isWechatHomeTitle("微信（3）"))
+        assertTrue(CatchupPolicy.isWechatHomeTitle(" 微信 2 "))
+        assertFalse(CatchupPolicy.isWechatHomeTitle("微信支付"))
+        assertFalse(CatchupPolicy.isWechatHomeTitle("通讯录"))
+    }
+
+    @Test
+    fun extractsAlipayRowsWhoseShortDateTimeSitsBelowCategory() {
+        // 复刻真机支付宝账单列表：商户 / 分类 / 金额在行上半部，日期「12-19 21:37」在下方约 140px
+        val today = LocalDate.of(2026, 12, 26)
+        val nodes = listOf(
+            node("2026年12月", 50, 410, 300, 460),
+            node("三鑫超市", 210, 610, 500, 690), node("日用百货", 210, 700, 420, 740), node("-4.42", 1030, 610, 1160, 690), node("12-19 21:37", 210, 765, 450, 810),
+            node("三鑫超市", 210, 970, 500, 1050), node("日用百货", 210, 1060, 420, 1100), node("-18.19", 1000, 970, 1160, 1050), node("12-17 22:38", 210, 1125, 450, 1170),
+            node("三鑫超市", 210, 1330, 500, 1410), node("日用百货", 210, 1420, 420, 1460), node("-5.73", 1030, 1330, 1160, 1410), node("12-10 21:54", 210, 1485, 450, 1530),
+            node("三鑫超市", 210, 1690, 500, 1770), node("日用百货", 210, 1780, 420, 1820), node("-3.40", 1030, 1690, 1160, 1770), node("12-02 21:24", 210, 1845, 450, 1890),
+        )
+        val page = ScreenBillExtractor.extractPage(nodes, 1220, 2712, fallbackDate = null, today = today)
+        assertEquals(4, page.rows.size)
+        val now = LocalDate.of(2026, 12, 26).atTime(23, 30).atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
+        val parsed = BillScreenParser.parseRows(page.rows, now, ZoneId.of("Asia/Shanghai"), "alipay")
+        assertEquals(4, parsed.size)
+        val dates = parsed.map {
+            val t = java.time.Instant.ofEpochMilli(it.timeMillis).atZone(ZoneId.of("Asia/Shanghai"))
+            "${t.monthValue}-${t.dayOfMonth} ${t.hour}:${String.format("%02d", t.minute)}"
+        }
+        assertEquals(listOf("12-19 21:37", "12-17 22:38", "12-10 21:54", "12-2 21:24"), dates)
+        assertEquals(listOf(442L, 1819L, 573L, 340L), parsed.map { it.amountCents })
+        assertEquals("三鑫超市", parsed[0].title)
+    }
+
+    @Test
+    fun extractsWechatPayOfficialBillDetailRowsAndSkipsSummaryAndKeepsBottomRow() {
+        // v1.36：复刻真机「微信 → 微信支付会话 → 我的账单 → 账单明细」WebView 列表（1220x2712）
+        // 顶部有「支出¥923.57 收入¥214.40」汇总；每行：商户 / 右侧金额在同一行，日期在下方约 85px；最底一行日期在 0.91H 以下
+        val today = LocalDate.of(2026, 12, 26)
+        val nodes = listOf(
+            node("账单", 420, 160, 800, 240),
+            node("筛选交易", 80, 340, 330, 410), node("查找交易", 460, 340, 820, 410), node("收支统计", 900, 340, 1150, 410),
+            node("2026年12月 ∨", 45, 560, 380, 640),
+            node("支出¥923.57", 560, 590, 850, 650), node("收入", 870, 590, 940, 650), node("¥214.40", 945, 590, 1150, 650),
+            node("示例大学", 280, 775, 600, 825), node("-12.50", 985, 775, 1120, 825), node("12月26日 17:37", 275, 860, 530, 910),
+            node("示例大学", 280, 1050, 600, 1100), node("-19.90", 985, 1050, 1120, 1100), node("12月26日 11:51", 275, 1135, 530, 1185),
+            node("转账-转给好友甲", 275, 1330, 610, 1380), node("-13.50", 985, 1330, 1120, 1380), node("12月25日 17:13", 275, 1415, 530, 1465),
+            node("微信红包-来自好友甲", 275, 1605, 650, 1655), node("+12.50", 985, 1605, 1120, 1655), node("12月25日 12:15", 275, 1690, 530, 1740),
+            node("示例大学", 280, 1880, 600, 1930), node("-24.50", 985, 1880, 1120, 1930), node("12月25日 12:04", 275, 1965, 530, 2015),
+            node("示例大学", 280, 2155, 600, 2205), node("-13.00", 985, 2155, 1120, 2205), node("12月25日 11:42", 275, 2240, 530, 2290),
+            node("微信红包-来自好友乙", 275, 2405, 650, 2455), node("+12.00", 985, 2405, 1120, 2455), node("12月25日 11:39", 275, 2490, 530, 2540),
+        )
+        val page = ScreenBillExtractor.extractPage(
+            nodes, 1220, 2712, fallbackDate = null, today = today, bottomGuardFrac = 0.955f,
+        )
+        assertEquals(7, page.rows.size)
+        val now = LocalDate.of(2026, 12, 26).atTime(23, 30).atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
+        val parsed = BillScreenParser.parseRows(page.rows, now, ZoneId.of("Asia/Shanghai"), "wechat")
+        assertEquals(7, parsed.size)
+        assertEquals(listOf(1250L, 1990L, 1350L, 1250L, 2450L, 1300L, 1200L), parsed.map { it.amountCents })
+        assertEquals(
+            listOf("示例大学", "示例大学", "转账-转给好友甲", "微信红包-来自好友甲", "示例大学", "示例大学", "微信红包-来自好友乙"),
+            parsed.map { it.title },
+        )
+        assertEquals(
+            listOf(com.zhaoyao.lightledger.data.TYPE_EXPENSE, com.zhaoyao.lightledger.data.TYPE_EXPENSE, com.zhaoyao.lightledger.data.TYPE_EXPENSE,
+                com.zhaoyao.lightledger.data.TYPE_INCOME, com.zhaoyao.lightledger.data.TYPE_EXPENSE, com.zhaoyao.lightledger.data.TYPE_EXPENSE,
+                com.zhaoyao.lightledger.data.TYPE_INCOME),
+            parsed.map { it.type },
+        )
+        val dates = parsed.map {
+            val t = java.time.Instant.ofEpochMilli(it.timeMillis).atZone(ZoneId.of("Asia/Shanghai"))
+            "${t.monthValue}-${t.dayOfMonth} ${t.hour}:${String.format("%02d", t.minute)}"
+        }
+        assertEquals(
+            listOf("12-26 17:37", "12-26 11:51", "12-25 17:13", "12-25 12:15", "12-25 12:04", "12-25 11:42", "12-25 11:39"),
+            dates,
+        )
+    }
+
+    @Test
+    fun acceptsUnicodeDashMinusSignInWechatPayAmounts() {
+        assertEquals(1250L to com.zhaoyao.lightledger.data.TYPE_EXPENSE, BillScreenParser.parseAmountText("–12.50"))
+        assertEquals(1250L to com.zhaoyao.lightledger.data.TYPE_EXPENSE, BillScreenParser.parseAmountText("−12.50"))
+        assertEquals(1250L to com.zhaoyao.lightledger.data.TYPE_INCOME, BillScreenParser.parseAmountText("+12.50"))
+    }
+
+    // ---------------- v1.36 屏幕补漏与正式账单去重 ----------------
+    private fun rec(
+        amount: Long,
+        time: Long,
+        source: String,
+        merchant: String = "",
+        note: String = "",
+        extId: String = "",
+        type: Int = TYPE_EXPENSE,
+    ) = TxRecord(
+        id = 0L, type = type, amountCents = amount, categoryId = 1L, note = note, merchant = merchant,
+        timeMillis = time, source = source, extId = extId,
+    )
+
+    @Test
+    fun screenCatchupRowDedupesAgainstSamePlatformBillEvenWhenSecondsDiffer() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val billTime = LocalDate.of(2026, 12, 23).atTime(18, 16, 44).atZone(zone).toInstant().toEpochMilli()
+        val screenTime = LocalDate.of(2026, 12, 23).atTime(18, 16, 0).atZone(zone).toInstant().toEpochMilli()
+        val old = rec(950L, billTime, "wechat", merchant = "示例大学", note = "一卡通", extId = "4200003260202612235135956984")
+        // OCR 出来的标题就算和正式账单的商户名不同（比如只读到「一卡通」），同平台 2 分钟内同金额同收支也应判重
+        val newRow = rec(950L, screenTime, "auto-wechat-screen", merchant = "一卡通", extId = "auto-wechat-abc")
+        assertTrue(RecordDedupe.isImportDuplicate(newRow, old))
+        assertTrue(RecordDedupe.isCleanupFuzzyDuplicate(newRow, old))
+        // 不同平台、不同金额、超出 2 分钟都不能误判
+        assertFalse(RecordDedupe.isImportDuplicate(newRow, old.copy(source = "alipay", extId = "2026xyz")))
+        assertFalse(RecordDedupe.isImportDuplicate(newRow.copy(amountCents = 1000L), old))
+        assertFalse(RecordDedupe.isImportDuplicate(newRow.copy(timeMillis = screenTime + 3 * 60_000L), old))
+    }
+
+    @Test
+    fun screenCatchupRowsOneMinuteApartWithDifferentMerchantAreNotDuplicates() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val transferTime = LocalDate.of(2026, 12, 24).atTime(21, 49).atZone(zone).toInstant().toEpochMilli()
+        val redPacketTime = LocalDate.of(2026, 12, 24).atTime(21, 48).atZone(zone).toInstant().toEpochMilli()
+        val transfer = rec(1200L, transferTime, "auto-wechat-screen", merchant = "转账-来自好友甲", extId = "auto-wechat-a", type = TYPE_INCOME)
+        val redPacket = rec(1200L, redPacketTime, "auto-wechat-screen", merchant = "微信红包-来自好友乙", extId = "auto-wechat-b", type = TYPE_INCOME)
+        // 同一分钟同金额同收支，但商户/类型不同（一笔转账、一笔红包）是两笔真实入账，不能被同平台规则吞掉
+        assertFalse(RecordDedupe.isImportDuplicate(redPacket, transfer))
+        assertFalse(RecordDedupe.isCleanupFuzzyDuplicate(redPacket, transfer))
+        val deduper = RecordDedupe.Deduper(listOf(transfer))
+        assertFalse(deduper.isDuplicate(redPacket))
+        // 同一次屏幕补漏重复捕获（时间完全相同）仍能判重
+        assertTrue(RecordDedupe.isImportDuplicate(transfer.copy(timeMillis = transferTime), transfer))
+    }
+
+    @Test
+    fun screenCatchupRowDedupesAgainstBlankManualRecordWithinFiveMinutes() {
+        val zone = ZoneId.of("Asia/Shanghai")
+        val manualTime = LocalDate.of(2026, 12, 24).atTime(18, 57, 32).atZone(zone).toInstant().toEpochMilli()
+        val screenTime = LocalDate.of(2026, 12, 24).atTime(18, 55, 0).atZone(zone).toInstant().toEpochMilli()
+        val manual = rec(1400L, manualTime, "manual")
+        val newRow = rec(1400L, screenTime, "auto-wechat-screen", merchant = "示例大学", extId = "auto-wechat-x")
+        assertTrue(RecordDedupe.isImportDuplicate(newRow, manual))
+        // Deduper 内部还有 2 分钟预过滤，必须同样放宽到 5 分钟（真机 2.5 分钟差曾被漏判）
+        val deduper = RecordDedupe.Deduper(listOf(manual))
+        assertTrue(deduper.isDuplicate(newRow))
+        val plan = CatchupPlanner.plan(
+            parsed = listOf(parsed("示例大学", 1400L, screenTime, "auto-wechat-x")),
+            existing = listOf(manual),
+            sourceKey = "wechat",
+            now = manualTime + 3600_000L,
+            categoryIdFor = { _, _, _ -> 1L },
+        )
+        assertEquals(0, plan.newRecords.size)
+        assertEquals(1, plan.duplicateCount)
+        // 手动记录带备注时说明可能是另一笔（例如晚餐），不自动判重
+        assertFalse(RecordDedupe.isImportDuplicate(newRow, manual.copy(note = "晚餐")))
+        // 超过 5 分钟不判重
+        assertFalse(RecordDedupe.isImportDuplicate(newRow.copy(timeMillis = manualTime - 6 * 60_000L), manual))
+    }
+
+    @Test
+    fun skipsIncompleteBottomRowWithoutDateInsteadOfDefaultingToToday() {
+        val today = LocalDate.of(2026, 12, 26)
+        // 微信账单明细 WebView：没有日期分组标题；最底一行只有商户和金额、日期被屏幕底边截掉
+        val nodes = listOf(
+            node("示例大学", 280, 2155, 600, 2205), node("-13.00", 985, 2155, 1120, 2205), node("12月25日 11:42", 275, 2240, 530, 2290),
+            node("示例大学", 280, 2405, 600, 2455), node("-12.00", 985, 2405, 1120, 2455),
+        )
+        val page = ScreenBillExtractor.extractPage(
+            nodes, 1220, 2712, fallbackDate = null, today = today, bottomGuardFrac = 0.955f,
+        )
+        assertEquals(1, page.rows.size)
+        val now = LocalDate.of(2026, 12, 26).atTime(23, 30).atZone(ZoneId.of("Asia/Shanghai")).toInstant().toEpochMilli()
+        val parsed = BillScreenParser.parseRows(page.rows, now, ZoneId.of("Asia/Shanghai"), "wechat")
+        assertEquals(1, parsed.size)
+        assertEquals(1300L, parsed[0].amountCents)
+        val t = java.time.Instant.ofEpochMilli(parsed[0].timeMillis).atZone(ZoneId.of("Asia/Shanghai"))
+        assertEquals(25, t.dayOfMonth)
     }
 
     // ---------------- CatchupPlanner ----------------

@@ -10,6 +10,11 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- v1.35：连接电脑 USB 时保持屏幕常亮（仅持有亮屏锁，不修改系统息屏设置；拔线立即释放） -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- v1.36：仅用于「一键开启无障碍模式」——当用户通过电脑 ADB 授予本权限后，轻记可直接打开自己的无障碍服务；
+         未授权时自动退回系统辅助功能页，绝不修改其他 App 或无关系统设置 -->
+    <uses-permission
+        android:name="android.permission.WRITE_SECURE_SETTINGS"
+        tools:ignore="ProtectedPermissions" />
     <!-- 防悬浮窗遮挡 / 点按劫持：开启防截屏保护时用 Window.setHideOverlayWindows 挡住盖在轻记上面的悬浮窗 -->
     <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <!-- v1.22：常驻扫描 Download / Documents 及常见子目录里新出现的账单文件（csv/xlsx/zip，只按文件名/大小匹配，≤15MB），

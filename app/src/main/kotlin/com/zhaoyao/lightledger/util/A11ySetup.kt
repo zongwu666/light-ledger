@@ -1,8 +1,10 @@
 package com.zhaoyao.lightledger.util
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -11,14 +13,58 @@ import com.zhaoyao.lightledger.service.AutoBillAccessibilityService
 
 /**
  * v1.35：把用户引导到「轻记自己的」系统开关页。
- * Android 安全限制决定了任何 App 都不能替用户静默打开无障碍 / 通知使用权，
- * 这里做到最少点击：直接打开轻记这个无障碍服务的详情页，用户只需拨一下开关。
- * 绝不修改其他 App 或系统设置。
+ * v1.36：如果用户已通过电脑 ADB 授予 WRITE_SECURE_SETTINGS，则「一键开启无障碍模式」可以直接打开轻记自己的无障碍服务；
+ * 未授权时仍然只引导到系统辅助功能页（绝不修改其他 App 或无关系统设置）。
  */
 object A11ySetup {
 
     private const val ACTION_ACCESSIBILITY_DETAILS = "android.settings.ACCESSIBILITY_DETAILS_SETTINGS"
     private const val EXTRA_COMPONENT = "android.intent.extra.COMPONENT_NAME"
+
+    /** 当前是否拥有 ADB 授予的 WRITE_SECURE_SETTINGS（可真正一键开启轻记自己的无障碍服务） */
+    fun canEnableDirectly(context: Context): Boolean {
+        return try {
+            context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /**
+     * v1.36：直接打开轻记自己的无障碍服务。
+     * 只在已获得 WRITE_SECURE_SETTINGS 时生效；保留现有其他无障碍服务，只追加轻记这一项。
+     */
+    fun enableAccessibilityDirectly(context: Context): Boolean {
+        if (AutoBillAccessibilityService.isServiceEnabled(context)) return true
+        if (!canEnableDirectly(context)) return false
+        return try {
+            val comp = ComponentName(context.packageName, AutoBillAccessibilityService::class.java.name)
+            val full = comp.flattenToString()
+            val short = comp.flattenToShortString()
+            val resolver = context.contentResolver
+            val cur = Settings.Secure.getString(
+                resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES
+            ).orEmpty()
+            val parts = cur.split(':').filter { it.isNotBlank() }.toMutableList()
+            val exists = parts.any { it.equals(full, ignoreCase = true) || it.equals(short, ignoreCase = true) }
+            if (!exists) parts.add(full)
+            Settings.Secure.putString(
+                resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, parts.joinToString(":")
+            )
+            Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+            AutoBillAccessibilityService.isServiceEnabled(context)
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** 之前开过无障碍、且已获授权时，进程启动 / 通知监听恢复后自动帮用户重新打开（更新后系统常会悄悄关掉） */
+    fun autoRestoreIfAllowed(context: Context): Boolean {
+        val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean("a11y_ever_on", false)) return false
+        if (AutoBillAccessibilityService.isServiceEnabled(context)) return false
+        return enableAccessibilityDirectly(context)
+    }
 
     /** 一键跳到「轻记 · 下载并导入账单」无障碍详情页；失败退回系统无障碍列表 */
     fun openAccessibilityDetails(context: Context): Boolean {
