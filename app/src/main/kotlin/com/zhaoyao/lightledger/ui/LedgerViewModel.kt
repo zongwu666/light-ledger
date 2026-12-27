@@ -299,6 +299,16 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    /** v1.38：导出为其他记账软件可导入的格式；失败时回调 null */
+    fun exportCompat(formatKey: String, onReady: (ByteArray?) -> Unit) {
+        viewModelScope.launch {
+            val bytes = withContext(Dispatchers.IO) {
+                runCatching { repo.exportCompat(formatKey) }.getOrNull()
+            }
+            onReady(bytes)
+        }
+    }
+
     fun importBackup(text: String, password: String = "", onDone: (String, Boolean) -> Unit) {
         viewModelScope.launch {
             var ok = false

@@ -6,7 +6,10 @@ import android.database.sqlite.SQLiteDatabase
 import android.util.Log
 import com.zhaoyao.lightledger.util.AutoCategory
 import com.zhaoyao.lightledger.util.BackupCodec
+import com.zhaoyao.lightledger.util.CompatFormat
 import com.zhaoyao.lightledger.util.CryptoBox
+import com.zhaoyao.lightledger.util.ExportTx
+import com.zhaoyao.lightledger.util.LedgerExporter
 import com.zhaoyao.lightledger.util.RecordDedupe
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -676,6 +679,27 @@ class LedgerRepository(context: Context) {
     fun exportJson(password: String = ""): String {
         awaitReady()
         return BackupCodec.protect(buildPlainBackupJson(), password)
+    }
+
+    /**
+     * v1.38：导出成其他主流记账软件可导入的格式（钱迹 / 随手记 / 鲨鱼记账 / 通用模板）。
+     * 只读当前内存中的流水与分类，不改任何数据，不需要密码。
+     */
+    fun exportCompat(formatKey: String): ByteArray {
+        awaitReady()
+        val format = CompatFormat.fromKey(formatKey)
+        val catName = _categories.value.associate { it.id to it.name }
+        val rows = _records.value.map { r ->
+            ExportTx(
+                type = r.type,
+                amountCents = r.amountCents,
+                categoryName = catName[r.categoryId] ?: "",
+                note = r.note,
+                merchant = r.merchant,
+                timeMillis = r.timeMillis,
+            )
+        }
+        return LedgerExporter.build(format, rows)
     }
 
     private fun buildPlainBackupJson(): String {
