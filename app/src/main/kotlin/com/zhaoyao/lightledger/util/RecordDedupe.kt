@@ -36,14 +36,49 @@ object RecordDedupe {
 
     /** 平台族：合并账单里的「其他」和原始「shop」都归 other，避免合并后回读识别不出同一平台 */
     fun family(source: String): String = when {
-        source.startsWith("wechat") -> "wechat"
-        source.startsWith("alipay") -> "alipay"
+        source.startsWith("wechat") || source.startsWith("auto-wechat") -> "wechat"
+        source.startsWith("alipay") || source.startsWith("auto-alipay") -> "alipay"
         source.startsWith("tmall") -> "tmall"
         source.startsWith("taobao") -> "taobao"
         source.startsWith("pdd") -> "pdd"
         source.startsWith("jd") -> "jd"
         source.startsWith("mock") -> "mock"
         else -> "other"
+    }
+
+    /** v1.36：屏幕补漏来源（时间只有分钟精度：秒固定为 00）→ 所属平台 */
+    fun screenCatchupPlatform(source: String): String? = when (source) {
+        "auto-wechat-screen" -> "wechat"
+        "auto-alipay-screen" -> "alipay"
+        else -> null
+    }
+
+    /**
+     * v1.36：屏幕补漏读到的流水只有「时:分」（秒=00），正式账单里的交易时间带秒（0~59 秒）；
+     * 原来自动记录跨源判重要求 15 秒内才忽略商户差异，导致补漏结果和同一笔正式账单对不上而重复入库。
+     * 规则：一方是屏幕补漏、另一方是同平台正式账单，金额 / 收支相同且 2 分钟内 → 视为同一笔。
+     */
+    private fun isScreenCatchupSamePlatformDuplicate(a: TxRecord, b: TxRecord, diff: Long): Boolean {
+        if (diff > AUTO_BILL_WINDOW_MS) return false
+        val pa = screenCatchupPlatform(a.source)
+        // 只有「一方屏幕补漏 + 另一方同平台正式账单」才适用；两条都是屏幕补漏（例如同一分钟一笔转账 +12.00、
+        // 一笔红包 +12.00，商户名不同）不能仅凭金额/收支相同就吞掉一笔
+        if (pa != null && screenCatchupPlatform(b.source) == null && family(b.source) == pa) return true
+        val pb = screenCatchupPlatform(b.source)
+        if (pb != null && screenCatchupPlatform(a.source) == null && family(a.source) == pb) return true
+        return false
+    }
+
+    /**
+     * v1.36：补漏前自动记账失灵时，用户常在同一笔消费后几分钟内手动补记一笔（无商户、无备注）。
+     * 一方是屏幕补漏、另一方是这种空白手动记录，金额 / 收支相同且 5 分钟内 → 视为同一笔，不再重复。
+     */
+    private fun isScreenCatchupManualDuplicate(a: TxRecord, b: TxRecord, diff: Long): Boolean {
+        if (diff > 5 * 60_000L) return false
+        val screen = if (screenCatchupPlatform(a.source) != null) a else if (screenCatchupPlatform(b.source) != null) b else return false
+        val other = if (screen === a) b else a
+        return other.source == "manual" &&
+            normalizeText(other.merchant).isBlank() && normalizeText(other.note).isBlank()
     }
 
     /** 自动记账来源：无障碍支付页(auto-pay-…)、屏幕解析(auto-…)、通知监听(notify-…) */
@@ -203,7 +238,11 @@ object RecordDedupe {
         val eb = normalizeExt(b)
         val autoA = isAutoLike(a)
         val autoB = isAutoLike(b)
-        if (autoA || autoB) return autoCrossCompatible(a, b, diff)
+        if (autoA || autoB) {
+            if (isScreenCatchupSamePlatformDuplicate(a, b, diff)) return true
+            if (isScreenCatchupManualDuplicate(a, b, diff)) return true
+            return autoCrossCompatible(a, b, diff)
+        }
         if (ea != null && eb != null) return samePaymentBill(a, b, ea, eb) // 真实单号已由 strongKeys 处理
         if ((ea != null) != (eb != null)) {
             return diff <= BILL_FUZZY_WINDOW_MS && (merchantCompatible(a, b) || noteCompatible(a, b))
@@ -230,7 +269,11 @@ object RecordDedupe {
         val eb = normalizeExt(b)
         val autoA = isAutoLike(a)
         val autoB = isAutoLike(b)
-        if (autoA || autoB) return autoCrossCompatible(a, b, diff)
+        if (autoA || autoB) {
+            if (isScreenCatchupSamePlatformDuplicate(a, b, diff)) return true
+            if (isScreenCatchupManualDuplicate(a, b, diff)) return true
+            return autoCrossCompatible(a, b, diff)
+        }
         if (ea != null && eb != null) return samePaymentBill(a, b, ea, eb) // 真实单号已由 strongKeys 处理
         if ((ea != null) != (eb != null)) {
             return diff <= BILL_FUZZY_WINDOW_MS && merchantCompatible(a, b)
@@ -304,9 +347,14 @@ object RecordDedupe {
             for (k in strongKeys(r)) if (k in strong) return true
             val list = buckets[bucketKey(r)] ?: return false
             return list.any { other ->
-                // v1.29：所有模糊规则的时间窗口最多 2 分钟；先做一次廉价时间过滤，
-                // 避免多年账单里大量同金额流水两两进入正则/模糊匹配，拖慢每次启动的自动清理和导入。
-                if (abs(r.timeMillis - other.timeMillis) > AUTO_BILL_WINDOW_MS) return@any false
+                // v1.29：模糊规则的时间窗口最多 2 分钟；v1.36 起「屏幕补漏 vs 空白手动记录」放宽到 5 分钟。
+                // 先做一次廉价时间过滤，避免多年账单里大量同金额流水两两进入模糊匹配。
+                val limit = if (screenCatchupPlatform(r.source) != null || screenCatchupPlatform(other.source) != null) {
+                    5 * 60_000L
+                } else {
+                    AUTO_BILL_WINDOW_MS
+                }
+                if (abs(r.timeMillis - other.timeMillis) > limit) return@any false
                 if (cleanupMode) isCleanupFuzzyDuplicate(r, other) else isImportDuplicate(r, other)
             }
         }

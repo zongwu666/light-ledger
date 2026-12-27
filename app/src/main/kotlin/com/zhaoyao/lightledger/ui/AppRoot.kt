@@ -133,10 +133,13 @@ fun AppRoot(
             startupLocalFrom = if (seen > 0) Changelog.forCode(seen)?.versionName else null
             startupLocalEntry = Changelog.currentFor(installedCode)
             // v1.35：部分小米/澎湃系统在覆盖升级后会自动关闭第三方无障碍；如果用户之前开过，更新后提醒重新开启
+            // v1.36：已通过 ADB 授权时直接自动恢复，不再打扰；没授权才弹窗引导
             if (updatePrefs.getBoolean("a11y_ever_on", false) &&
                 !AutoBillAccessibilityService.isServiceEnabled(appContext)
             ) {
-                showA11yRestore = true
+                if (!A11ySetup.autoRestoreIfAllowed(appContext)) {
+                    showA11yRestore = true
+                }
             }
         }
         delay(500)
@@ -430,13 +433,15 @@ fun AppRoot(
             title = { Text(tr("更新后需要重新开启无障碍")) },
             text = {
                 Text(
-                    tr("部分小米 / 澎湃系统会在更新轻记后自动关闭轻记的无障碍服务，导致付款、转账自动记账和自动补漏暂时失效。请点「一键开启」，在系统页面找到「轻记 · 下载并导入账单」并打开开关（澎湃 OS 通常在页面底部「已下载的应用」里）。"),
+                    tr("部分小米 / 澎湃系统会在更新轻记后自动关闭轻记的无障碍服务，导致付款、转账自动记账和自动补漏暂时失效。点「一键开启」会直接打开轻记无障碍服务；若系统不允许直达，会跳到辅助功能页，请找到「轻记 · 下载并导入账单」并打开开关（澎湃 OS 通常在页面底部「已下载的应用」里）。"),
                 )
             },
             confirmButton = {
                 TextButton(onClick = {
                     showA11yRestore = false
-                    A11ySetup.openAccessibilityDetails(appContext)
+                    if (!A11ySetup.enableAccessibilityDirectly(appContext)) {
+                        A11ySetup.openAccessibilityDetails(appContext)
+                    }
                 }) { Text(tr("一键开启")) }
             },
             dismissButton = {

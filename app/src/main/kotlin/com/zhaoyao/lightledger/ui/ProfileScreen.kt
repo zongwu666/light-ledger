@@ -349,10 +349,20 @@ fun ProfileScreen(
     }
 
     fun openA11ySettings() {
-        // v1.35：优先直达轻记自己的无障碍服务详情页，少点几层；失败再退回系统无障碍列表
+        // v1.36：已通过 ADB 授予权限时真正一键打开轻记自己的无障碍服务；否则直达系统详情页 / 辅助功能页
+        if (A11ySetup.enableAccessibilityDirectly(context)) {
+            val tip = tr("✅ 已一键开启无障碍模式，付款 / 转账识别和自动补漏已就绪。")
+            resultMsg = tip
+            Toast.makeText(context, tip, Toast.LENGTH_LONG).show()
+            return
+        }
         val ok = A11ySetup.openAccessibilityDetails(context)
         if (ok) {
-            val tip = tr("已打开系统辅助功能页：请找到「轻记 · 下载并导入账单」并打开开关（澎湃 OS 通常在页面底部「已下载的应用」里）。")
+            val tip = if (A11ySetup.canEnableDirectly(context)) {
+                tr("已打开系统辅助功能页：请找到「轻记 · 下载并导入账单」并打开开关（澎湃 OS 通常在页面底部「已下载的应用」里）。")
+            } else {
+                tr("已打开系统辅助功能页：请找到「轻记 · 下载并导入账单」并打开开关（澎湃 OS 通常在页面底部「已下载的应用」里）。连接电脑时运行一次 ADB 授权后，可实现真正一键开启。")
+            }
             resultMsg = tip
             Toast.makeText(context, tip, Toast.LENGTH_LONG).show()
         } else {
@@ -677,21 +687,13 @@ fun ProfileScreen(
             Spacer(Modifier.height(8.dp))
             if (!a11yOn) {
                 Button(
-                    onClick = {
-                        val ok = A11ySetup.openAccessibilityDetails(context)
-                        if (!ok) {
-                            resultMsg = tr("这台手机打不开无障碍详情页，请手动到：设置 → 更多设置 → 无障碍 → 无障碍功能，找到「轻记 · 下载并导入账单」并打开。")
-                        }
-                    },
+                    onClick = { openA11ySettings() },
                     modifier = Modifier.fillMaxWidth(),
                 ) { Text(tr("⚡ 一键开启无障碍模式")) }
                 Spacer(Modifier.height(4.dp))
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                TextButton(onClick = {
-                    val ok = A11ySetup.openAccessibilityDetails(context)
-                    if (!ok) resultMsg = tr("这台手机打不开无障碍详情页，请手动去系统无障碍设置里找到「轻记 · 下载并导入账单」并打开。")
-                }) { Text(if (a11yOn) tr("打开无障碍服务页") else tr("去开启无障碍")) }
+                TextButton(onClick = { openA11ySettings() }) { Text(if (a11yOn) tr("打开无障碍服务页") else tr("去开启无障碍")) }
                 TextButton(onClick = { A11ySetup.openNotificationListenerSettings(context) }) { Text(tr("通知使用权")) }
                 TextButton(onClick = {
                     A11ySetup.requestIgnoreBatteryOptimizations(context)
