@@ -39,6 +39,7 @@ import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.SelectableDates
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
@@ -411,8 +412,15 @@ fun AddTransactionSheet(
     }
 
     if (showDatePicker) {
+        // v1.37：记账日期不能选未来（未来还没到，允许选未来会造成账目日期错乱）
+        val pickerToday = java.time.LocalDate.now()
+        val todayUtcMillis = pickerToday.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
         val dpState = rememberDatePickerState(
-            initialSelectedDateMillis = timeMillis.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+            initialSelectedDateMillis = timeMillis.toLocalDate().atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli(),
+            selectableDates = object : SelectableDates {
+                override fun isSelectableDate(utcTimeMillis: Long): Boolean = utcTimeMillis <= todayUtcMillis
+                override fun isSelectableYear(year: Int): Boolean = year <= pickerToday.year
+            },
         )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },

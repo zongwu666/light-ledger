@@ -25,6 +25,19 @@ class CatchupV135Test {
     }
 
     @Test
+    fun manualStopSuppressesAutoCatchupForThirtyMinutesButNotManualRun() {
+        val now = 3_000_000_000L
+        val stopAt = now - 5 * 60_000L
+        // 用户刚点过一键停止补漏：即使 30 分钟内没有跑过、或有支付通知提示，也不能自动重启
+        assertFalse(CatchupPolicy.shouldAutoRun(now, lastAutoAt = 0L, hintAt = now - 3 * 60_000L, manualStopAt = stopAt))
+        assertFalse(CatchupPolicy.shouldAutoRun(now, lastAutoAt = stopAt - 3600_000L, hintAt = stopAt + 1_000L, manualStopAt = stopAt))
+        // 超过 30 分钟后恢复正常自动补漏
+        assertTrue(CatchupPolicy.shouldAutoRun(now, lastAutoAt = 0L, hintAt = 0L, manualStopAt = now - 31 * 60_000L))
+        // 手动点「一键补漏」不受此限制（由调用方跳过 automatic 分支）
+        assertTrue(CatchupPolicy.shouldAutoRun(now, lastAutoAt = now - 60_000L, hintAt = 0L, manualStopAt = stopAt, intervalMs = 1_000L))
+    }
+
+    @Test
     fun unparsedPayNotificationHintAllowsEarlyCatchupAfterTwoMinutes() {
         val now = 2_000_000_000L
         val last = now - 5 * 60_000L

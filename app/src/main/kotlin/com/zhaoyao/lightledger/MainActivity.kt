@@ -204,6 +204,10 @@ class MainActivity : ComponentActivity() {
                     val ok = AutoBillAccessibilityService.requestCatchup(this, automatic = false)
                     Toast.makeText(this, "debug catchup started=$ok", Toast.LENGTH_SHORT).show()
                 }
+                "stop_catchup" -> {
+                    val ok = AutoBillAccessibilityService.stopCatchup()
+                    Toast.makeText(this, "debug stop_catchup stopped=$ok", Toast.LENGTH_SHORT).show()
+                }
                 "a11y" -> {
                     val ok = com.zhaoyao.lightledger.util.A11ySetup.openAccessibilityDetails(this)
                     Toast.makeText(this, "debug a11y opened=$ok", Toast.LENGTH_SHORT).show()

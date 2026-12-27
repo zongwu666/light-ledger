@@ -213,6 +213,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
     override fun onServiceConnected() {
         super.onServiceConnected()
         instance = this
+        appContextRef = applicationContext
         // v1.35：记住用户确实开过轻记的无障碍——部分澎湃/小米机型在 App 覆盖升级后会自动关闭它，
         // 下次升级启动时据此提醒用户一键重新开启，避免付款后一直没反应。
         runCatching {
@@ -411,6 +412,8 @@ class AutoBillAccessibilityService : AccessibilityService() {
 
         @Volatile
         private var instance: AutoBillAccessibilityService? = null
+        @Volatile
+        private var appContextRef: Context? = null
 
         // 系统刚开启无障碍但服务还没绑定到进程时（HyperOS 上很常见），先把扫描请求排队，连上后自动开始
         @Volatile
@@ -573,6 +576,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
             sources: List<String> = listOf("wechat", "alipay"),
         ): Boolean {
             val app = context.applicationContext
+            appContextRef = app
             val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
             if (!isServiceEnabled(app)) return false
             if (!prefs.getBoolean("pay_watch_enabled", true)) return false
@@ -592,7 +596,11 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 val now = System.currentTimeMillis()
                 val last = prefs.getLong("catchup_last_at", 0L)
                 val hint = prefs.getLong(PayNotificationListener.KEY_CATCHUP_HINT_AT, 0L)
-                if (!CatchupPolicy.shouldAutoRun(now, last, hint)) return false
+                val manualStopAt = prefs.getLong("catchup_manual_stop_at", 0L)
+                if (!CatchupPolicy.shouldAutoRun(now, last, hint, manualStopAt = manualStopAt)) return false
+            } else {
+                // 用户主动点「一键补漏」：清除之前的手动停止标记，立即开始
+                prefs.edit().remove("catchup_manual_stop_at").apply()
             }
             val svc = instance
             if (_state.value.running) {
@@ -660,12 +668,34 @@ class AutoBillAccessibilityService : AccessibilityService() {
 
         fun requestStop(reason: String = "已手动停止（没有做任何多余操作）") {
             pendingScanAt = 0L
+            pendingCatchupSources = emptyList()
+            pendingCatchupAuto = false
+            val wasCatchup = (instance?.catchupInFlight == true) || _state.value.operation == "catchup"
+            if (wasCatchup) {
+                // v1.37：手动停止后 30 分钟内不再自动重启补漏，避免返回轻记又立刻弹出微信/支付宝
+                runCatching {
+                    appContextRef?.getSharedPreferences("settings", Context.MODE_PRIVATE)?.edit()
+                        ?.putLong("catchup_manual_stop_at", System.currentTimeMillis())?.apply()
+                }
+            }
             val svc = instance
             if (svc != null) {
                 svc.stopScan(reason)
             } else if (_state.value.running) {
-                _state.value = _state.value.copy(running = false, stage = "", message = reason, finishedAt = System.currentTimeMillis())
+                _state.value = _state.value.copy(
+                    running = false,
+                    stage = "",
+                    message = reason,
+                    finishedAt = System.currentTimeMillis(),
+                )
             }
+        }
+
+        /** v1.37：一键停止补漏（只停当前补漏，不改任何开关/设置）；未在补漏时返回 false */
+        fun stopCatchup(): Boolean {
+            if (!_state.value.running && instance?.catchupInFlight != true && pendingCatchupSources.isEmpty()) return false
+            requestStop("已手动停止补漏（没有做任何多余操作）")
+            return true
         }
 
         // ---- v1.15 页面锚点（只用来判断「页面有没有真的跳过去」与「是不是敏感页」） ----
@@ -1596,11 +1626,18 @@ class AutoBillAccessibilityService : AccessibilityService() {
     }
 
     private fun stopScan(reason: String) {
+        val wasCatchup = catchupInFlight || _state.value.operation == "catchup"
         stopRequested = true
+        pendingCatchupSources = emptyList()
+        pendingCatchupAuto = false
         scanJob?.cancel()
         catchupJob?.cancel()
         catchupInFlight = false
         running = false
+        activeNavPkg = ""
+        if (wasCatchup) {
+            runCatching { prefs.edit().putLong("catchup_manual_stop_at", System.currentTimeMillis()).apply() }
+        }
         runCatching { BillInboxWatcher.setScanFlowActive(false) }
         _state.value = _state.value.copy(
             running = false,

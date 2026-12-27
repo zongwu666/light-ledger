@@ -12,8 +12,8 @@ android {
     applicationId = "com.zhaoyao.lightledger"
     minSdk = 26
     targetSdk = 37
-    versionCode = 37
-    versionName = "1.36"
+    versionCode = 38
+    versionName = "1.37"
     // 只打包手机常见的 arm64-v8a（本机 K70E 及绝大多数在用 Android 手机），APK 体积可缩小一半左右，更新下载更快
     ndk {
       abiFilters += listOf("arm64-v8a")

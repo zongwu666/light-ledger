@@ -11,7 +11,18 @@ object CatchupPolicy {
     const val AUTO_INTERVAL_MS = 30 * 60_000L
     const val HINT_INTERVAL_MS = 2 * 60_000L
 
-    fun shouldAutoRun(now: Long, lastAutoAt: Long, hintAt: Long, intervalMs: Long = AUTO_INTERVAL_MS): Boolean {
+    fun shouldAutoRun(
+        now: Long,
+        lastAutoAt: Long,
+        hintAt: Long,
+        intervalMs: Long = AUTO_INTERVAL_MS,
+        manualStopAt: Long = 0L,
+    ): Boolean {
+        // v1.37：用户手动点过「一键停止补漏」后，30 分钟内不再自动重启补漏（手动再点补漏不受限制）
+        if (manualStopAt > 0L) {
+            if (now < manualStopAt) return true
+            if (now - manualStopAt < intervalMs) return false
+        }
         if (lastAutoAt <= 0L) return true
         // 用户手动改过系统时间导致 lastAutoAt 在未来：不要被卡死到「未来时间」才允许自动补漏
         if (now < lastAutoAt) return true
