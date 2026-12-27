@@ -43,7 +43,7 @@ object ScreenBillExtractor {
         "(今天|昨天|\\d{4}年\\d{1,2}月\\d{1,2}日|\\d{1,2}月\\d{1,2}日|\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}[-/.]\\d{1,2})"
     )
     private val PURE_NUMBER = Regex("^\\d[\\d,]*\\.\\d{2}$")
-    private val SIGN_ONLY = Regex("^[+\\-−＋－]?[¥￥]?$")
+    private val SIGN_ONLY = Regex("^[+\\-−＋－–—﹣¥￥]{1,3}$")
 
     private val IGNORE_TEXTS = setOf(
         "账单", "全部账单", "筛选", "搜索", "统计", "常见问题", "导出账单", "收支分析", "账单分类",
@@ -58,9 +58,11 @@ object ScreenBillExtractor {
         screenH: Int,
         fallbackDate: LocalDate?,
         today: LocalDate,
+        // v1.36：微信「账单明细」WebView 底部没有 Tab 栏，日期可能落在 0.91H 以下；可放宽底部可读区
+        bottomGuardFrac: Float = 0.91f,
     ): ScreenBillPage {
         if (screenW <= 0 || screenH <= 0) return ScreenBillPage(emptyList(), fallbackDate)
-        val nodes = mergeAmountFragments(rawNodes.mapNotNull { normalizeNode(it, screenW, screenH) })
+        val nodes = mergeAmountFragments(rawNodes.mapNotNull { normalizeNode(it, screenW, screenH, bottomGuardFrac) })
         if (nodes.isEmpty()) return ScreenBillPage(emptyList(), fallbackDate)
 
         // 先找日期分组标题；记录 y 坐标，供每个金额行匹配「上方最近的日期标题」
@@ -72,8 +74,16 @@ object ScreenBillExtractor {
         }
         headers.sortBy { it.first }
 
+        // v1.36：微信账单明细顶部汇总栏「支出¥923.57 收入¥214.40」不是流水，不能当金额锚点；
+        // 汇总栏位于屏幕上部（<0.24H），把同高 ±80px 内的金额节点（即使 OCR 把「¥214.40」单独切出来）排除。
+        val summaryYs = nodes.filter { n ->
+            n.centerY < screenH * 0.24f &&
+                (n.text.contains("支出") || n.text.contains("收入") || n.text.contains("收支统计"))
+        }.map { it.centerY }
+
         // 金额锚点：优先带符号/货币符号；没有则退回两位小数裸金额
         val amountNodes = nodes.filter { isAmountText(it.text) }
+            .filter { a -> summaryYs.none { sy -> kotlin.math.abs(sy - a.centerY) <= 80 } }
             .sortedBy { it.centerY }
         if (amountNodes.isEmpty()) {
             return ScreenBillPage(emptyList(), headers.lastOrNull()?.second ?: fallbackDate, headers.size)
@@ -82,19 +92,37 @@ object ScreenBillExtractor {
         val amountSet = amountNodes.toSet()
         val headerSet = nodes.filter { DATE_HEADER.matches(it.text) }.toSet()
         val bandHalf = (screenH * 0.045f).toInt().coerceIn(84, 150)
+        // v1.36：支付宝列表的日期时间（12-19 21:37）在商户 / 金额下方约 140~160px，比原来的 bandHalf 更远；
+        // 日期类文字一律优先归给「它上方最近的金额」，避免归错到下一行。
+        val dateBandHalf = (screenH * 0.10f).toInt().coerceIn(200, 330)
 
         // 每个非金额、非标题文字归到最近的一个金额行（距离必须在同一行范围内且唯一）
         val byAmount = LinkedHashMap<ScreenTextNode, MutableList<ScreenTextNode>>()
         for (a in amountNodes) byAmount[a] = ArrayList()
         for (n in nodes) {
             if (n in amountSet || n in headerSet) continue
+            val looksDate = HAS_DATE_CONTEXT.containsMatchIn(n.text) || BARE_TIME.matches(n.text) ||
+                n.text.startsWith("今天") || n.text.startsWith("昨天")
             var best: ScreenTextNode? = null
             var bestDist = Int.MAX_VALUE
-            for (a in amountNodes) {
-                val d = kotlin.math.abs(n.centerY - a.centerY)
-                if (d <= bandHalf && d < bestDist) {
-                    best = a
-                    bestDist = d
+            if (looksDate) {
+                for (a in amountNodes) {
+                    // 只认位于该日期文字上方（或同一水平线）的金额，且最多看 dateBandHalf
+                    if (a.centerY > n.centerY + 24) continue
+                    val d = n.centerY - a.centerY
+                    if (d <= dateBandHalf && d < bestDist) {
+                        best = a
+                        bestDist = d
+                    }
+                }
+            }
+            if (best == null) {
+                for (a in amountNodes) {
+                    val d = kotlin.math.abs(n.centerY - a.centerY)
+                    if (d <= bandHalf && d < bestDist) {
+                        best = a
+                        bestDist = d
+                    }
                 }
             }
             if (best != null) byAmount[best]?.add(n)
@@ -133,9 +161,12 @@ object ScreenBillExtractor {
                 // 行内的重复文字（OCR 偶发把同一文字切两行）保留一次
                 if (texts.none { it == t }) texts.add(t)
             }
-            // 没有识别到时间时，用分组日期补一个时间标签（12:00），避免落到「现在」
+            // 没有识别到时间时，不能凭空补「今天 12:00」：微信「账单明细」每行都自带日期，
+            // 没读到日期的行通常是翻页/滚动时被屏幕底边截断的半行，应跳过，下一页还会完整出现。
+            // 只有确实存在日期分组标题（支付宝 / 微信原生账单列表）或上一页兜底日期时才用分组日期补 12:00。
             if (!hasAnyTimeNode) {
-                texts.add("$dateLabelText 12:00")
+                val hasGroupDate = header != null || fallbackDate != null
+                if (hasGroupDate) texts.add("$dateLabelText 12:00") else continue
             }
             if (texts.isEmpty()) continue
             texts.add(a.text.trim())
@@ -146,7 +177,12 @@ object ScreenBillExtractor {
         return ScreenBillPage(rows, lastResolvedDate, headers.size)
     }
 
-    private fun normalizeNode(n: ScreenTextNode, screenW: Int, screenH: Int): ScreenTextNode? {
+    private fun normalizeNode(
+        n: ScreenTextNode,
+        screenW: Int,
+        screenH: Int,
+        bottomGuardFrac: Float = 0.91f,
+    ): ScreenTextNode? {
         val t = n.text
             .replace('\u00A0', ' ')
             .replace('\u3000', ' ')
@@ -159,7 +195,7 @@ object ScreenBillExtractor {
         if (bottom - top <= 0) return null
         val cy = (top + bottom) / 2
         // 只读账单列表内容区，排除状态栏 / 顶部导航 / 底部 Tab
-        if (cy < screenH * 0.11f || cy > screenH * 0.91f) return null
+        if (cy < screenH * 0.11f || cy > screenH * bottomGuardFrac) return null
         val left = n.left.coerceIn(0, screenW)
         val right = n.right.coerceIn(left + 1, screenW)
         if (right - left < 2) return null

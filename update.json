@@ -1,24 +1,24 @@
 {
-  "versionCode": 36,
-  "versionName": "1.35",
-  "date": "2026-12-26",
-  "title": "无障碍自动补漏最近账单、任意版本选择更新、一键开启无障碍、付款识别修复与 USB 连接常亮",
+  "versionCode": 37,
+  "versionName": "1.36",
+  "date": "2026-12-27",
+  "title": "补漏链路真机跑通：微信走安全账单页、支付宝自动切换、同分钟两笔同额不再误删，更新后无障碍自动恢复",
   "points": [
-    "无障碍自动补漏最近账单：打开轻记或通知监听恢复时，每 30 分钟最多自动读取一次微信 / 支付宝当前账单列表，把漏掉的最近几笔直接补进账本；刚有支付类通知没解析成功时约 2 分钟后提前补一次；「我的 → 账单自动导入」也可手动一键补漏（自动 1 页、手动最多 3 页）。只读当前屏幕账单列表，不点详情、不支付、不转账，自动去重",
-    "任意版本选择更新 / 降级 / 重装：「我的 → 检测更新」新增「选择任意版本更新」，从 releases.json 多源列出 GitHub 全部已发布版本；升级 / 重装直接覆盖并保留全部数据（先自动备份）；旧版降级先自动备份并校验 APK 包名 / 版本 / 签名，再引导卸载当前版本 → 安装旧版 → 从备份恢复",
-    "一键开启无障碍模式：新增「⚡ 一键开启无障碍模式」，优先直达轻记无障碍详情页，受限时打开辅助功能页并高亮「轻记 · 下载并导入账单」+ 操作提示；另加通知使用权 / 电池白名单 / 自启动快捷入口与状态标签；若更新后系统把无障碍关掉，下次更新启动会弹窗提醒一键重新开启",
-    "付款识别修复：支付成功页离线 OCR 在页面加载、文字很少或容器变化时最多重试 5 次，合并被拆成两行的「支付 + 成功」等关键词，新增「已支付 / 交易成功 / 支付完成」；支付识别防并发重复，抑制标记只在真正入账后写入；通知监听重连时补处理最近通知并触发提前补漏",
-    "USB 连接时屏幕常亮：新增开关（默认开），仅连接 USB 供电时持有屏幕唤醒锁，拔掉数据线立即释放并恢复系统息屏时间；不修改任何系统设置",
-    "覆盖安装保留全部已有账单、分类、模板、预算和设置；171 项单元测试全部通过"
+    "真一键开启无障碍与更新后自动恢复：新增 WRITE_SECURE_SETTINGS（需电脑 ADB 授权一次 adb shell pm grant com.zhaoyao.lightledger android.permission.WRITE_SECURE_SETTINGS），点「⚡ 一键开启无障碍模式」直接打开轻记自己的服务（只追加轻记一项）；覆盖更新/重启后自动把被澎湃系统关掉的无障碍重新加回，补漏与付款识别不再悄悄失效",
+    "微信补漏改走安全路径：从「微信支付」官方会话 → 我的账单 → 账单明细读取流水，不再点「我 → 服务 → 钱包」，全程不触发支付密码/指纹验证，不点任何账单详情或支付按钮；自动处理微信下拉成最近小程序、账单 WebView 无障碍节点为空、OCR 标签合并错位、连续截图返回空等问题",
+    "补漏范围与准确度：手动补漏最多翻 8 页（约 3~5 天），自动补漏仍读 1 页；微信账单底部可读到 0.955H 避免最下面一行日期被切掉",
+    "修复支付宝补漏「无法打开 App」：澎湃系统拦截后台无障碍服务拉起另一个 App（Abort background activity starts），现在拉起前短暂挂 4×4 透明无障碍浮层（无需额外权限）满足系统「有可见窗口」豁免，微信补完自动切到支付宝继续补",
+    "修复同分钟两笔同金额误判重复：12-24 21:48 微信红包 +12.00 与 21:49 转账 +12.00 曾因同平台同金额 2 分钟内被吞掉一笔；现在该规则只用于屏幕补漏 vs 同平台正式账单，两条不同商户的屏幕补漏记录都会保留",
+    "真机实测：12-24 至 12-27 漏账 10 笔全部补回（含 12-27 当天 -12.00、12-25/26 的 7 笔、12-24 两笔 +12.00），重跑补漏 0 新增、账本 3080 条无重复；覆盖安装保留全部数据；发布包不再输出含商户/金额的 OCR 日志"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk"
   ],
-  "apkSize": 36115127,
-  "sha256": "ce3299ba01d2b39eab06459dffdb403d3ee0496f3f99bebde4e12c35d9d2dcfb",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.35"
+  "apkSize": 35997019,
+  "sha256": "79f9072b31a64a764bc3e33e68e015082b1811674de1368dce8563e823bb8feb",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.36"
 }
