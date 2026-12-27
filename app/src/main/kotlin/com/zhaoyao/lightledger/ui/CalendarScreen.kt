@@ -53,6 +53,7 @@ import com.zhaoyao.lightledger.data.Category
 import com.zhaoyao.lightledger.data.TYPE_EXPENSE
 import com.zhaoyao.lightledger.data.TYPE_INCOME
 import com.zhaoyao.lightledger.data.TxRecord
+import com.zhaoyao.lightledger.util.DateBounds
 import com.zhaoyao.lightledger.util.centsToYuan
 import com.zhaoyao.lightledger.util.formatDateHeader
 import com.zhaoyao.lightledger.util.monthKeyOf
@@ -67,8 +68,10 @@ import java.time.LocalDate
 import java.time.YearMonth
 import java.util.Locale
 
-private const val CAL_PAGE_COUNT = 241
-private const val CAL_BASE_PAGE = 120
+private const val CAL_BACK_MONTHS = 120
+// v1.37：只允许翻到当前月，不能滑到未来月份
+private const val CAL_PAGE_COUNT = CAL_BACK_MONTHS + 1
+private const val CAL_BASE_PAGE = CAL_BACK_MONTHS
 
 private fun dayLabel(cents: Long): String {
     val y = cents / 100
@@ -88,7 +91,9 @@ fun CalendarScreen(records: List<TxRecord>, categories: List<Category>, onEdit: 
     val haptic = LocalHapticFeedback.current
     val hidden = LocalHideAmounts.current
     val ym = baseYm.plusMonths((pagerState.currentPage - CAL_BASE_PAGE).toLong())
-    val selectedDate = LocalDate.parse(selectedIso)
+    val rawSelectedDate = LocalDate.parse(selectedIso)
+    // v1.37：未来日期不能选中；若旧状态里残留未来日期，自动回到今天
+    val selectedDate = DateBounds.clampNotFuture(rawSelectedDate, today)
 
     // 滑到新的月份停稳后：轻震一下；若选中的日期不在这个月，自动跳到今天（同月）或 1 号
     LaunchedEffect(pagerState) {
@@ -122,11 +127,14 @@ fun CalendarScreen(records: List<TxRecord>, categories: List<Category>, onEdit: 
         Text(tr("日历"), style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Bold)
         Spacer(Modifier.height(4.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = {
-                scope.launch {
-                    pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
-                }
-            }) {
+            IconButton(
+                onClick = {
+                    scope.launch {
+                        pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
+                    }
+                },
+                enabled = pagerState.currentPage > 0,
+            ) {
                 Icon(Icons.Default.ChevronLeft, contentDescription = tr("上个月"))
             }
             Column(Modifier.weight(1f), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -137,11 +145,14 @@ fun CalendarScreen(records: List<TxRecord>, categories: List<Category>, onEdit: 
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            IconButton(onClick = {
-                scope.launch {
-                    pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(CAL_PAGE_COUNT - 1))
-                }
-            }) {
+            IconButton(
+                onClick = {
+                    scope.launch {
+                        pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(CAL_PAGE_COUNT - 1))
+                    }
+                },
+                enabled = pagerState.currentPage < CAL_PAGE_COUNT - 1,
+            ) {
                 Icon(Icons.Default.ChevronRight, contentDescription = tr("下个月"))
             }
         }
@@ -263,6 +274,7 @@ private fun MonthGrid(
                         val cents = expenseByDay[date] ?: 0L
                         val isSelected = date == selectedDate
                         val isToday = date == today
+                        val isFuture = DateBounds.isFutureDate(date, today)
                         val heat = if (maxDay > 0 && cents > 0) (cents.toFloat() / maxDay).coerceIn(0.16f, 1f) else 0f
                         val targetBg = when {
                             isSelected -> scheme.primaryContainer
@@ -276,7 +288,11 @@ private fun MonthGrid(
                             animationSpec = spring(dampingRatio = 0.45f, stiffness = Spring.StiffnessMedium),
                             label = "day_scale",
                         )
-                        val fg = if (isSelected) scheme.onPrimaryContainer else scheme.onSurface
+                        val fg = when {
+                            isFuture -> scheme.onSurface.copy(alpha = 0.3f)
+                            isSelected -> scheme.onPrimaryContainer
+                            else -> scheme.onSurface
+                        }
                         Column(
                             Modifier
                                 .weight(1f)
@@ -288,7 +304,7 @@ private fun MonthGrid(
                                 }
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(bg)
-                                .clickable { onSelect(date) }
+                                .clickable(enabled = !isFuture) { onSelect(date) }
                                 .padding(top = 5.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                         ) {

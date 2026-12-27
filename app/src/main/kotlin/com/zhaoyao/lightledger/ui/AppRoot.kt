@@ -20,10 +20,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
@@ -101,6 +105,8 @@ fun AppRoot(
     val repoReady by vm.ready.collectAsStateWithLifecycle()
     val migrationProgress by vm.migrationProgress.collectAsStateWithLifecycle()
     val incomingBackup by BackupInbox.incoming.collectAsStateWithLifecycle()
+    // v1.37：补漏 / 扫描进行中时在页面顶部显示进度 + 一键停止补漏按钮
+    val billScanState by AutoBillAccessibilityService.state.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(incomingBackup) {
@@ -211,6 +217,39 @@ fun AppRoot(
     Box(Modifier.fillMaxSize()) {
         Scaffold(
             snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                if (billScanState.running) {
+                    Surface(color = MaterialTheme.colorScheme.primaryContainer, tonalElevation = 2.dp) {
+                        Row(
+                            Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    if (billScanState.operation == "catchup") tr("正在补漏最近账单…") else tr("正在处理账单…"),
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                Text(
+                                    billScanState.stage.ifBlank { if (billScanState.operation == "catchup") tr("只读账单列表，可随时停止") else tr("可随时停止") },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                                    maxLines = 1,
+                                )
+                            }
+                            TextButton(onClick = {
+                                AutoBillAccessibilityService.requestStop(
+                                    if (billScanState.operation == "catchup") "已手动停止补漏（没有做任何多余操作）"
+                                    else "已手动停止（没有做任何多余操作）"
+                                )
+                                scope.launch { snackbarHostState.showSnackbar(tr("已停止")) }
+                            }) { Text(tr("⏹ 一键停止补漏"), fontWeight = FontWeight.SemiBold) }
+                        }
+                    }
+                }
+            },
             bottomBar = {
                 NavigationBar {
                     tabs.forEachIndexed { i, item ->

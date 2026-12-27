@@ -84,6 +84,7 @@ import com.zhaoyao.lightledger.data.Category
 import com.zhaoyao.lightledger.data.TYPE_EXPENSE
 import com.zhaoyao.lightledger.data.TYPE_INCOME
 import com.zhaoyao.lightledger.data.TxRecord
+import com.zhaoyao.lightledger.util.DateBounds
 import com.zhaoyao.lightledger.util.centsToYuan
 import com.zhaoyao.lightledger.util.endMillis
 import kotlin.math.roundToInt
@@ -102,8 +103,8 @@ import java.time.YearMonth
 import java.time.ZoneId
 
 private const val MONTH_BACK_YEARS = 60
-private const val MONTH_FORWARD_MONTHS = 24
-private const val MONTH_PAGE_COUNT = MONTH_BACK_YEARS * 12 + MONTH_FORWARD_MONTHS + 1
+// v1.37：只允许翻到当前月（未来月份还没到，不能滑到 / 选到未来）
+private const val MONTH_PAGE_COUNT = MONTH_BACK_YEARS * 12 + 1
 private const val MONTH_BASE_PAGE = MONTH_BACK_YEARS * 12
 
 @Composable
@@ -200,11 +201,14 @@ fun HomeScreen(
                 Modifier.fillMaxWidth().padding(horizontal = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onClick = {
-                    scope.launch {
-                        pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
-                    }
-                }) {
+                IconButton(
+                    onClick = {
+                        scope.launch {
+                            pagerState.animateScrollToPage((pagerState.currentPage - 1).coerceAtLeast(0))
+                        }
+                    },
+                    enabled = pagerState.currentPage > 0,
+                ) {
                     Icon(Icons.Default.ChevronLeft, contentDescription = tr("上个月"))
                 }
                 Column(
@@ -221,11 +225,14 @@ fun HomeScreen(
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                IconButton(onClick = {
-                    scope.launch {
-                        pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(MONTH_PAGE_COUNT - 1))
-                    }
-                }) {
+                IconButton(
+                    onClick = {
+                        scope.launch {
+                            pagerState.animateScrollToPage((pagerState.currentPage + 1).coerceAtMost(MONTH_PAGE_COUNT - 1))
+                        }
+                    },
+                    enabled = pagerState.currentPage < MONTH_PAGE_COUNT - 1,
+                ) {
                     Icon(Icons.Default.ChevronRight, contentDescription = tr("下个月"))
                 }
             }
@@ -259,7 +266,8 @@ fun HomeScreen(
             earliestYm = earliestYm,
             monthCounts = monthCounts,
             minYear = baseYm.year - MONTH_BACK_YEARS,
-            maxYear = baseYm.year + 1,
+            // v1.37：不能选未来年份（不能滑到 / 选到还没到的月份）
+            maxYear = baseYm.year,
             onDismiss = { showMonthPicker = false },
             onPick = { ym ->
                 showMonthPicker = false
@@ -345,21 +353,27 @@ private fun MonthPickerDialog(
                         for (col in 0 until 3) {
                             val m = row * 3 + col + 1
                             val ym = YearMonth.of(year, m)
+                            val isFuture = DateBounds.isFutureMonth(ym, currentYm)
                             val count = monthCounts[ym] ?: 0
                             val isSelected = ym == selectedYm
                             val isCurrent = ym == currentYm
                             val bg = when {
+                                isFuture -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.18f)
                                 isSelected -> MaterialTheme.colorScheme.primary
                                 count > 0 -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                                 else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
                             }
-                            val fg = if (isSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                            val fg = when {
+                                isFuture -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                                isSelected -> MaterialTheme.colorScheme.onPrimary
+                                else -> MaterialTheme.colorScheme.onSurface
+                            }
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = bg,
                                 contentColor = fg,
                                 border = if (isCurrent && !isSelected) BorderStroke(1.dp, MaterialTheme.colorScheme.primary) else null,
-                                modifier = Modifier.weight(1f).clickable { onPick(ym) },
+                                modifier = Modifier.weight(1f).clickable(enabled = !isFuture) { onPick(ym) },
                             ) {
                                 Column(
                                     Modifier.padding(vertical = 8.dp),
@@ -371,7 +385,11 @@ private fun MonthPickerDialog(
                                         fontWeight = if (isSelected || count > 0) FontWeight.SemiBold else FontWeight.Normal,
                                     )
                                     Text(
-                                        if (count > 0) tr("%s笔").replace("%s", count.toString()) else "—",
+                                        when {
+                                            isFuture -> tr("未到")
+                                            count > 0 -> tr("%s笔").replace("%s", count.toString())
+                                            else -> "—"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (isSelected) fg.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                     )

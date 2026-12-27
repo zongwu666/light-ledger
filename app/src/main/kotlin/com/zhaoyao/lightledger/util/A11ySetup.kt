@@ -156,22 +156,97 @@ object A11ySetup {
         }
     }
 
-    /** 小米 / 红米自启动管理页（打不开就退回应用信息） */
+    /** v1.37：主流安卓品牌识别（用于显示对应品牌的自启动 / 后台管理入口） */
+    enum class OemFamily { XIAOMI, HUAWEI, HONOR, OPPO, VIVO, SAMSUNG, OTHER }
+
+    fun oemFamily(
+        manufacturer: String? = Build.MANUFACTURER,
+        brand: String? = Build.BRAND,
+    ): OemFamily {
+        val hay = listOf(manufacturer, brand).filterNotNull().joinToString(" ").lowercase()
+        return when {
+            hay.isBlank() -> OemFamily.OTHER
+            listOf("xiaomi", "redmi", "poco").any { hay.contains(it) } -> OemFamily.XIAOMI
+            hay.contains("honor") || hay.contains("hihonor") -> OemFamily.HONOR
+            hay.contains("huawei") -> OemFamily.HUAWEI
+            listOf("oppo", "oneplus", "realme", "oplus").any { hay.contains(it) } -> OemFamily.OPPO
+            listOf("vivo", "iqoo").any { hay.contains(it) } -> OemFamily.VIVO
+            hay.contains("samsung") -> OemFamily.SAMSUNG
+            else -> OemFamily.OTHER
+        }
+    }
+
+    fun oemDisplayName(family: OemFamily = oemFamily()): String = when (family) {
+        OemFamily.XIAOMI -> "小米 / 红米 / 澎湃 OS"
+        OemFamily.HUAWEI -> "华为 / 鸿蒙"
+        OemFamily.HONOR -> "荣耀 MagicOS"
+        OemFamily.OPPO -> "OPPO / 一加 / realme（ColorOS）"
+        OemFamily.VIVO -> "vivo / iQOO（OriginOS）"
+        OemFamily.SAMSUNG -> "三星 One UI"
+        OemFamily.OTHER -> "其他安卓机型"
+    }
+
+    /** 各品牌「自启动 / 后台运行」设置手动路径提示（打不开系统页时兜底显示） */
+    fun oemStartupPathHint(family: OemFamily = oemFamily()): String = when (family) {
+        OemFamily.XIAOMI -> "设置 → 应用设置 → 应用管理 → 轻记 → 自启动；省电策略选「无限制」"
+        OemFamily.HUAWEI, OemFamily.HONOR -> "设置 → 应用和服务 → 应用启动管理 → 轻记 → 关闭自动管理，打开允许自启动 / 关联启动 / 后台活动"
+        OemFamily.OPPO -> "设置 → 应用 → 应用管理 → 轻记 → 电池 / 耗电管理 → 允许后台运行 / 允许自启动"
+        OemFamily.VIVO -> "设置 → 应用与权限 → 权限管理 → 自启动 → 轻记允许；i管家 → 电池 → 后台高耗电 → 允许"
+        OemFamily.SAMSUNG -> "设置 → 应用程序 → 轻记 → 电池 → 不受限制"
+        OemFamily.OTHER -> "设置 → 应用管理 → 轻记 → 电池 / 自启动 → 允许后台运行"
+    }
+
+    /**
+     * v1.37：各主流品牌的自启动 / 后台运行管理页。
+     * 依次尝试该品牌已知的系统设置入口（只跳转本应用的系统设置页，不改任何开关）；全部打不开时退回轻记应用信息页。
+     */
     fun openAutoStartSettings(context: Context): Boolean {
-        val candidates = listOf(
-            Intent().apply {
-                component = ComponentName(
-                    "com.miui.securitycenter",
-                    "com.miui.permcenter.autostart.AutoStartManagementActivity",
-                )
-                putExtra("package_name", context.packageName)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-            Intent("miui.intent.action.OP_AUTO_START").apply {
-                putExtra("package_name", context.packageName)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            },
-        )
+        val pkg = context.packageName
+        fun comp(p: String, c: String) = Intent().apply {
+            component = ComponentName(p, c)
+            putExtra("package_name", pkg)
+            putExtra("pkg", pkg)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val candidates = ArrayList<Intent>()
+        when (oemFamily()) {
+            OemFamily.XIAOMI -> {
+                candidates += comp("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")
+                candidates += Intent("miui.intent.action.OP_AUTO_START").apply {
+                    putExtra("package_name", pkg)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                candidates += comp("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")
+            }
+            OemFamily.HUAWEI, OemFamily.HONOR -> {
+                candidates += comp("com.hihonor.systemmanager", "com.hihonor.systemmanager.startupmgr.ui.StartupNormalAppListActivity")
+                candidates += comp("com.hihonor.systemmanager", "com.hihonor.systemmanager.appcontrol.activity.StartupAppControlActivity")
+                candidates += comp("com.huawei.systemmanager", "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity")
+                candidates += comp("com.huawei.systemmanager", "com.huawei.systemmanager.appcontrol.activity.StartupAppControlActivity")
+                candidates += comp("com.huawei.systemmanager", "com.huawei.systemmanager.optimize.process.ProtectActivity")
+            }
+            OemFamily.OPPO -> {
+                candidates += comp("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")
+                candidates += comp("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity")
+                candidates += comp("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity")
+                candidates += comp("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity")
+                candidates += comp("com.coloros.safecenter", "com.coloros.safecenter.permission.settings.AppPermissionTabActivity")
+                candidates += comp("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity")
+            }
+            OemFamily.VIVO -> {
+                candidates += comp("com.iqoo.secure", "com.iqoo.secure.safeguard.PurviewTabActivity")
+                candidates += comp("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.BgStartupManager")
+                candidates += comp("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartupManagerActivity")
+                candidates += comp("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")
+                candidates += comp("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.SoftPermissionDetailActivity")
+            }
+            OemFamily.SAMSUNG -> {
+                candidates += comp("com.samsung.android.lool", "com.samsung.android.sm.ui.battery.BatteryActivity")
+                candidates += comp("com.samsung.android.sm_cn", "com.samsung.android.sm.ui.battery.BatteryActivity")
+                candidates += comp("com.samsung.android.sm", "com.samsung.android.sm.ui.battery.BatteryActivity")
+            }
+            OemFamily.OTHER -> Unit
+        }
         for (intent in candidates) {
             try {
                 context.startActivity(intent)

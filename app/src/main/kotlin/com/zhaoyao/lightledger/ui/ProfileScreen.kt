@@ -9,6 +9,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
@@ -22,6 +23,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -70,6 +72,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -148,6 +151,11 @@ fun ProfileScreen(
     var catchupAuto by remember { mutableStateOf(prefs.getBoolean("catchup_auto_enabled", true)) }
     var persistedCatchupMsg by remember { mutableStateOf(prefs.getString("catchup_last_message", "") ?: "") }
     var batteryOk by remember { mutableStateOf(A11ySetup.isIgnoringBatteryOptimizations(context)) }
+    // v1.37：权限中心逐项状态（每项一个按钮，需要哪个按哪个）
+    var notificationOk by remember { mutableStateOf(NotificationManagerCompat.from(context).areNotificationsEnabled()) }
+    var installPermOk by remember {
+        mutableStateOf(runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false))
+    }
     var usbStayAwake by remember { mutableStateOf(UsbStayAwake.isEnabled(context)) }
     val scanState by AutoBillAccessibilityService.state.collectAsState()
     val records by vm.records.collectAsState()
@@ -248,6 +256,8 @@ fun ProfileScreen(
                 persistedWatchAt = prefs.getLong(BillInboxWatcher.KEY_LAST_AT, 0L)
                 persistedCatchupMsg = prefs.getString("catchup_last_message", "") ?: ""
                 batteryOk = A11ySetup.isIgnoringBatteryOptimizations(context)
+                notificationOk = NotificationManagerCompat.from(context).areNotificationsEnabled()
+                installPermOk = runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
                 usbStayAwake = UsbStayAwake.isEnabled(context)
                 // 用户可能刚从系统设置开启「所有文件访问」或去文件管理下载完账单回来，立刻重挂监听 + 扫一次
                 runCatching { BillInboxWatcher.refresh(context) }
@@ -325,6 +335,39 @@ fun ProfileScreen(
 
     val legacyStoragePermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
         diskAccess = BillAutoDiscovery.hasAccess(context)
+    }
+    val notificationPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        notificationOk = NotificationManagerCompat.from(context).areNotificationsEnabled()
+    }
+
+    /** v1.37：通知权限——Android 13+ 先弹系统授权，已拒绝过或旧系统则直达轻记通知设置页 */
+    fun openNotificationPermission() {
+        val needsRuntime = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        if (needsRuntime && !prefs.getBoolean("notif_perm_asked", false)) {
+            prefs.edit().putBoolean("notif_perm_asked", true).apply()
+            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            return
+        }
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+            )
+        } catch (_: Exception) {
+            A11ySetup.openAppDetails(context)
+        }
+    }
+
+    /** v1.37：允许安装未知应用——应用内检查更新下载 APK 后需要它点「安装」 */
+    fun openInstallPermission() {
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
+            )
+        } catch (_: Exception) {
+            A11ySetup.openAppDetails(context)
+        }
     }
 
     fun openAutoDiscoverySettings() {
@@ -636,6 +679,85 @@ fun ProfileScreen(
             }
         }
 
+        // 1.5 软件所需权限（v1.37：逐项一个按钮，需要哪个按哪个）
+        SectionCard {
+            Text(tr("软件所需权限"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.height(2.dp))
+            Text(
+                tr("每个权限单独一个按钮，需要哪个就按哪个；点按钮会直达对应的系统页面，返回后自动刷新状态。"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(4.dp))
+            PermissionActionRow(
+                title = tr("通知权限"),
+                desc = tr("付款入账、预算提醒、导入结果都需要发通知"),
+                ok = notificationOk,
+                status = if (notificationOk) tr("已开启") else tr("未开启"),
+                actionText = if (notificationOk) tr("查看设置") else tr("去开启"),
+                onClick = { openNotificationPermission() },
+            )
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            PermissionActionRow(
+                title = tr("无障碍服务"),
+                desc = tr("自动记账、一键补漏、自动下载账单都依赖它"),
+                ok = a11yOn,
+                status = if (a11yOn) tr("已开启") else tr("未开启"),
+                actionText = if (a11yOn) tr("查看设置") else tr("去开启"),
+                onClick = { openA11ySettings() },
+            )
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            PermissionActionRow(
+                title = tr("通知使用权"),
+                desc = tr("读取微信 / 支付宝付款、转账通知并自动记一笔"),
+                ok = listenerOn && notifyConnected,
+                status = when {
+                    listenerOn && notifyConnected -> tr("已连接")
+                    listenerOn -> tr("已授权·未连接")
+                    else -> tr("未开启")
+                },
+                actionText = if (listenerOn) tr("查看设置") else tr("去开启"),
+                onClick = { openNotificationSettings() },
+            )
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            PermissionActionRow(
+                title = tr("电池优化白名单"),
+                desc = tr("防止后台被省电策略清理，保证自动记账和补漏稳定"),
+                ok = batteryOk,
+                status = if (batteryOk) tr("已开启") else tr("未开启"),
+                actionText = if (batteryOk) tr("查看设置") else tr("去开启"),
+                onClick = { A11ySetup.requestIgnoreBatteryOptimizations(context) },
+            )
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            PermissionActionRow(
+                title = tr("所有文件访问权限（下载目录自动识别）"),
+                desc = tr("自动发现并导入「下载 / 文档」里的微信、支付宝账单文件"),
+                ok = diskAccess,
+                status = if (diskAccess) tr("已开启") else tr("未开启"),
+                actionText = if (diskAccess) tr("查看设置") else tr("去开启"),
+                onClick = { openAutoDiscoverySettings() },
+            )
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            PermissionActionRow(
+                title = tr("允许安装未知应用"),
+                desc = tr("应用内检测更新下载 APK 后，直接点「安装」升级新版本（不会丢数据）"),
+                ok = installPermOk,
+                status = if (installPermOk) tr("已开启") else tr("未开启"),
+                actionText = if (installPermOk) tr("查看设置") else tr("去开启"),
+                onClick = { openInstallPermission() },
+            )
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            PermissionActionRow(
+                title = tr("自启动 / 后台运行（") + A11ySetup.oemDisplayName() + "）",
+                desc = tr("重启手机或清理后台后自动恢复通知监听和无障碍，不用每次手动开"),
+                ok = false,
+                optional = true,
+                status = tr("需手动确认"),
+                actionText = tr("去设置"),
+                onClick = { A11ySetup.openAutoStartSettings(context) },
+            )
+        }
+
         // 2. 导出与备份（v1.17 新：跨手机共用账本）
         SectionCard {
             Text(tr("导出与备份"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -698,9 +820,7 @@ fun ProfileScreen(
                 TextButton(onClick = {
                     A11ySetup.requestIgnoreBatteryOptimizations(context)
                 }) { Text(if (batteryOk) tr("电池白名单已开") else tr("一键忽略电池优化")) }
-                if (xiaomiDevice) {
-                    TextButton(onClick = { A11ySetup.openAutoStartSettings(context) }) { Text(tr("自启动设置")) }
-                }
+                TextButton(onClick = { A11ySetup.openAutoStartSettings(context) }) { Text(tr("自启动 / 后台运行")) }
             }
             // v1.22：真正持续运行的账单自动检测状态
             if (watchReady) {
@@ -799,10 +919,17 @@ fun ProfileScreen(
                 Text(scanState.stage.ifBlank { tr("下载并导入中…") }, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 OutlinedButton(
-                    onClick = { AutoBillAccessibilityService.requestStop() },
+                    onClick = {
+                        val wasCatchup = scanState.operation == "catchup"
+                        AutoBillAccessibilityService.requestStop(
+                            if (wasCatchup) "已手动停止补漏（没有做任何多余操作）"
+                            else "已手动停止（没有做任何多余操作）"
+                        )
+                        resultMsg = if (wasCatchup) tr("已停止补漏。30 分钟内不会自动补漏；需要时仍可手动点「一键补漏最近账单」。") else tr("已停止扫描。")
+                    },
                     modifier = Modifier.fillMaxWidth(),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) { Text(tr("停止")) }
+                ) { Text(if (scanState.operation == "catchup") tr("⏹ 一键停止补漏") else tr("⏹ 一键停止扫描")) }
             } else {
                 Button(
                     onClick = {
@@ -925,6 +1052,19 @@ fun ProfileScreen(
                 enabled = !scanState.running,
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(tr("🔎 一键补漏最近账单（只读账单列表）")) }
+            Spacer(Modifier.height(6.dp))
+            OutlinedButton(
+                onClick = {
+                    if (scanState.running) {
+                        AutoBillAccessibilityService.requestStop("已手动停止补漏（没有做任何多余操作）")
+                        resultMsg = tr("已停止补漏。30 分钟内不会自动补漏；需要时仍可手动点「一键补漏最近账单」。")
+                    } else {
+                        resultMsg = tr("当前没有正在进行的补漏。")
+                    }
+                },
+                modifier = Modifier.fillMaxWidth(),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) { Text(tr("⏹ 一键停止补漏")) }
             Text(
                 tr("补漏只把列表屏幕上真实出现、且账本里没有的流水写入；同一笔会自动跳过，不会重复记账；全程不点开账单详情、不点支付 / 转账。"),
                 style = MaterialTheme.typography.labelSmall,
@@ -1616,7 +1756,12 @@ fun ProfileScreen(
             text = {
                 Column(Modifier.heightIn(max = 460.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        tr("小米 / 红米（MIUI、澎湃 OS）默认会限制后台应用：如果轻记被系统清理，「下载账单后自动导入」要等下次打开轻记才触发。按下面 4 步设置后，轻记被切到后台也能及时识别："),
+                        if (xiaomiDevice) {
+                            tr("小米 / 红米（MIUI、澎湃 OS）默认会限制后台应用：如果轻记被系统清理，「下载账单后自动导入」要等下次打开轻记才触发。按下面 4 步设置后，轻记被切到后台也能及时识别：")
+                        } else {
+                            tr("当前机型：") + A11ySetup.oemDisplayName() +
+                                tr("。这类系统默认会限制后台应用：按下面 4 步允许轻记后台运行后，自动记账和自动导入会更稳定：")
+                        },
                         style = MaterialTheme.typography.bodySmall,
                     )
                     Text(tr("1. 自启动：应用信息 → 自启动 → 打开"), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
@@ -1906,5 +2051,47 @@ private fun TemplateManagerDialog(
                 ) { Text(tr("添加模板")) }
             }
         }
+    }
+}
+
+/** v1.37：权限中心的一行——权限名 + 状态 + 说明 + 独立按钮 */
+@Composable
+private fun PermissionActionRow(
+    title: String,
+    desc: String,
+    ok: Boolean,
+    status: String,
+    actionText: String,
+    onClick: () -> Unit,
+    optional: Boolean = false,
+) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (ok) "✅" else "⚪", style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.width(4.dp))
+                Text(title, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(1.dp))
+            Text(
+                status + " · " + desc,
+                style = MaterialTheme.typography.labelSmall,
+                color = when {
+                    ok -> MaterialTheme.colorScheme.primary
+                    optional -> MaterialTheme.colorScheme.onSurfaceVariant
+                    else -> MaterialTheme.colorScheme.error
+                },
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        OutlinedButton(
+            onClick = onClick,
+            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 2.dp),
+        ) { Text(actionText, style = MaterialTheme.typography.labelMedium, maxLines = 1) }
     }
 }
