@@ -1,24 +1,23 @@
 {
-  "versionCode": 38,
-  "versionName": "1.37",
+  "versionCode": 39,
+  "versionName": "1.38",
   "date": "2026-12-27",
-  "title": "一键停止补漏、所需权限逐项按钮、主流安卓品牌自启动适配、禁止翻到未来月份与隐私清理",
+  "title": "导出兼容钱迹、随手记、鲨鱼记账、一羽通用模板",
   "points": [
-    "一键停止补漏：正在补漏 / 扫描时页面顶部出现进度横幅与「⏹ 一键停止补漏」按钮，「我的 → 账单自动导入」补漏区也常驻该按钮；点一下立刻中断补漏并清空排队任务，不再做任何滑动或点击；手动停止后 30 分钟内不再自动补漏，需要时仍可手动补漏",
-    "软件所需权限：在「我的」页新增「软件所需权限」卡片，每个权限单独一个按钮——通知权限、无障碍服务、通知使用权、电池优化白名单、所有文件访问权限（下载目录自动识别）、允许安装未知应用、自启动 / 后台运行。需要哪个按哪个、直达对应系统页面，返回轻记自动刷新开启状态，不申请无关权限",
-    "主流安卓品牌适配：自启动 / 后台运行入口自动适配小米 / 红米 / 澎湃 OS、华为 / 鸿蒙、荣耀 MagicOS、OPPO / 一加 / realme ColorOS、vivo / iQOO OriginOS、三星 One UI 等；找不到对应系统页时退回应用信息页，并显示该品牌手动设置路径",
-    "操作逻辑修复：主界面、日历最多只能翻到当前月，未来月份不能滑到、不能点到（月份选择器未来月份显示「未到」并置灰、当前年禁用下一年、箭头到当前月自动禁用）；日历今天之后的日期不能选；「记一笔 / 编辑账单」日期选择器禁止选未来日期，旧状态残留的未来日期自动回到今天",
-    "隐私清理：示例数据和测试中的具体学校、班级、好友姓名全部替换为泛化示例；Git 提交历史中的个人邮箱改为 GitHub 隐私邮箱；历史遗留的旧安装包文件已从代码历史和发布包中清理，代码只保留应用包名以便覆盖更新不丢数据",
-    "说明：鸿蒙 NEXT / iOS 版本需要 DevEco Studio（华为签名）与 macOS + Xcode（Apple 签名）环境，本机 Windows 无法构建和签名安装包，本次未随发布；Android 版继续按覆盖更新保留全部数据"
+    "导出给其他记账软件：「我的 → 导出与备份」新增「导出给其他记账软件」，可选 4 种主流记账 App 能直接导入的格式——通用模板（推荐，一羽官方 13 列模板，一木记账通用识别，Excel / WPS 可打开）、钱迹（官方模板 V10 13 列，钱迹选「模板导入」）、鲨鱼记账（5 列 CSV，UTF-16 LE，日期 yyyy年M月d日）、随手记（网页版「随手记 web 版」Excel 模板，含 支出 / 收入 / 转账 三个工作表）",
+    "字段对齐官方模板：表头、列顺序、日期格式、收支类型、金额（元、两位小数）、账户（通用模板 / 随手记填「现金」，钱迹留空）、备注（自动合并商家 + 备注，一羽限 80 字）均按各家官方模板与文档生成；CSV 带 BOM（UTF-8 / UTF-16 LE）、RFC 4180 转义，备注以 = + - @ 开头时自动防表格公式执行；不导出预算和模板",
+    "保存与分享：选中格式后可直接「保存到文件」（默认下载目录，文件名形如 轻记-钱迹-20261227-1546.csv）或「分享文件」给其他记账 App；轻记自己的 JSON 完整备份（可选密码加密、跨手机合并去重）保持不变，两套导出互不影响",
+    "各家互导：一木记账可直接识别通用模板、钱迹、鲨鱼记账格式；一羽记账支持官方模板导入；钱迹本身也支持导入鲨鱼记账 / 随手记导出的账单",
+    "验证：新增 7 项导出格式单元测试（官方表头逐列比对、CSV 转义、UTF-16 LE BOM、xlsx 结构与 XML 转义、支出 / 收入 / 转账三个工作表、空账本导出、文件名与 MIME）；模拟器实测保存四种文件并拉回校验，openpyxl 成功打开随手记 Excel，中文 / 英文 / 6 种语言弹窗文案均补齐"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.38/light-ledger-v1.38.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.38/light-ledger-v1.38.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.38/light-ledger-v1.38.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.38/light-ledger-v1.38.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.38/light-ledger-v1.38.apk"
   ],
-  "apkSize": 35860804,
-  "sha256": "16b3c56c761b31898f6d9631535ed66a55281b294ae3d9cee51c4a16cb72b27d",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.37"
+  "apkSize": 36704236,
+  "sha256": "34af54f587752bbeab673517138359996991c408f2f2ebe86299f0d94bdb121a",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.38"
 }
