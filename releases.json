@@ -1,6 +1,29 @@
 {
   "releases": [
     {
+      "versionCode": 39,
+      "versionName": "1.38",
+      "date": "2026-12-27",
+      "title": "轻记 v1.38 — 导出兼容钱迹 / 随手记 / 鲨鱼记账 / 一羽通用模板",
+      "points": [
+        "导出给其他记账软件：「我的 → 导出与备份」新增「导出给其他记账软件」，可选 4 种主流记账 App 能直接导入的格式——通用模板（推荐，一羽官方 13 列模板，一木记账通用识别，Excel / WPS 可打开）、钱迹（官方模板 V10 13 列，钱迹选「模板导入」）、鲨鱼记账（5 列 CSV，UTF-16 LE，日期 yyyy年M月d日）、随手记（网页版「随手记 web 版」Excel 模板，含 支出 / 收入 / 转账 三个工作表）",
+        "字段对齐官方模板：表头、列顺序、日期格式、收支类型、金额（元、两位小数）、账户（通用模板 / 随手记填「现金」，钱迹留空）、备注（自动合并商家 + 备注，一羽限 80 字）均按各家官方模板与文档生成；CSV 带 BOM（UTF-8 / UTF-16 LE）、RFC 4180 转义，备注以 = + - @ 开头时自动防表格公式执行；不导出预算和模板",
+        "保存与分享：选中格式后可直接「保存到文件」（默认下载目录，文件名形如 轻记-钱迹-20261227-1546.csv）或「分享文件」给其他记账 App；轻记自己的 JSON 完整备份（可选密码加密、跨手机合并去重）保持不变，两套导出互不影响",
+        "各家互导：一木记账可直接识别通用模板、钱迹、鲨鱼记账格式；一羽记账支持官方模板导入；钱迹本身也支持导入鲨鱼记账 / 随手记导出的账单",
+        "验证：新增 7 项导出格式单元测试（官方表头逐列比对、CSV 转义、UTF-16 LE BOM、xlsx 结构与 XML 转义、支出 / 收入 / 转账三个工作表、空账本导出、文件名与 MIME）；模拟器实测保存四种文件并拉回校验，openpyxl 成功打开随手记 Excel，中文 / 英文 / 6 种语言弹窗文案均补齐"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.38/light-ledger-v1.38.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.38/light-ledger-v1.38.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.38/light-ledger-v1.38.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.38/light-ledger-v1.38.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.38/light-ledger-v1.38.apk"
+      ],
+      "apkSize": 36704236,
+      "sha256": "34af54f587752bbeab673517138359996991c408f2f2ebe86299f0d94bdb121a",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.38"
+    },
+    {
       "versionCode": 38,
       "versionName": "1.37",
       "date": "2026-12-27",
