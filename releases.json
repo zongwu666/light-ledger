@@ -501,7 +501,7 @@
         "OCR 与截图全部本机离线处理，只在内存识别，不保存、不上传；不读聊天内容",
         "停在「下一步」之前：不点邮箱 / 身份验证 / 密码 / 验证码 / 付款 / 转账，不修改系统设置",
         "APK 仅保留 arm64-v8a，体积约 34 MB（较 v1.15 的 62 MB 明显缩小，更新更快）",
-        "SHA-256: 67c61e95b9bdfa0f87960d131491b87f06126d53a4324c8eccad9b6532bb0dee"
+        "SHA-256: 40b248c7b11af6b91cecb46a11ac4a135d1cd87e65eaf1d097d18ca0da7523fd（去隐私重签版）"
       ],
       "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.16/light-ledger-v1.16.apk",
       "apkMirrorUrls": [
