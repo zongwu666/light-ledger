@@ -1,24 +1,24 @@
 {
-  "versionCode": 37,
-  "versionName": "1.36",
+  "versionCode": 38,
+  "versionName": "1.37",
   "date": "2026-12-27",
-  "title": "补漏链路真机跑通：微信走安全账单页、支付宝自动切换、同分钟两笔同额不再误删，更新后无障碍自动恢复",
+  "title": "一键停止补漏、所需权限逐项按钮、主流安卓品牌自启动适配、禁止翻到未来月份与隐私清理",
   "points": [
-    "真一键开启无障碍与更新后自动恢复：新增 WRITE_SECURE_SETTINGS（需电脑 ADB 授权一次 adb shell pm grant com.zhaoyao.lightledger android.permission.WRITE_SECURE_SETTINGS），点「⚡ 一键开启无障碍模式」直接打开轻记自己的服务（只追加轻记一项）；覆盖更新/重启后自动把被澎湃系统关掉的无障碍重新加回，补漏与付款识别不再悄悄失效",
-    "微信补漏改走安全路径：从「微信支付」官方会话 → 我的账单 → 账单明细读取流水，不再点「我 → 服务 → 钱包」，全程不触发支付密码/指纹验证，不点任何账单详情或支付按钮；自动处理微信下拉成最近小程序、账单 WebView 无障碍节点为空、OCR 标签合并错位、连续截图返回空等问题",
-    "补漏范围与准确度：手动补漏最多翻 8 页（约 3~5 天），自动补漏仍读 1 页；微信账单底部可读到 0.955H 避免最下面一行日期被切掉",
-    "修复支付宝补漏「无法打开 App」：澎湃系统拦截后台无障碍服务拉起另一个 App（Abort background activity starts），现在拉起前短暂挂 4×4 透明无障碍浮层（无需额外权限）满足系统「有可见窗口」豁免，微信补完自动切到支付宝继续补",
-    "修复同分钟两笔同金额误判重复：12-24 21:48 微信红包 +12.00 与 21:49 转账 +12.00 曾因同平台同金额 2 分钟内被吞掉一笔；现在该规则只用于屏幕补漏 vs 同平台正式账单，两条不同商户的屏幕补漏记录都会保留",
-    "真机实测：12-24 至 12-27 漏账 10 笔全部补回（含 12-27 当天 -12.00、12-25/26 的 7 笔、12-24 两笔 +12.00），重跑补漏 0 新增、账本 3080 条无重复；覆盖安装保留全部数据；发布包不再输出含商户/金额的 OCR 日志"
+    "一键停止补漏：正在补漏 / 扫描时页面顶部出现进度横幅与「⏹ 一键停止补漏」按钮，「我的 → 账单自动导入」补漏区也常驻该按钮；点一下立刻中断补漏并清空排队任务，不再做任何滑动或点击；手动停止后 30 分钟内不再自动补漏，需要时仍可手动补漏",
+    "软件所需权限：在「我的」页新增「软件所需权限」卡片，每个权限单独一个按钮——通知权限、无障碍服务、通知使用权、电池优化白名单、所有文件访问权限（下载目录自动识别）、允许安装未知应用、自启动 / 后台运行。需要哪个按哪个、直达对应系统页面，返回轻记自动刷新开启状态，不申请无关权限",
+    "主流安卓品牌适配：自启动 / 后台运行入口自动适配小米 / 红米 / 澎湃 OS、华为 / 鸿蒙、荣耀 MagicOS、OPPO / 一加 / realme ColorOS、vivo / iQOO OriginOS、三星 One UI 等；找不到对应系统页时退回应用信息页，并显示该品牌手动设置路径",
+    "操作逻辑修复：主界面、日历最多只能翻到当前月，未来月份不能滑到、不能点到（月份选择器未来月份显示「未到」并置灰、当前年禁用下一年、箭头到当前月自动禁用）；日历今天之后的日期不能选；「记一笔 / 编辑账单」日期选择器禁止选未来日期，旧状态残留的未来日期自动回到今天",
+    "隐私清理：示例数据和测试中的具体学校、班级、好友姓名全部替换为泛化示例；Git 提交历史中的个人邮箱改为 GitHub 隐私邮箱；历史遗留的旧安装包文件已从代码历史和发布包中清理，代码只保留应用包名以便覆盖更新不丢数据",
+    "说明：鸿蒙 NEXT / iOS 版本需要 DevEco Studio（华为签名）与 macOS + Xcode（Apple 签名）环境，本机 Windows 无法构建和签名安装包，本次未随发布；Android 版继续按覆盖更新保留全部数据"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk"
   ],
-  "apkSize": 35997019,
-  "sha256": "79f9072b31a64a764bc3e33e68e015082b1811674de1368dce8563e823bb8feb",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.36"
+  "apkSize": 35860804,
+  "sha256": "16b3c56c761b31898f6d9631535ed66a55281b294ae3d9cee51c4a16cb72b27d",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.37"
 }

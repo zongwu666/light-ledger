@@ -26,6 +26,13 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
+- **v1.37 一键停止补漏 + 权限逐项按钮 + 主流品牌适配 + 禁止未来月份 + 隐私清理（重要）**：
+  - **一键停止补漏**：正在补漏 / 扫描时，页面顶部出现进度横幅和「⏹ 一键停止补漏」按钮，「我的 → 账单自动导入」补漏区也常驻该按钮；点一下立刻中断补漏并清空排队任务，不再做任何滑动或点击；手动停止后 30 分钟内不会再自动补漏，需要时仍可手动点「一键补漏最近账单」
+  - **软件所需权限**：「我的」页新增「软件所需权限」卡片，每个权限单独一个按钮——通知权限、无障碍服务、通知使用权、电池优化白名单、所有文件访问权限（下载目录自动识别）、允许安装未知应用、自启动 / 后台运行；需要哪个按哪个直达对应系统页面，返回轻记自动刷新开启状态，不申请无关权限
+  - **主流安卓品牌自启动适配**：自动适配小米 / 红米 / 澎湃 OS、华为 / 鸿蒙、荣耀 MagicOS、OPPO / 一加 / realme ColorOS、vivo / iQOO OriginOS、三星 One UI 等；找不到对应系统页时退回应用信息页，并显示该品牌手动设置路径
+  - **操作逻辑修复（不能进入未来月份）**：主界面、日历都最多只能翻到当前月，未来月份不能滑到、不能点到；月份选择器里未来月份显示「未到」并置灰、当前年禁用下一年、月份箭头到当前月自动禁用；日历今天之后的日期不能选；「记一笔 / 编辑账单」日期选择器禁止选未来日期，旧状态残留的未来日期自动回到今天
+  - **隐私清理**：示例数据和测试中的具体学校、班级、好友姓名全部替换为泛化示例；Git 提交历史中的个人邮箱改为 GitHub 隐私邮箱；历史遗留的旧安装包文件已从代码历史和发布包中清理（代码只保留应用包名以便覆盖更新不丢数据）
+  - 说明：鸿蒙 NEXT / iOS 版本需要 DevEco Studio（华为签名）与 macOS + Xcode（Apple 签名）环境，本机 Windows 无法构建和签名安装包，本次未随发布；Android 版继续按覆盖更新保留全部数据
 - **v1.36 补漏链路真机跑通 + 更新后无障碍自动恢复（重要）**：
   - **真一键开启无障碍**：v1.35 的按钮只是跳系统设置页，并没有真正打开服务。v1.36 新增 `WRITE_SECURE_SETTINGS` 权限（需电脑 ADB 授权一次：`adb shell pm grant com.zhaoyao.lightledger android.permission.WRITE_SECURE_SETTINGS`），授权后点「⚡ 一键开启无障碍模式」会直接打开轻记自己的无障碍服务（只追加轻记一项，不改其他无障碍服务）；覆盖更新或重启后会自动把被澎湃系统关掉的服务重新加回启用列表，不再出现「更新后无障碍悄悄失效、补漏和付款识别都没反应」
   - **微信补漏改走安全路径**：从微信首页「微信支付」官方会话 → 底部「我的账单」→「账单明细」读取列表，不再点「我 → 服务 → 钱包」，全程不触发支付密码 / 指纹验证，不点任何账单详情或支付按钮；自动处理微信下拉成「最近的小程序」、账单 WebView 无障碍节点为空（用窗口切换事件记录的前台包名兜底）、OCR 把「我的账单 支付服务」合成一行、截图过密返回空等问题
@@ -139,13 +146,13 @@
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
 - 全部版本列表（`releases.json`）：[`releases.json`](releases.json)
-- v1.36 APK：[GitHub Release v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36)（历史版本：[v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33) · [v1.32](https://github.com/zongwu666/light-ledger/releases/tag/v1.32)）
+- v1.37 APK：[GitHub Release v1.37](https://github.com/zongwu666/light-ledger/releases/tag/v1.37)（历史版本：[v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36) · [v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33)）
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.36-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.36-调试版.apk`。
+1. 把 `轻记-v1.37-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.37-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 想让「⚡ 一键开启无障碍模式」直接生效、并在覆盖更新后自动恢复无障碍：连电脑执行一次 `adb shell pm grant com.zhaoyao.lightledger android.permission.WRITE_SECURE_SETTINGS`（只需一次，后续覆盖更新会保留；不授权也能用，只是仍跳系统辅助功能页手动开启）。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
@@ -190,6 +197,13 @@
 - **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
 - **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
 - **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
+- **v1.37 one-tap stop catch-up + per-permission buttons + mainstream OEM auto-start + no future months + privacy cleanup**:
+  - **One-tap stop catch-up**: while catch-up / scanning runs, a progress banner with a “⏹ Stop catch-up” button appears at the top, and Me → Bill auto import keeps a permanent stop button; tapping it immediately aborts catch-up and clears queued work, with no further swipes or taps. After a manual stop, automatic catch-up is suppressed for 30 minutes while manual catch-up still works.
+  - **Permission buttons**: a new “Permissions needed” card on Me has one button per permission — notifications, accessibility service, notification access, battery optimisation whitelist, all-files access (download-folder auto detection), install unknown apps, and auto-start / background running. Tap only what you need to jump to the matching system page; LightLedger refreshes the status on return and requests no unrelated permission.
+  - **Mainstream OEM auto-start support**: auto-start / background settings now cover Xiaomi / Redmi / HyperOS, Huawei / HarmonyOS, HONOR MagicOS, OPPO / OnePlus / realme ColorOS, vivo / iQOO OriginOS, Samsung One UI and more; when a vendor page is unavailable it falls back to app details and shows that brand’s manual path.
+  - **No future months**: Home and Calendar can only go up to the current month — future months cannot be swiped or selected (the month picker marks future months “Not yet” and disables next year for the current year; arrows disable at the current month); future dates are unselectable in Calendar and the Add / Edit date picker, and stale future dates fall back to today.
+  - **Privacy cleanup**: concrete school / class / friend names in sample data and tests were replaced with generic examples; the personal Git author e-mail was switched to GitHub’s noreply address; legacy APK files were removed from code history and release assets (the app package name is kept so in-place updates keep all data).
+  - Note: HarmonyOS NEXT / iOS builds require DevEco Studio (Huawei signing) and macOS + Xcode (Apple signing); this Windows machine cannot build or sign them, so they are not part of this release. Android updates keep all existing data.
 - **v1.35 accessibility catch-up + any-version updater + one-tap accessibility + payment-recognition fixes + USB stay-awake**:
   - **Accessibility catch-up for missing recent bills**: when LightLedger opens or the notification listener reconnects, it reads the current WeChat / Alipay bill list at most once every 30 minutes and inserts recent visible rows that are missing from the ledger. If a payment-like notification failed to parse, it runs again about 2 minutes later. Me → Bill auto import also has a manual “One-tap catch-up” button (auto reads 1 page, manual up to 3 pages). It only reads on-screen bill-list text, never opens bill details, never pays or transfers, and dedupes by amount + time / transaction ID
   - **Any-version update / downgrade / reinstall**: Me → Check for updates now includes a version picker backed by multi-source `releases.json` + `update.json`, listing every published GitHub release. Upgrading or reinstalling the same version overwrites in place and keeps all data (a backup is saved to Download/轻记备份 first). Downgrading first backs up the ledger, verifies the APK package / version / signature and keeps a copy, then guides “uninstall current → install older → restore backup”; releases older than v1.17 lack built-in restore and are clearly flagged
@@ -293,13 +307,13 @@
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
 - All releases manifest: [`releases.json`](releases.json)
-- v1.36 APK: [GitHub Release v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36) (older: [v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33) · [v1.32](https://github.com/zongwu666/light-ledger/releases/tag/v1.32))
+- v1.37 APK: [GitHub Release v1.37](https://github.com/zongwu666/light-ledger/releases/tag/v1.37) (older: [v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36) · [v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33))
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.36-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.36-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.37-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.37-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
 3. For the one-tap accessibility toggle and automatic restore after updates, run once: `adb shell pm grant com.zhaoyao.lightledger android.permission.WRITE_SECURE_SETTINGS` (optional; without it the button still opens the system accessibility page).
 3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.

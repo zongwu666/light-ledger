@@ -1,6 +1,30 @@
 {
   "releases": [
     {
+      "versionCode": 38,
+      "versionName": "1.37",
+      "date": "2026-12-27",
+      "title": "轻记 v1.37 — 一键停止补漏、所需权限逐项按钮、主流安卓品牌自启动适配、禁止翻到未来月份与隐私清理",
+      "points": [
+        "一键停止补漏：正在补漏 / 扫描时页面顶部出现进度横幅与「⏹ 一键停止补漏」按钮，「我的 → 账单自动导入」补漏区也常驻该按钮；点一下立刻中断补漏并清空排队任务，不再做任何滑动或点击；手动停止后 30 分钟内不再自动补漏，需要时仍可手动补漏",
+        "软件所需权限：在「我的」页新增「软件所需权限」卡片，每个权限单独一个按钮——通知权限、无障碍服务、通知使用权、电池优化白名单、所有文件访问权限（下载目录自动识别）、允许安装未知应用、自启动 / 后台运行。需要哪个按哪个、直达对应系统页面，返回轻记自动刷新开启状态，不申请无关权限",
+        "主流安卓品牌适配：自启动 / 后台运行入口自动适配小米 / 红米 / 澎湃 OS、华为 / 鸿蒙、荣耀 MagicOS、OPPO / 一加 / realme ColorOS、vivo / iQOO OriginOS、三星 One UI 等；找不到对应系统页时退回应用信息页，并显示该品牌手动设置路径",
+        "操作逻辑修复：主界面、日历最多只能翻到当前月，未来月份不能滑到、不能点到（月份选择器未来月份显示「未到」并置灰、当前年禁用下一年、箭头到当前月自动禁用）；日历今天之后的日期不能选；「记一笔 / 编辑账单」日期选择器禁止选未来日期，旧状态残留的未来日期自动回到今天",
+        "隐私清理：示例数据和测试中的具体学校、班级、好友姓名全部替换为泛化示例；Git 提交历史中的个人邮箱改为 GitHub 隐私邮箱；历史遗留的旧安装包文件已从代码历史和发布包中清理，代码只保留应用包名以便覆盖更新不丢数据",
+        "说明：鸿蒙 NEXT / iOS 版本需要 DevEco Studio（华为签名）与 macOS + Xcode（Apple 签名）环境，本机 Windows 无法构建和签名安装包，本次未随发布；Android 版继续按覆盖更新保留全部数据"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.37/light-ledger-v1.37.apk"
+      ],
+      "apkSize": 35860804,
+      "sha256": "16b3c56c761b31898f6d9631535ed66a55281b294ae3d9cee51c4a16cb72b27d",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.37"
+    },
+    {
       "versionCode": 37,
       "versionName": "1.36",
       "date": "2026-12-27",
@@ -20,8 +44,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.36/light-ledger-v1.36.apk"
       ],
-      "apkSize": 35997019,
-      "sha256": "79f9072b31a64a764bc3e33e68e015082b1811674de1368dce8563e823bb8feb",
+      "apkSize": 33192387,
+      "sha256": "ab230da50a5c2921390f479c8df382ddfe2ad94435e664b0299f25fcdfdfd212",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.36"
     },
     {
@@ -44,8 +68,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.35/light-ledger-v1.35.apk"
       ],
-      "apkSize": 36115127,
-      "sha256": "ce3299ba01d2b39eab06459dffdb403d3ee0496f3f99bebde4e12c35d9d2dcfb",
+      "apkSize": 33167811,
+      "sha256": "4adf15ea28e9aba21f9afb4b4ef847761858a7d9c3a8e4b46849208ac2bc1f8e",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.35"
     },
     {
@@ -66,8 +90,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.34/light-ledger-v1.34.apk"
       ],
-      "apkSize": 35696464,
-      "sha256": "b0193f8a0fb7c0c34d97037362b02eaa7e2316fdd8a625398f61d1d85756df3d",
+      "apkSize": 33065411,
+      "sha256": "f50ec85865fd24c3010b8571a9bbe300804b3e08c01d90dfa084ce746af92ea6",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.34"
     },
     {
@@ -88,8 +112,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.33/light-ledger-v1.33.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.33/light-ledger-v1.33.apk"
       ],
-      "apkSize": 35696464,
-      "sha256": "b5a01c1f85caa581661dfdcfbf1d37245eee930f74db0f43dc4146cd7aed9f58",
+      "apkSize": 33065411,
+      "sha256": "3880f2168ce0b17493fe95de671f722fc74c27b934f7bb1bfca8a4bfa1ace300",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.33"
     },
     {
@@ -112,8 +136,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.32/light-ledger-v1.32.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.32/light-ledger-v1.32.apk"
       ],
-      "apkSize": 35696464,
-      "sha256": "70632577468f7bcf8d38739383995bbf6f1134cb2a672cf39539e2f32102b584",
+      "apkSize": 33065411,
+      "sha256": "15002531977fcb967b1449552cefcddb504abafc8737eb6088358d3e028c256b",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.32"
     },
     {
@@ -136,8 +160,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.31/light-ledger-v1.31.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.31/light-ledger-v1.31.apk"
       ],
-      "apkSize": 35859061,
-      "sha256": "07d330c2e3c2cf6c222533bdc7ab08154ab0e12b65d0465999b0eeeac75a0036",
+      "apkSize": 33065411,
+      "sha256": "35e9cbf08fadf2cabddef8a81d4db9cb5441b2de224c963622df4d70c5fd4991",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.31"
     },
     {
@@ -160,8 +184,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.30/light-ledger-v1.30.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.30/light-ledger-v1.30.apk"
       ],
-      "apkSize": 35684635,
-      "sha256": "688ee79f59521a08e3ec92e088c3a8ffd658293b2804fec545449c5df57c2e15",
+      "apkSize": 33049027,
+      "sha256": "ceb28e453366b5110db4a8658b2db1c6085bce59438fed1510eaf15c3da1a34b",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.30"
     },
     {
@@ -183,8 +207,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.29/light-ledger-v1.29.apk"
       ],
-      "apkSize": 35663664,
-      "sha256": "980e6c7a8c8f7e6d8cee839ffde17aa8e82755497c7f49e8c477a65e53ed3191",
+      "apkSize": 33032643,
+      "sha256": "a28ad5a35dfcbeffe1c259a8ec8209d1b0e4499207a4ffebbb4386cb7a4f507f",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.29"
     },
     {
@@ -207,8 +231,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.28/light-ledger-v1.28.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.28/light-ledger-v1.28.apk"
       ],
-      "apkSize": 35663664,
-      "sha256": "f0d29907dcb552480b4b1802b4001856f04d6613116f4efc54d352c607510b0b",
+      "apkSize": 33032643,
+      "sha256": "ee3c40b8e75037375de8e257d69e21478d145a369859c57025ac2fc5975de166",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.28"
     },
     {
@@ -230,8 +254,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.27/light-ledger-v1.27.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.27/light-ledger-v1.27.apk"
       ],
-      "apkSize": 35663664,
-      "sha256": "fee4eec40334e377aabee9f15a8817c9e1fa781144d5a9f04af0c8b9be25eac0",
+      "apkSize": 33032643,
+      "sha256": "7053a48e4d840b6e69162f6326bd5bd4c307f68cc658cc0eac96de4d6a666580",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.27"
     },
     {
@@ -254,8 +278,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.26/light-ledger-v1.26.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.26/light-ledger-v1.26.apk"
       ],
-      "apkSize": 35663664,
-      "sha256": "5770c529864a8ce16c98c12695759bb2f65cfcfe3abdc8ea14f3fa8d522b3535",
+      "apkSize": 33032643,
+      "sha256": "6d7574fc86794fdb286214962cfb0bd4e0d30c03f84bdf9a5ed1c8bb8be9b528",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.26"
     },
     {
@@ -277,8 +301,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.25/light-ledger-v1.25.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.25/light-ledger-v1.25.apk"
       ],
-      "apkSize": 35663580,
-      "sha256": "70eadefc0e9981026bc69b265dc36ee899500f7d3b1321a1c4a870b5e6be0948",
+      "apkSize": 33032643,
+      "sha256": "fd831437f61bba5f646983299354db484a6287496703f1bdcf59243abb812a55",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.25"
     },
     {
@@ -301,8 +325,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.24/light-ledger-v1.24.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.24/light-ledger-v1.24.apk"
       ],
-      "apkSize": 35947631,
-      "sha256": "3b91a20881f925fe352a8f626eeba8ed03d15adcb34f10d39c37b37e2c979d0c",
+      "apkSize": 33028547,
+      "sha256": "b142ead15c849c8e569fe5ce15eff82466fb441b1f325c515f0e47a85156bfc2",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.24"
     },
     {
@@ -325,8 +349,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.23/light-ledger-v1.23.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.23/light-ledger-v1.23.apk"
       ],
-      "apkSize": 35647196,
-      "sha256": "38b01914ee1be7be0790f3c640a06e9caf689aabb135c9a1248db5694f2d48e7",
+      "apkSize": 33032643,
+      "sha256": "e806f0808e6b6c3caec167db4048a710878fcf41d884e5b8f4138e404c5f4faf",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.23"
     },
     {
@@ -349,8 +373,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.22/light-ledger-v1.22.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.22/light-ledger-v1.22.apk"
       ],
-      "apkSize": 35787940,
-      "sha256": "0b1bddcaeab6dddc518dc0d317bcb8ee930faae58c36dba87dbf3d95cc8ad67e",
+      "apkSize": 33020355,
+      "sha256": "7b44dbbf3c5032037befd7f82e19fe5c3651d0d8cf69885cbf0492ae8b327f9d",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.22"
     },
     {
@@ -370,8 +394,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.21/light-ledger-v1.21.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.21/light-ledger-v1.21.apk"
       ],
-      "apkSize": 36272471,
-      "sha256": "b1add6dd817f4164c0b6c33b71b822e514ef22f120db63e462ebc873f3d652ae",
+      "apkSize": 32958915,
+      "sha256": "f83d658fb02cbef3cac97bf01c416e72898d93b86851f2114a9410a5844cdc44",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.21"
     },
     {
@@ -391,8 +415,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.20/light-ledger-v1.20.apk"
       ],
-      "apkSize": 35581592,
-      "sha256": "ea84d0f37c3d32ec180428b5bd4190c809e32b21204c08c5939877fafd4d5bce",
+      "apkSize": 32967107,
+      "sha256": "9e63da2b6081642f2960d3ac59c61411ea8ad80f3a91ca1de8b706a9ae331cdd",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.20"
     },
     {
@@ -415,8 +439,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.19/light-ledger-v1.19.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.19/light-ledger-v1.19.apk"
       ],
-      "apkSize": 36270828,
-      "sha256": "a1e2eac9eb57a35175204368542cf6c2e6e46616dbcad2602f06820ee1978684",
+      "apkSize": 32967107,
+      "sha256": "17aa4d65158a7647122708cc3303155194562332b4cf3fbce177db6c4f4cb419",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.19"
     },
     {
@@ -439,8 +463,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.18/light-ledger-v1.18.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.18/light-ledger-v1.18.apk"
       ],
-      "apkSize": 35565204,
-      "sha256": "c75912f54f97aac4a6a0d746b8834bd46ee7a82f14c645e462ac68b8730f6217",
+      "apkSize": 32950723,
+      "sha256": "822e0d3128c3b10f042ed62be65dcc3977a73239ca5a96b94581f14a6f2e7cf9",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.18"
     },
     {
@@ -462,8 +486,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.17/light-ledger-v1.17.apk"
       ],
-      "apkSize": 35466556,
-      "sha256": "f54bf8ef80c6f7dba26b21cdffebf30eed53d67c278b56c6fcf5688151a2e7cb",
+      "apkSize": 32864707,
+      "sha256": "700fc7c3b727e9918f5c4f3800584f97107edd081eec3d34452d86051613d2d2",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.17"
     },
     {
@@ -486,8 +510,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.16/light-ledger-v1.16.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.16/light-ledger-v1.16.apk"
       ],
-      "apkSize": 35960348,
-      "sha256": "67c61e95b9bdfa0f87960d131491b87f06126d53a4324c8eccad9b6532bb0dee",
+      "apkSize": 32770499,
+      "sha256": "40b248c7b11af6b91cecb46a11ac4a135d1cd87e65eaf1d097d18ca0da7523fd",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.16"
     },
     {
@@ -510,8 +534,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.15/light-ledger-v1.15.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.15/light-ledger-v1.15.apk"
       ],
-      "apkSize": 20432662,
-      "sha256": "313cccf07071a4e355b42f6063422b46c5a1f754be0968f3cdb995ea536dd4af",
+      "apkSize": 17869971,
+      "sha256": "be1bf0245e11f0f1965ae1ca687edbb0db18b346cc9832de353919d74dc8f573",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.15"
     },
     {
@@ -534,8 +558,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.14/light-ledger-v1.14.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.14/light-ledger-v1.14.apk"
       ],
-      "apkSize": 20365931,
-      "sha256": "008d9db08a5a977b0b849848c61d0a7428627d48b201b55331cf1b6366b8d7bc",
+      "apkSize": 17816723,
+      "sha256": "101bc4dc52205ff5b260ea0312716fdd4c6a9cc3beaf29ec0096ee4fb0d747ab",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.14"
     },
     {
@@ -558,8 +582,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.13/light-ledger-v1.13.apk"
       ],
-      "apkSize": 20263577,
-      "sha256": "443d53acc43a65e6a7241e59f73b36f910264d2406ecbd088bcde13601c07c5c",
+      "apkSize": 17792147,
+      "sha256": "1320334499e66028dbb7ce14033287d3d734f4da6f5faacc84cc65b5711a6ed8",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.13"
     },
     {
@@ -582,8 +606,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.12/light-ledger-v1.12.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.12/light-ledger-v1.12.apk"
       ],
-      "apkSize": 20247193,
-      "sha256": "206284e6e94e54357dc08b4dbe0835fd419486a79c4e41fe74f5ca78bedca933",
+      "apkSize": 17775763,
+      "sha256": "5902c59d3860327c6d92e7ef3a7ce89a2d3b859c30e3635cf907b0951a814060",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.12"
     },
     {
@@ -604,8 +628,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.11/light-ledger-v1.11.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.11/light-ledger-v1.11.apk"
       ],
-      "apkSize": 20230813,
-      "sha256": "b8f6ddf1531ddb04d923c54ddcb6741f20d8105d38863e48905da7119518d348",
+      "apkSize": 17759379,
+      "sha256": "721fc90e91b8cd46a99352982639ccf6d73e83431f5abdbbd0652d6752160eec",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.11"
     },
     {
@@ -628,8 +652,8 @@
         "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.10/light-ledger-v1.10.apk",
         "https://github.com/zongwu666/light-ledger/releases/download/v1.10/light-ledger-v1.10.apk"
       ],
-      "apkSize": 20116121,
-      "sha256": "a804a8a7394ad699140a0f6c36a42543079e86f7a9806b4bf0fe0aab5cbd0a4a",
+      "apkSize": 17661075,
+      "sha256": "702117f0d06cca48218bd26fce3720f1f234341c05bcdae5c488c4b806691adb",
       "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.10"
     }
   ]
