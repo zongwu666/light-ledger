@@ -49,6 +49,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -87,6 +88,8 @@ import com.zhaoyao.lightledger.service.AutoBillAccessibilityService
 import com.zhaoyao.lightledger.service.PayNotificationListener
 import com.zhaoyao.lightledger.util.A11ySetup
 import com.zhaoyao.lightledger.util.BackupCodec
+import com.zhaoyao.lightledger.util.CompatFormat
+import com.zhaoyao.lightledger.util.LedgerExporter
 import com.zhaoyao.lightledger.util.BillAutoDiscovery
 import com.zhaoyao.lightledger.util.BillInboxWatcher
 import com.zhaoyao.lightledger.util.UsbStayAwake
@@ -215,6 +218,11 @@ fun ProfileScreen(
     var restorePassword by remember { mutableStateOf("") }
     var restoreError by remember { mutableStateOf<String?>(null) }
     var restoreBusy by remember { mutableStateOf(false) }
+    // v1.38：导出给其他记账软件（钱迹 / 随手记 / 鲨鱼记账 / 通用模板）
+    var showCompatDialog by remember { mutableStateOf(false) }
+    var compatChoice by remember { mutableStateOf(CompatFormat.GENERIC) }
+    var pendingCompatBytes by remember { mutableStateOf<ByteArray?>(null) }
+    var pendingCompatName by remember { mutableStateOf("") }
 
     // 付款后自动识别
     var payWatchEnabled by remember { mutableStateOf(prefs.getBoolean("pay_watch_enabled", true)) }
@@ -584,6 +592,84 @@ fun ProfileScreen(
         }
     }
 
+    // v1.38：把兼容格式的字节写入用户选好的文件（SAF），并提示结果
+    fun finishCompatSave(uri: Uri?) {
+        val bytes = pendingCompatBytes
+        val name = pendingCompatName
+        pendingCompatBytes = null
+        if (uri == null || bytes == null) return
+        scope.launch {
+            val ok = withContext(Dispatchers.IO) {
+                val out = try { context.contentResolver.openOutputStream(uri) } catch (_: Throwable) { null }
+                if (out == null) false else runCatching {
+                    out.use { it.write(bytes) }
+                    true
+                }.getOrDefault(false)
+            }
+            resultMsg = if (ok) {
+                tr("已导出兼容格式：%s").replace("%s", name)
+            } else {
+                tr("导出失败：无法写入文件")
+            }
+        }
+    }
+
+    val compatCreateCsv = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/csv")) { uri ->
+        finishCompatSave(uri)
+    }
+    val compatCreateXlsx = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    ) { uri ->
+        finishCompatSave(uri)
+    }
+
+    fun shareCompat(bytes: ByteArray, name: String, mime: String) {
+        scope.launch {
+            val uri = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(context.cacheDir, "backups").apply { mkdirs() }
+                    val f = File(dir, name)
+                    f.writeBytes(bytes)
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", f)
+                }.getOrNull()
+            }
+            if (uri == null) {
+                resultMsg = tr("分享失败：无法创建备份文件")
+                return@launch
+            }
+            try {
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = mime
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, name)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    clipData = ClipData.newRawUri(name, uri)
+                }
+                context.startActivity(Intent.createChooser(send, tr("分享给对方记账软件")))
+            } catch (e: Exception) {
+                resultMsg = tr("分享失败：${e.message ?: tr("没有可用的分享应用")}")
+            }
+        }
+    }
+
+    fun startCompatExport(format: CompatFormat, share: Boolean) {
+        val name = LedgerExporter.suggestFileName(format)
+        showCompatDialog = false
+        vm.exportCompat(format.key) { bytes ->
+            if (bytes == null) {
+                resultMsg = tr("导出失败：无法写入文件")
+                return@exportCompat
+            }
+            if (share) {
+                shareCompat(bytes, name, format.mime)
+            } else {
+                pendingCompatBytes = bytes
+                pendingCompatName = name
+                if (format.ext == "xlsx") compatCreateXlsx.launch(name) else compatCreateCsv.launch(name)
+            }
+        }
+    }
+
     val backupOpen = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
@@ -767,6 +853,12 @@ fun ProfileScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                tr("换到别的记账软件？点「导出给其他记账软件」，可生成钱迹、随手记、鲨鱼记账、一羽通用模板格式，对方 App 直接导入。"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(
@@ -783,6 +875,11 @@ fun ProfileScreen(
                     modifier = Modifier.weight(1f),
                 ) { Text(tr("从备份恢复")) }
             }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { showCompatDialog = true },
+                modifier = Modifier.fillMaxWidth(),
+            ) { Text(tr("导出给其他记账软件")) }
         }
 
         // 3. 账单自动导入（主功能保持显眼，但把长说明收进「导入设置与安全规则」）
@@ -1215,6 +1312,46 @@ fun ProfileScreen(
                         Button(onClick = { startExport(true) }, modifier = Modifier.weight(1f)) { Text(tr("分享给其他手机")) }
                     }
                     TextButton(onClick = { showExportDialog = false }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(tr("取消")) }
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ 导出给其他记账软件（v1.38）
+    if (showCompatDialog) {
+        Dialog(onDismissRequest = { showCompatDialog = false }) {
+            Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.padding(18.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Text(tr("导出给其他记账软件"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        tr("只导出流水（时间、收支、分类、金额、备注），不含预算和模板。选好目标软件后保存或分享文件，在对方 App 里导入即可。"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    CompatFormat.entries.forEach { fmt ->
+                        Row(
+                            Modifier.fillMaxWidth().clickable { compatChoice = fmt }.padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            RadioButton(selected = compatChoice == fmt, onClick = { compatChoice = fmt })
+                            Column(Modifier.padding(start = 4.dp)) {
+                                Text(tr(fmt.title), fontWeight = FontWeight.Medium)
+                                Text(
+                                    tr(fmt.hint),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = { startCompatExport(compatChoice, false) }, modifier = Modifier.weight(1f)) { Text(tr("保存到文件"), maxLines = 1) }
+                        Button(onClick = { startCompatExport(compatChoice, true) }, modifier = Modifier.weight(1f)) { Text(tr("分享文件"), maxLines = 1) }
+                    }
+                    TextButton(onClick = { showCompatDialog = false }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text(tr("取消")) }
                 }
             }
         }

@@ -26,6 +26,12 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
+- **v1.38 导出兼容钱迹 / 随手记 / 鲨鱼记账 / 通用模板（重要）**：
+  - **导出给其他记账软件**：「我的 → 导出与备份」新增「导出给其他记账软件」，可选 4 种市面上主流记账 App 能直接导入的格式——**通用模板（推荐）**（一羽官方 13 列模板，一木记账通用识别，Excel / WPS 可打开）、**钱迹**（官方模板 V10 13 列，钱迹 App 选「模板导入」）、**鲨鱼记账**（5 列 CSV，UTF-16 LE，日期 `yyyy年M月d日`，鲨鱼记账直接导入）、**随手记**（网页版「随手记 web 版」Excel 模板，含 支出 / 收入 / 转账 三个工作表）
+  - **字段对齐官方模板**：表头、列顺序、日期格式、收支类型、金额（元、两位小数）、账户（通用模板 / 随手记填「现金」，钱迹留空）、备注（自动合并商家 + 备注，一羽限 80 字）均按各家官方模板与文档生成；CSV 带 BOM（UTF-8 / UTF-16 LE）、RFC 4180 转义，备注以 = + - @ 开头时自动防表格公式执行；不导出预算和模板
+  - **保存与分享**：选中格式后可直接「保存到文件」（默认下载目录，文件名形如 `轻记-钱迹-20261227-1546.csv`）或「分享文件」给其他记账 App；轻记自己的 JSON 完整备份（可选密码加密、跨手机合并去重）保持不变，两套导出互不影响
+  - **各家互导**：一木记账可直接识别通用模板、钱迹、鲨鱼记账格式；一羽记账支持官方模板导入；钱迹本身也支持导入鲨鱼记账 / 随手记导出的账单
+  - **验证**：新增 7 项导出格式单元测试（官方表头逐列比对、CSV 转义、UTF-16 LE BOM、xlsx 结构与 XML 转义、支出 / 收入 / 转账三个工作表、空账本导出、文件名与 MIME）；模拟器实测保存四种文件并拉回校验，openpyxl 成功打开随手记 Excel，中文 / 英文弹窗文案均核对
 - **v1.37 一键停止补漏 + 权限逐项按钮 + 主流品牌适配 + 禁止未来月份 + 隐私清理（重要）**：
   - **一键停止补漏**：正在补漏 / 扫描时，页面顶部出现进度横幅和「⏹ 一键停止补漏」按钮，「我的 → 账单自动导入」补漏区也常驻该按钮；点一下立刻中断补漏并清空排队任务，不再做任何滑动或点击；手动停止后 30 分钟内不会再自动补漏，需要时仍可手动点「一键补漏最近账单」
   - **软件所需权限**：「我的」页新增「软件所需权限」卡片，每个权限单独一个按钮——通知权限、无障碍服务、通知使用权、电池优化白名单、所有文件访问权限（下载目录自动识别）、允许安装未知应用、自启动 / 后台运行；需要哪个按哪个直达对应系统页面，返回轻记自动刷新开启状态，不申请无关权限
@@ -146,13 +152,13 @@
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
 - 全部版本列表（`releases.json`）：[`releases.json`](releases.json)
-- v1.37 APK：[GitHub Release v1.37](https://github.com/zongwu666/light-ledger/releases/tag/v1.37)（历史版本：[v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36) · [v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33)）
+- v1.38 APK：[GitHub Release v1.38](https://github.com/zongwu666/light-ledger/releases/tag/v1.38)（历史版本：[v1.37](https://github.com/zongwu666/light-ledger/releases/tag/v1.37) · [v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36) · [v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33)）
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.37-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.37-调试版.apk`。
+1. 把 `轻记-v1.38-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.38-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 想让「⚡ 一键开启无障碍模式」直接生效、并在覆盖更新后自动恢复无障碍：连电脑执行一次 `adb shell pm grant com.zhaoyao.lightledger android.permission.WRITE_SECURE_SETTINGS`（只需一次，后续覆盖更新会保留；不授权也能用，只是仍跳系统辅助功能页手动开启）。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
@@ -197,6 +203,11 @@
 - **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
 - **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
 - **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
+- **v1.38 export in Qianji / Suishouji / Shark Bookkeeping / generic formats**:
+  - **Export for other apps**: Me → Export & backup now includes “Export for other apps” with four formats mainstream bookkeeping apps import directly — **Generic template (recommended)** (Yiyu's official 13-column template, auto-detected by Yimu and openable in Excel / WPS), **Qianji** (official V10 13-column template, use “Template import” in Qianji), **Shark Bookkeeping** (5-column UTF-16 LE CSV with dates like `2021年8月29日`), **Suishouji** (Suishouji web Excel template with Expense / Income / Transfer sheets)
+  - **Aligned with official templates**: headers, column order, date formats, income / expense labels, amounts (yuan with two decimals), account (现金 for generic / Suishouji, blank for Qianji) and notes (merchant + note merged; 80-character limit for Yiyu) follow each vendor's official template or docs; CSV files carry a BOM (UTF-8 / UTF-16 LE), use RFC 4180 escaping and guard notes starting with = + - @ against spreadsheet formulas. Budgets and templates are not exported
+  - **Save or share**: after picking a format, save to a file (Downloads by default, e.g. `轻记-钱迹-20261227-1546.csv`) or share it to the other app. LightLedger's own full JSON backup (optional password encryption, cross-phone merge and dedupe) is unchanged, and the two export paths do not interfere
+  - **Tested**: 7 new unit tests compare headers column by column, CSV escaping, UTF-16 LE BOM, xlsx structure / XML escaping / three sheets, empty ledger export, file names and MIME; emulator exports of all four files were pulled back and verified, openpyxl opened the Suishouji workbook successfully, and the Chinese / English dialogs were checked
 - **v1.37 one-tap stop catch-up + per-permission buttons + mainstream OEM auto-start + no future months + privacy cleanup**:
   - **One-tap stop catch-up**: while catch-up / scanning runs, a progress banner with a “⏹ Stop catch-up” button appears at the top, and Me → Bill auto import keeps a permanent stop button; tapping it immediately aborts catch-up and clears queued work, with no further swipes or taps. After a manual stop, automatic catch-up is suppressed for 30 minutes while manual catch-up still works.
   - **Permission buttons**: a new “Permissions needed” card on Me has one button per permission — notifications, accessibility service, notification access, battery optimisation whitelist, all-files access (download-folder auto detection), install unknown apps, and auto-start / background running. Tap only what you need to jump to the matching system page; LightLedger refreshes the status on return and requests no unrelated permission.
@@ -307,13 +318,13 @@
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
 - All releases manifest: [`releases.json`](releases.json)
-- v1.37 APK: [GitHub Release v1.37](https://github.com/zongwu666/light-ledger/releases/tag/v1.37) (older: [v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36) · [v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33))
+- v1.38 APK: [GitHub Release v1.38](https://github.com/zongwu666/light-ledger/releases/tag/v1.38) (older: [v1.37](https://github.com/zongwu666/light-ledger/releases/tag/v1.37) · [v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36) · [v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33))
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.37-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.37-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.38-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.38-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
 3. For the one-tap accessibility toggle and automatic restore after updates, run once: `adb shell pm grant com.zhaoyao.lightledger android.permission.WRITE_SECURE_SETTINGS` (optional; without it the button still opens the system accessibility page).
 3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.
