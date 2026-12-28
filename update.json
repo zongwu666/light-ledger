@@ -1,24 +1,24 @@
 {
-  "versionCode": 40,
-  "versionName": "1.39",
+  "versionCode": 41,
+  "versionName": "1.40",
   "date": "2026-12-28",
-  "title": "修复账单商家文字乱码与分类错误",
+  "title": "一键补漏只在打开开关后启动；补漏时顺便核对商户名",
   "points": [
-    "乱码修复：账单导入不再「UTF-8 解码失败就整份按 GBK 读」，在 UTF-8 / GB18030 / Big5 / UTF-16（含无 BOM）之间按表头关键词与合法字符打分择优，截断或半截文件只影响最后一个字，不会再出现整份中文商户乱码；支持 Tab / 竖线分隔 CSV，xlsx 不再把拼音注音（rPh）拼进商户名，每个导入字段先还原常见乱码并去掉图标与控制字符",
-    "商家文字清洗：OCR 与无障碍读到的文字统一去掉图标字体私人区字符（U+E000–U+F8FF）、控制符、零宽字符与替换符；抽取商家名时跳过「商户消费 / 扫二维码付款 / 一卡通 / 零钱 / 余额宝 / 交易类型 / 月份标题」等噪声，优先选真正的店名；付款成功页、账单详情页与支付通知全部接入同一套清洗与乱码还原",
-    "分类修复：「一卡通」不再被误当交通关键词——含学校 / 校园 / 大学 / 学院 / 食堂 的一卡通、校园卡消费一律归「餐饮」，真正的市政一卡通 / 长安通 / 交通联合 / 公交卡仍归「交通」；新版支付宝账单的「交易分类」列（交通出行 / 文化休闲 / 充值缴费 / 转账红包等）作为分类兜底，没有店名关键词也不会全掉进「其他」",
-    "旧账自动修复：升级后首次启动自动运行一次性修复——还原已入库的乱码商户、清除图标等脏字符、按修复后的商户重算自动分类（不覆盖手动改过的分类），把被误分到「交通」的一卡通学校账单改回「餐饮」，同时清理模板备注和「商户→分类」记忆里的脏键",
-    "自动识别加固：扫描「下载 / 文档」时，刚写入不到 1.5 秒的文件先等待写完再导入，避免读到不完整文件导致商户乱码或解析失败",
-    "验证：新增 15 项专项单元测试，全量 205 项单元测试通过；模拟器从 v1.38 覆盖安装 v1.39，旧账中的乱码商户、被误分交通的一卡通学校账单自动还原并改回餐饮；再导入 GBK 编码 + Tab 分隔的支付宝账单，中文商户与分类全部正确"
+    "一键补漏不再自己启动：自动补漏开关默认关闭。打开轻记、通知监听恢复或收到支付通知都不会再自己跳去微信 / 支付宝补漏，只有亲手打开「我的 → 账单自动导入 → 自动补漏最近账单」后才会按 30 分钟节流自动补漏；关闭开关时，已排队的自动补漏会取消、正在跑的自动补漏会立即停止（手动点的一键补漏不受影响）",
+    "补漏时核对商户名：逐笔检查屏幕读数——标题是「商户消费 / 一卡通 / 转账 / 零钱 / 餐饮美食」等交易类型、支付方式或分类标签时，改从备注里挑真正的店名；清洗乱码、图标字体字符、零宽字符与首尾空白；标题本身是真实店名就保留，不会把「早餐套餐」这类商品说明或分类标签错当商户",
+    "按账本纠正错字：以账本里正式导入账单 / 支付页 / 通知 / 手动记录中的商户名为权威参照，屏幕读数只差一个字（如「瑞幸咖非」→「瑞幸咖啡」、「示例大芋」→「示例大学」）时自动纠正；旧屏幕补漏记录不作为权威，避免一次 OCR 错字扩散到新账单",
+    "顺手修正旧流水：补漏判重命中账本已有记录时，旧记录的商户名若是空白、平台泛称、「商户消费 / 一卡通 / 转账」、分类标签或乱码，会改成这次核对后的真实商户名；旧屏幕补漏记录里的一字 OCR 错字也会按权威商户纠正（即使这次屏幕读数更长、更乱认不出来）；旧分类若是自动猜的（或旧版一卡通误分的「交通」）会按新商户重算，手动改过的其他分类不动；反过来正式账单里的正确商户名也不会被屏幕错字覆盖",
+    "补漏结果更清楚：补漏完成提示、操作日志和「最近一次补漏结果」会显示「核对商户名 N 笔、修正 M 笔」",
+    "验证：新增 13 项 v1.40 专项单元测试，全量 218 项单元测试通过；模拟器从 v1.39 覆盖安装 v1.40，38 条流水与金额完好保留，设置页「自动补漏最近账单」默认关闭且可以正常开关"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.39/light-ledger-v1.39.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.39/light-ledger-v1.39.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.39/light-ledger-v1.39.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.39/light-ledger-v1.39.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.39/light-ledger-v1.39.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk"
   ],
-  "apkSize": 36226337,
-  "sha256": "b2aa74a1a7b8a09e26a8bcb60ceef1fc4b2373bb070b3c183d83e992fafd731d",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.39"
+  "apkSize": 36736705,
+  "sha256": "8095f184441952b492a387b1934c14a816abc5603cccde1543179641fb4e9526",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.40"
 }

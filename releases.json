@@ -1,6 +1,30 @@
 {
   "releases": [
     {
+      "versionCode": 41,
+      "versionName": "1.40",
+      "date": "2026-12-28",
+      "title": "轻记 v1.40 — 一键补漏只在打开开关后启动；补漏时核对商户名",
+      "points": [
+        "一键补漏不再自己启动：自动补漏开关默认关闭。打开轻记、通知监听恢复或收到支付通知都不会再自己跳去微信 / 支付宝补漏，只有亲手打开「我的 → 账单自动导入 → 自动补漏最近账单」后才会按 30 分钟节流自动补漏；关闭开关时，已排队的自动补漏会取消、正在跑的自动补漏会立即停止（手动点的一键补漏不受影响）",
+        "补漏时核对商户名：逐笔检查屏幕读数——标题是「商户消费 / 一卡通 / 转账 / 零钱 / 餐饮美食」等交易类型、支付方式或分类标签时，改从备注里挑真正的店名；清洗乱码、图标字体字符、零宽字符与首尾空白；标题本身是真实店名就保留，不会把「早餐套餐」这类商品说明或分类标签错当商户",
+        "按账本纠正错字：以账本里正式导入账单 / 支付页 / 通知 / 手动记录中的商户名为权威参照，屏幕读数只差一个字（如「瑞幸咖非」→「瑞幸咖啡」、「示例大芋」→「示例大学」）时自动纠正；旧屏幕补漏记录不作为权威，避免一次 OCR 错字扩散到新账单",
+        "顺手修正旧流水：补漏判重命中账本已有记录时，旧记录的商户名若是空白、平台泛称、「商户消费 / 一卡通 / 转账」、分类标签或乱码，会改成这次核对后的真实商户名；旧屏幕补漏记录里的一字 OCR 错字也会按权威商户纠正（即使这次屏幕读数更长、更乱认不出来）；旧分类若是自动猜的（或旧版一卡通误分的「交通」）会按新商户重算，手动改过的其他分类不动；反过来正式账单里的正确商户名也不会被屏幕错字覆盖",
+        "补漏结果更清楚：补漏完成提示、操作日志和「最近一次补漏结果」会显示「核对商户名 N 笔、修正 M 笔」",
+        "验证：新增 13 项 v1.40 专项单元测试，全量 218 项单元测试通过；模拟器从 v1.39 覆盖安装 v1.40，38 条流水与金额完好保留，设置页「自动补漏最近账单」默认关闭且可以正常开关"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk"
+      ],
+      "apkSize": 36736705,
+      "sha256": "8095f184441952b492a387b1934c14a816abc5603cccde1543179641fb4e9526",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.40"
+    },
+    {
       "versionCode": 40,
       "versionName": "1.39",
       "date": "2026-12-28",
