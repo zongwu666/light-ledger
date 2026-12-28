@@ -151,7 +151,6 @@ fun ProfileScreen(
     val xiaomiDevice = remember { PayNotificationListener.isXiaomiDevice() }
     var a11yOn by remember { mutableStateOf(AutoBillAccessibilityService.isServiceEnabled(context)) }
     var diskAccess by remember { mutableStateOf(BillAutoDiscovery.hasAccess(context)) }
-    var catchupAuto by remember { mutableStateOf(prefs.getBoolean("catchup_auto_enabled", false)) }
     var persistedCatchupMsg by remember { mutableStateOf(prefs.getString("catchup_last_message", "") ?: "") }
     var batteryOk by remember { mutableStateOf(A11ySetup.isIgnoringBatteryOptimizations(context)) }
     // v1.37：权限中心逐项状态（每项一个按钮，需要哪个按哪个）
@@ -1117,25 +1116,19 @@ fun ProfileScreen(
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
             Spacer(Modifier.height(6.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(tr("自动补漏最近账单"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Surface(
+                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(Modifier.fillMaxWidth().padding(10.dp)) {
+                    Text(tr("手动补漏（不会自动启动）"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        tr("默认关闭：只有打开这个开关后才会自动补漏（打开轻记 / 通知监听恢复时，每 30 分钟最多一次，刚有未识别的支付通知时 2 分钟后提前一次）；关闭时只有手动点下方「一键补漏最近账单」才会启动。只读当前屏幕文字，不点任何账单详情、不支付、不转账。"),
+                        tr("v1.41 起移除了自动补漏：打开轻记、切回前台、通知监听恢复都不会自己跳转。只有你手动点下方「一键补漏最近账单」时才会启动；只读当前屏幕文字，不点任何账单详情、不支付、不转账。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                Spacer(Modifier.width(8.dp))
-                Switch(
-                    checked = catchupAuto,
-                    onCheckedChange = { checked ->
-                        catchupAuto = checked
-                        prefs.edit().putBoolean("catchup_auto_enabled", checked).apply()
-                        AutoBillAccessibilityService.onCatchupAutoSettingChanged(checked)
-                    },
-                )
             }
             Spacer(Modifier.height(4.dp))
             OutlinedButton(
@@ -1155,7 +1148,7 @@ fun ProfileScreen(
                 onClick = {
                     if (scanState.running) {
                         AutoBillAccessibilityService.requestStop("已手动停止补漏（没有做任何多余操作）")
-                        resultMsg = tr("已停止补漏。需要时仍可手动点「一键补漏最近账单」；自动补漏开关保持你原来的设置。")
+                        resultMsg = tr("已停止补漏。需要时仍可手动点「一键补漏最近账单」。")
                     } else {
                         resultMsg = tr("当前没有正在进行的补漏。")
                     }

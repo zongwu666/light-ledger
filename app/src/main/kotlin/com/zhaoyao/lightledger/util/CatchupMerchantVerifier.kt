@@ -4,12 +4,18 @@ import com.zhaoyao.lightledger.data.TxRecord
 import java.util.Locale
 import kotlin.math.abs
 
-/** v1.40：一键补漏时核对商户名的结果 */
+/** v1.40：一键补漏时核对商户名的结果；v1.41 增强带标签 / 冒号的乱备注解析 */
 data class VerifiedMerchant(
     val merchant: String,
     val note: String,
     /** 与屏幕标题原文相比，商户名是否被修正（清洗 / 换候选 / 规范成账本里的正式商户名） */
     val changed: Boolean,
+)
+
+/** v1.41：历史流水一次性商户名修复结果（只含需要改的字段） */
+data class ExistingMerchantRepair(
+    val merchant: String,
+    val note: String? = null,
 )
 
 /**
@@ -39,6 +45,10 @@ object CatchupMerchantVerifier {
         "收款", "付款", "支付", "消费", "收入", "支出", "不计收支", "退款", "交易关闭",
         "当前状态", "支付凭证", "账单详情", "全部账单", "筛选", "搜索", "收支统计", "月账单",
         "常见问题", "导出账单", "账单", "交易提醒", "支付成功", "付款成功", "交易成功",
+        "收款方", "付款方", "交易对方", "商户", "商家", "店铺", "订单", "账单分类", "交易分类",
+        "支付方式", "付款方式", "收款方式", "交易类型", "商品说明", "商品名称", "备注", "转账备注",
+        "已存入零钱", "转入零钱通", "零钱通转入", "零钱通转出", "自动扣费", "免密支付",
+        "收到转账", "发起转账", "转账收入", "转账支出", "转账给他人",
     )
 
     /** 新版支付宝 / 微信账单列表里的「交易分类」标签，不是商户名 */
@@ -69,6 +79,92 @@ object CatchupMerchantVerifier {
 
     private val AMOUNT_LIKE = Regex("^[+\\-]?\\s*\\d{1,3}(,\\d{3})*(\\.\\d{1,2})?$")
 
+    /** 账单详情 / 备注里常见的字段标签：标签本身不是商户名，冒号后的值才是 */
+    private val LABEL_WORDS = listOf(
+        "商户全称", "商户名称", "商家名称", "收款方全称", "付款方全称", "交易对方", "对方账户", "对方全称",
+        "店铺名称", "商品说明", "商品名称", "交易说明", "转账备注", "订单备注", "备注说明",
+        "收款方", "付款方", "收款人", "付款人", "转账对象", "商户", "商家", "店铺", "对方", "备注",
+        "支付方式", "付款方式", "收款方式", "交易类型", "交易分类", "账单分类", "分类", "当前状态",
+        "交易时间", "创建时间", "订单号", "交易单号", "商户单号", "支付方式",
+    ).distinct().sortedByDescending { it.length }
+
+    private val LABEL_ALTERNATION = LABEL_WORDS.joinToString("|") { Regex.escape(it) }
+    private val LABEL_PREFIX = Regex("^(?:$LABEL_ALTERNATION)\\s*[:：]\\s*")
+    private val ANY_LABEL_COLON = Regex("(?:$LABEL_ALTERNATION)\\s*[:：]")
+
+    /** 明确写着「这是商户」的字段（优先于「商品说明」「备注」等字段里更长的文字） */
+    private val MERCHANT_LABEL_WORDS = listOf(
+        "商户全称", "商户名称", "商家名称", "收款方全称", "付款方全称", "交易对方", "对方账户", "对方全称",
+        "店铺名称", "收款方", "付款方", "收款人", "付款人", "转账对象", "商户", "商家", "店铺", "对方",
+    ).distinct().sortedByDescending { it.length }
+    private val MERCHANT_LABEL_CAPTURE = Regex(
+        "(?:" + MERCHANT_LABEL_WORDS.joinToString("|") { Regex.escape(it) } + ")\\s*[:：]\\s*(.+?)" +
+            "(?=\\s*(?:$LABEL_ALTERNATION)\\s*[:：]|[·•|｜;；\\n]|$)"
+    )
+    private val TRANSFER_PREFIX = Regex(
+        "^(?:(?:微信|支付宝|银行|云闪付)?转账给|转账|转给|转自|来自|收到)\\s*[-—–_:：·]?\\s*(?:转给|转自|来自|给|自)?\\s*(.+)$"
+    )
+    private val RECEIVED_TRANSFER = Regex("^收到(.+?)的?(?:微信|支付宝|云闪付|银行)?转账$")
+    private val EDGE_JUNK = charArrayOf(
+        ' ', '\u3000', '·', '•', '|', '｜', '-', '—', '–', '_', ';', '；', ',', '，', '。', '.', '、', ':', '：',
+    )
+
+    /**
+     * v1.41：把单个候选串清洗成「可以拿去比较的商户名」：
+     *  - 去除首尾分隔符 / 图标字符；
+     *  - 剥掉「商户全称：」「收款方：」「支付方式：」等字段标签，取冒号后的值；
+     *  - 截掉串尾附带的其他字段（如「瑞幸咖啡 支付方式：零钱」→「瑞幸咖啡」）；
+     *  - 「转账-转给张三」「收到张三转账」→「张三」；
+     *  - 不做「像不像真商户」的判定，最终是否可用由 [isUsableMerchant] 决定。
+     */
+    fun sanitizeCandidate(raw: String): String {
+        var s = TextSanitizer.cleanField(raw).trim().trim(*EDGE_JUNK)
+        if (s.isEmpty()) return ""
+        var guard = 0
+        while (guard++ < 4) {
+            val m = LABEL_PREFIX.find(s)
+            if (m != null && m.range.first == 0) {
+                s = s.substring(m.range.last + 1).trim().trim(*EDGE_JUNK)
+                if (s.isEmpty()) return ""
+            } else {
+                break
+            }
+        }
+        val nextLabel = ANY_LABEL_COLON.find(s)
+        if (nextLabel != null && nextLabel.range.first > 0) {
+            s = s.substring(0, nextLabel.range.first).trim().trim(*EDGE_JUNK)
+        }
+        if (s.isEmpty() || s in LABEL_WORDS) return ""
+        // 备注里明确写了「商户全称 / 收款方 / 交易对方：xxx」时，直接取该字段值（不被更长的商品说明抢走）
+        MERCHANT_LABEL_CAPTURE.findAll(raw).forEach { m ->
+            val v = sanitizeCandidate(m.groupValues[1])
+            if (isUsableMerchant(v)) return v
+        }
+        RECEIVED_TRANSFER.find(s)?.let { m ->
+            val name = m.groupValues[1].trim().trim(*EDGE_JUNK)
+            if (name.isNotEmpty()) s = name
+        }
+        if (s.startsWith("转账") || s.startsWith("转给") || s.startsWith("转自") ||
+            s.startsWith("来自") || s.startsWith("收到") || s.startsWith("微信转账") ||
+            s.startsWith("支付宝转账") || s.startsWith("银行转账") || s.startsWith("云闪付转账")
+        ) {
+            TRANSFER_PREFIX.matchEntire(s)?.let { m ->
+                val name = m.groupValues[1].trim().trim(*EDGE_JUNK)
+                if (name.isNotEmpty() && !isSoftNoise(name) && !isPlatformFallback(name)) s = name
+            }
+        }
+        return s.trim(*EDGE_JUNK)
+    }
+
+    /** 字段标签后面跟着冒号（或仍是纯标签）时，这个串不能直接当商户名 */
+    private fun stillLooksLikeLabel(raw: String): Boolean {
+        val s = raw.trim()
+        if (s.isEmpty()) return false
+        if (LABEL_PREFIX.containsMatchIn(s)) return true
+        val m = ANY_LABEL_COLON.find(s)
+        return m != null && m.range.first == 0
+    }
+
     /**
      * 账本里可用于核对商户名的「权威商户」集合 + 旧屏幕补漏商户集合。
      * 正式导入账单 / 自动记账 / 手动记录为权威；`auto-wechat-screen` / `auto-alipay-screen` 不算权威。
@@ -87,7 +183,7 @@ object CatchupMerchantVerifier {
          * （如「瑞幸咖非」→「瑞幸咖啡」）。找不到就返回 null，保持原样。
          */
         fun canonical(raw: String): String? {
-            val s = TextSanitizer.cleanField(raw).trim()
+            val s = sanitizeCandidate(raw)
             val n = normKey(s)
             if (n.isEmpty()) return null
             authDisplay[n]?.let { return it }
@@ -117,7 +213,7 @@ object CatchupMerchantVerifier {
         val authDisplay = LinkedHashMap<String, String>()
         val screen = HashSet<String>()
         for (r in records) {
-            val m = TextSanitizer.cleanField(r.merchant).trim()
+            val m = sanitizeCandidate(r.merchant)
             if (!isUsableMerchant(m)) continue
             val n = normKey(m)
             if (n.length < 2) continue
@@ -151,9 +247,10 @@ object CatchupMerchantVerifier {
 
     /** 这个字符串能不能当成一个可信的商户名（用于核对旧记录 / 判断是否值得写入） */
     fun isUsableMerchant(raw: String): Boolean {
-        val s = TextSanitizer.cleanField(raw).trim()
+        val s = sanitizeCandidate(raw)
         if (s.isEmpty() || s.length > 40) return false
         if (!TextSanitizer.hasMeaningfulText(s)) return false
+        if (stillLooksLikeLabel(s)) return false
         if (isHardNoise(s) || isSoftNoise(s) || isCategoryLabel(s)) return false
         if (isPlatformFallback(s)) return false
         if (RecordDedupe.isGenericMerchant(s)) return false
@@ -167,9 +264,10 @@ object CatchupMerchantVerifier {
     }
 
     private fun scoreCandidate(raw: String, known: KnownMerchants, isTitle: Boolean): Int {
-        val s = TextSanitizer.cleanField(raw).trim()
+        val s = sanitizeCandidate(raw)
         if (s.isEmpty() || !TextSanitizer.hasMeaningfulText(s)) return -100
         if (isHardNoise(s)) return -100
+        if (stillLooksLikeLabel(s)) return -100
         var score = if (isTitle) 1 else 0
         val cjk = s.count { it.code in 0x4E00..0x9FFF }
         val nonCjkAlnum = s.count { it.code < 128 && it.isLetterOrDigit() }
@@ -188,7 +286,28 @@ object CatchupMerchantVerifier {
 
     private fun splitNote(note: String): List<String> {
         if (note.isBlank()) return emptyList()
-        return note.split(Regex("\\s+[·•|]\\s+")).map { it.trim() }.filter { it.isNotEmpty() }
+        val cleaned = TextSanitizer.cleanField(note).trim()
+        if (cleaned.isEmpty()) return emptyList()
+        val coarse = cleaned.split(Regex("\\s*[·•|｜;；\\n]+\\s*|\\s{2,}")).map { it.trim() }.filter { it.isNotEmpty() }
+        val out = LinkedHashSet<String>()
+        for (seg in coarse) {
+            val matches = ANY_LABEL_COLON.findAll(seg).toList()
+            if (matches.isEmpty()) {
+                val c = sanitizeCandidate(seg)
+                if (c.isNotEmpty()) out.add(c)
+                continue
+            }
+            val prefix = seg.substring(0, matches.first().range.first).trim()
+            if (prefix.isNotEmpty()) sanitizeCandidate(prefix).takeIf { it.isNotEmpty() }?.let { out.add(it) }
+            for (i in matches.indices) {
+                val start = matches[i].range.last + 1
+                val end = if (i + 1 < matches.size) matches[i + 1].range.first else seg.length
+                val value = seg.substring(start, end).trim()
+                val c = sanitizeCandidate(value)
+                if (c.isNotEmpty()) out.add(c)
+            }
+        }
+        return out.toList()
     }
 
     /**
@@ -199,9 +318,9 @@ object CatchupMerchantVerifier {
      * 找不到可用商户时退回平台名（微信支付 / 支付宝），不编造店名。
      */
     fun verify(rawTitle: String, rawNote: String, fallbackMerchant: String, known: KnownMerchants): VerifiedMerchant {
-        val titleClean = TextSanitizer.cleanField(rawTitle).trim()
-        val noteClean = TextSanitizer.cleanField(rawNote).trim()
-        val noteParts = splitNote(noteClean)
+        val titleClean = sanitizeCandidate(rawTitle)
+        val noteParts = splitNote(rawNote)
+        val noteClean = noteParts.joinToString(" · ").ifBlank { TextSanitizer.cleanField(rawNote).trim() }
         val rawTrim = rawTitle.trim()
         var pickedFromTitle = false
         var picked = ""
@@ -219,17 +338,26 @@ object CatchupMerchantVerifier {
         } else {
             var bestScore = Int.MIN_VALUE
             var bestPart = ""
-            for (p in noteParts) {
-                if (!isUsableMerchant(p)) continue
-                val sc = scoreCandidate(p, known, isTitle = false)
-                if (sc > bestScore) {
-                    bestScore = sc
-                    bestPart = p
-                }
+            // 备注里明确有「商户全称 / 收款方 / 交易对方：xxx」时优先用它，别被更长的商品说明抢走
+            val explicit = MERCHANT_LABEL_CAPTURE.findAll(rawNote).firstNotNullOfOrNull { m ->
+                sanitizeCandidate(m.groupValues[1]).takeIf { isUsableMerchant(it) }
             }
-            if (bestPart.isNotEmpty()) {
-                picked = bestPart
+            if (explicit != null) {
+                picked = explicit
                 pickedFromTitle = false
+            } else {
+                for (p in noteParts) {
+                    if (!isUsableMerchant(p)) continue
+                    val sc = scoreCandidate(p, known, isTitle = false)
+                    if (sc > bestScore) {
+                        bestScore = sc
+                        bestPart = p
+                    }
+                }
+                if (bestPart.isNotEmpty()) {
+                    picked = bestPart
+                    pickedFromTitle = false
+                }
             }
         }
         if (picked.isEmpty()) {
@@ -283,8 +411,9 @@ object CatchupMerchantVerifier {
      *  - 其余情况保持旧商户不动，避免来回改。
      */
     fun betterMerchantForExisting(curRaw: String, parsedRaw: String, known: KnownMerchants): String? {
-        val cur = TextSanitizer.cleanField(curRaw).trim()
-        val parsed = TextSanitizer.cleanField(parsedRaw).trim()
+        val rawTrim = TextSanitizer.cleanField(curRaw).trim()
+        val cur = sanitizeCandidate(curRaw)
+        val parsed = sanitizeCandidate(parsedRaw)
         if (!isUsableMerchant(parsed)) return null
         if (!isUsableMerchant(cur)) return parsed
         val parsedCanon = known.canonical(parsed) ?: parsed
@@ -293,11 +422,57 @@ object CatchupMerchantVerifier {
         val curAuth = known.isAuthoritative(cur)
         if (parsedAuth && !curAuth) return parsedCanon
         if (curCanon != cur && curCanon != parsedCanon) return curCanon
+        if (cur != rawTrim) return cur
         return null
     }
 
+    /**
+     * v1.41：对账本里已有的一条流水做「一次性商户名体检」，返回需要改的商户名 / 备注；无需修改返回 null。
+     *  - 商户带字段标签或可剥前缀（「商户全称：瑞幸咖啡」）→ 清洗成「瑞幸咖啡」；
+     *  - 商户是空白以外的泛化词 / 分类 / 交易类型 / 乱码 → 从备注里找真商户，找不到退回平台名；
+     *  - 屏幕补漏来源的旧记录商户若是权威商户的一字错字 → 纠正为权威写法；
+     *  - 原本就是正常商户名的不动，避免误伤用户手动备注。
+     */
+    fun repairExistingMerchant(
+        rawMerchant: String,
+        rawNote: String,
+        fallbackMerchant: String,
+        known: KnownMerchants,
+        screenSource: Boolean,
+    ): ExistingMerchantRepair? {
+        val rawM = TextSanitizer.cleanField(rawMerchant).trim()
+        val rawN = TextSanitizer.cleanField(rawNote).trim()
+        if (rawM.isEmpty()) return null
+        val cleanM = sanitizeCandidate(rawM)
+        // 1) 标签前缀 / 可剥前后缀：直接清洗成干净商户名
+        if (isUsableMerchant(cleanM)) {
+            if (cleanM != rawM) {
+                return ExistingMerchantRepair(merchant = cleanM.take(40))
+            }
+            if (screenSource) {
+                val canon = known.canonical(cleanM)
+                if (canon != null && canon != cleanM && isUsableMerchant(canon)) {
+                    return ExistingMerchantRepair(merchant = canon.take(40))
+                }
+            }
+            return null
+        }
+        // 2) 旧商户不可用：从备注 / 标题里挑一个可信商户；找不到则退回平台名（原始商户本身不可用，不会更差）
+        val verified = verify(rawM, rawN, fallbackMerchant, known)
+        val newM = sanitizeCandidate(verified.merchant).take(40)
+        if (newM.isEmpty() || newM == rawM) return null
+        val newNote = if (rawN.isBlank()) {
+            verified.note.take(80).ifBlank { null }
+        } else if (verified.note.isNotBlank() && verified.note != rawN) {
+            verified.note.take(80)
+        } else {
+            null
+        }
+        return ExistingMerchantRepair(merchant = newM, note = newNote)
+    }
+
     private fun normKey(raw: String): String =
-        TextSanitizer.cleanField(raw).trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), "")
+        sanitizeCandidate(raw).lowercase(Locale.ROOT).replace(Regex("\\s+"), "")
 
     /** 两个等长 / 差一字的串是否只差一个字符（用于 OCR 错字纠正） */
     internal fun isOneEditApart(a: String, b: String): Boolean {

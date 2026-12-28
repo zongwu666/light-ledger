@@ -8,6 +8,7 @@ import com.zhaoyao.lightledger.util.AutoCategory
 import com.zhaoyao.lightledger.util.BackupCodec
 import com.zhaoyao.lightledger.util.CompatFormat
 import com.zhaoyao.lightledger.util.CatchupMerchantFix
+import com.zhaoyao.lightledger.util.CatchupMerchantVerifier
 import com.zhaoyao.lightledger.util.CryptoBox
 import com.zhaoyao.lightledger.util.ExportTx
 import com.zhaoyao.lightledger.util.LedgerExporter
@@ -67,6 +68,9 @@ class LedgerRepository(context: Context) {
                 // v1.39：修复历史账本里的乱码商户 / 图标脏字符，并按修复后的商户重算自动分类
                 runCatching { repairTextV139() }
                     .onFailure { Log.w("LedgerRepository", "v1.39 文字修复迁移失败：${it.javaClass.simpleName}") }
+                // v1.41：全账本一次性商户名体检（剥字段标签、救回被伪商户顶替的旧记录、规范屏幕补漏错字）
+                runCatching { repairMerchantsV141() }
+                    .onFailure { Log.w("LedgerRepository", "v1.41 商户名修复迁移失败：${it.javaClass.simpleName}") }
                 reloadInternal()
                 runCatching { cleanupDuplicatesOnStartup() }
                     .onFailure { Log.w("LedgerRepository", "历史重复流水清理失败：${it.javaClass.simpleName}") }
@@ -398,6 +402,108 @@ class LedgerRepository(context: Context) {
         }
 
         settingsPrefs.edit().putBoolean("text_repair_v139_done", true).apply()
+    }
+
+    /**
+     * v1.41：一次性的全账本商户名体检（只在升级后首启跑一次，失败下轮重试）。
+     *  - 带「商户全称：」「收款方：」等字段标签 / 附带支付方式尾巴的旧商户 → 清洗；
+     *  - 被「商户消费 / 一卡通 / 转账 / 餐饮美食 / 微信支付」等伪商户顶替的旧记录 → 从备注里找真商户；
+     *  - 屏幕补漏来源的旧记录若商户与权威商户一字之差 → 规范写法；
+     *  - 仅在分类看起来是自动猜的情况下按新商户重算分类，保留用户手动改过的分类。
+     */
+    private fun repairMerchantsV141() {
+        if (settingsPrefs.getBoolean("merchant_repair_v141_done", false)) return
+        val d = db.writableDatabase
+        val catName = HashMap<Long, String>()
+        val catType = HashMap<Long, Int>()
+        d.rawQuery("SELECT id,name,type FROM categories", null).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                catName[id] = c.getString(1) ?: ""
+                catType[id] = c.getInt(2)
+            }
+        }
+        val nameToId = HashMap<String, Long>()
+        for ((id, name) in catName) nameToId["${catType[id] ?: 0}|$name"] = id
+
+        data class RawRow(
+            val id: Long, val type: Int, val amountCents: Long, val note: String, val merchant: String,
+            val categoryId: Long, val timeMillis: Long, val source: String, val extId: String,
+        )
+        val rows = ArrayList<RawRow>()
+        d.rawQuery(
+            "SELECT id,type,amount_cents,note,merchant,category_id,time_millis,source,ext_id FROM transactions",
+            null,
+        ).use { c ->
+            while (c.moveToNext()) {
+                val rawNote = c.getString(3) ?: ""
+                val rawMerchant = c.getString(4) ?: ""
+                val note = if (rawNote.isEmpty() || CryptoBox.isEncrypted(rawNote)) CryptoBox.decrypt(rawNote) else rawNote
+                val merchant = if (rawMerchant.isEmpty() || CryptoBox.isEncrypted(rawMerchant)) CryptoBox.decrypt(rawMerchant) else rawMerchant
+                rows.add(
+                    RawRow(
+                        id = c.getLong(0), type = c.getInt(1), amountCents = c.getLong(2),
+                        note = note, merchant = merchant, categoryId = c.getLong(5),
+                        timeMillis = c.getLong(6), source = c.getString(7) ?: "", extId = c.getString(8) ?: "",
+                    )
+                )
+            }
+        }
+        // 现有账本（清洗后）作为权威参照
+        val knownRecords = rows.map { r ->
+            TxRecord(
+                id = r.id, type = r.type, amountCents = r.amountCents, categoryId = r.categoryId,
+                note = r.note, merchant = r.merchant, timeMillis = r.timeMillis, source = r.source, extId = r.extId,
+            )
+        }
+        val known = CatchupMerchantVerifier.knownFrom(knownRecords)
+        data class PlanRow(val id: Long, val cv: ContentValues)
+        val plan = ArrayList<PlanRow>()
+        for (r in rows) {
+            val screenSource = RecordDedupe.screenCatchupPlatform(r.source) != null
+            val fallback = when {
+                r.source.contains("alipay") -> "支付宝"
+                r.source.contains("wechat") -> "微信支付"
+                else -> "账单"
+            }
+            val repair = CatchupMerchantVerifier.repairExistingMerchant(
+                rawMerchant = r.merchant,
+                rawNote = r.note,
+                fallbackMerchant = fallback,
+                known = known,
+                screenSource = screenSource,
+            ) ?: continue
+            val newMerchant = repair.merchant
+            val newNote = repair.note ?: r.note
+            if (newMerchant == r.merchant && newNote == r.note) continue
+            val cv = ContentValues()
+            cv.put("merchant", CryptoBox.encrypt(newMerchant))
+            if (newNote != r.note) cv.put("note", CryptoBox.encrypt(newNote))
+
+            // 只重算自动猜的分类，不覆盖用户可能手动改过的分类
+            val curName = catName[r.categoryId] ?: ""
+            if (curName.isNotEmpty()) {
+                val oldGuess = AutoCategory.categoryNameForMerchant(r.merchant, r.note, r.type)
+                val autoManaged = curName == oldGuess || curName == "其他" ||
+                    (screenSource && curName == "交通" && (newMerchant.contains("一卡通") || newNote.contains("一卡通")))
+                if (autoManaged) {
+                    val guess = AutoCategory.categoryNameForMerchant(newMerchant, newNote, r.type)
+                    val newId = nameToId["${r.type}|$guess"]
+                    if (newId != null && newId != r.categoryId) cv.put("category_id", newId)
+                }
+            }
+            plan.add(PlanRow(r.id, cv))
+        }
+        if (plan.isNotEmpty()) {
+            d.beginTransaction()
+            try {
+                for (p in plan) d.update("transactions", p.cv, "id=?", arrayOf(p.id.toString()))
+                d.setTransactionSuccessful()
+            } finally {
+                d.endTransaction()
+            }
+        }
+        settingsPrefs.edit().putBoolean("merchant_repair_v141_done", true).apply()
     }
 
     /**

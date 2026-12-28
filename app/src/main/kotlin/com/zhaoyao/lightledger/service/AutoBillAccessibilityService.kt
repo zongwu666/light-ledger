@@ -214,6 +214,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        migrateCatchupAutoOff(this)
         instance = this
         appContextRef = applicationContext
         // v1.35：记住用户确实开过轻记的无障碍——部分澎湃/小米机型在 App 覆盖升级后会自动关闭它，
@@ -239,24 +240,11 @@ class AutoBillAccessibilityService : AccessibilityService() {
         } else {
             pendingScanAt = 0L
             val queuedCatchup = pendingCatchupSources
-            val queuedAuto = pendingCatchupAuto
             if (queuedCatchup.isNotEmpty() && !running) {
                 pendingCatchupSources = emptyList()
                 pendingCatchupAuto = false
-                // v1.40：排队期间用户关了自动补漏开关，就不能在服务连上后偷偷启动
-                if (queuedAuto && !prefs.getBoolean("catchup_auto_enabled", false)) {
-                    if (_state.value.running && _state.value.operation == "catchup") {
-                        _state.value = AutoScanState(
-                            running = false,
-                            stage = "",
-                            message = "自动补漏已关闭（不影响手动一键补漏）",
-                            finishedAt = System.currentTimeMillis(),
-                            operation = "catchup",
-                        )
-                    }
-                } else {
-                    startCatchup(queuedCatchup, automatic = queuedAuto)
-                }
+                // v1.41：补漏只允许用户手动点按钮启动；pendingCatchupSources 只在手动点击后写入
+                startCatchup(queuedCatchup, automatic = false)
             }
         }
     }
@@ -584,9 +572,26 @@ class AutoBillAccessibilityService : AccessibilityService() {
         }
 
         /**
-         * v1.35：无障碍补漏最近账单（只读微信 / 支付宝账单列表，不点详情、不点支付）。
-         * @param automatic=true 时受「30 分钟最多一次 / 未解析支付通知 2 分钟后提前补一次」节流；
-         *        false 表示用户在界面主动点了「一键补漏最近账单」。
+         * v1.41：彻底关闭旧版「自动补漏」残留状态。升级后首次运行、或无障碍服务重新连接时调用一次：
+         * 把旧版本可能持久化过的 catchup_auto_enabled=true 重置为 false，清掉排队中的自动补漏与手动停止标记。
+         * 补漏只能由用户在设置页点「一键补漏最近账单」手动启动，打开 App、回前台、通知监听恢复都不会再启动补漏。
+         */
+        fun migrateCatchupAutoOff(context: Context) {
+            val prefs = context.applicationContext.getSharedPreferences("settings", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("catchup_auto_reset_v141_done", false)) return
+            prefs.edit()
+                .putBoolean("catchup_auto_enabled", false)
+                .remove("catchup_manual_stop_at")
+                .putBoolean("catchup_auto_reset_v141_done", true)
+                .apply()
+            pendingCatchupSources = emptyList()
+            pendingCatchupAuto = false
+        }
+
+        /**
+         * v1.41：一键补漏最近账单（只读微信 / 支付宝账单列表，不点详情、不点支付）。
+         * 只接受用户手动点击：`automatic=true` 一律拒绝，不再存在「打开轻记 / 通知恢复 / 通知触发」自动补漏。
+         * @param automatic 仅保留参数兼容旧调用，v1.41 起恒为手动 false。
          */
         fun requestCatchup(
             context: Context,
@@ -594,6 +599,9 @@ class AutoBillAccessibilityService : AccessibilityService() {
             sources: List<String> = listOf("wechat", "alipay"),
         ): Boolean {
             val app = context.applicationContext
+            migrateCatchupAutoOff(app)
+            // v1.41 硬闸门：无论哪里误传 automatic=true，都不允许自动启动补漏
+            if (automatic) return false
             appContextRef = app
             val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
             if (!isServiceEnabled(app)) return false
@@ -609,32 +617,22 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 runCatching { app.packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
             }
             if (wanted.isEmpty()) return false
-            if (automatic) {
-                // v1.40：只有用户主动打开过「自动补漏最近账单」开关才允许自动触发（默认关闭）
-                val autoEnabled = prefs.getBoolean("catchup_auto_enabled", false)
-                if (!autoEnabled) return false
-                val now = System.currentTimeMillis()
-                val last = prefs.getLong("catchup_last_at", 0L)
-                val hint = prefs.getLong(PayNotificationListener.KEY_CATCHUP_HINT_AT, 0L)
-                val manualStopAt = prefs.getLong("catchup_manual_stop_at", 0L)
-                if (!CatchupPolicy.shouldAutoRun(now, last, hint, manualStopAt = manualStopAt, autoEnabled = autoEnabled)) return false
-            } else {
-                // 用户主动点「一键补漏」：清除之前的手动停止标记，立即开始
-                prefs.edit().remove("catchup_manual_stop_at").apply()
-            }
+            // 用户主动点「一键补漏」：清除之前的手动停止标记，立即开始
+            prefs.edit().remove("catchup_manual_stop_at").apply()
             val svc = instance
             if (_state.value.running) {
-                // 正在下载账单或已有补漏在跑，不叠加第二个自动流程
+                // 正在下载账单或已有补漏在跑，不叠加第二个流程
                 return false
             }
             if (svc != null) {
                 pendingCatchupSources = emptyList()
-                svc.startCatchup(wanted, automatic)
+                pendingCatchupAuto = false
+                svc.startCatchup(wanted, automatic = false)
                 return true
             }
-            // 开关已开但系统还没绑定：排队，连上后自动跑
+            // 无障碍已开但系统还没绑定：排队，连上后由用户点击的这次手动补漏继续跑
             pendingCatchupSources = wanted
-            pendingCatchupAuto = automatic
+            pendingCatchupAuto = false
             _state.value = AutoScanState(
                 running = true,
                 stage = "等待系统连接无障碍服务后补漏最近账单…",
@@ -656,28 +654,20 @@ class AutoBillAccessibilityService : AccessibilityService() {
             return true
         }
 
-        /** 自动补漏（打开轻记 / 通知监听恢复时调用），按节流策略决定是否真的启动 */
-        fun requestAutoCatchupIfDue(context: Context): Boolean =
-            requestCatchup(context, automatic = true)
+        /** v1.41：自动补漏已彻底移除，恒返回 false（仅保留兼容旧调用） */
+        fun requestAutoCatchupIfDue(context: Context): Boolean = false
 
-        /** 通知监听重新绑定成功：仅在用户正看着轻记时触发自动补漏（避免开机后台自动跳去微信/支付宝） */
+        /** v1.41：通知监听重新绑定成功时只记日志，不再触发任何补漏（补漏只能手动点按钮） */
         fun notifyListenerRestored(context: Context) {
-            if (!mainVisible) return
-            val svc = instance ?: return
-            if (!svc.catchupInFlight && !_state.value.running) {
-                requestCatchup(context, automatic = true)
-            }
+            // no-op：v1.41 起禁止自动补漏
         }
 
         @Volatile
         private var mainVisible = false
 
-        /** 轻记主界面前后台变化：回到前台时尝试自动补漏一次最近账单 */
+        /** 轻记主界面前后台变化：v1.41 起只记录前后台，不触发补漏 */
         fun setMainVisible(context: Context, visible: Boolean) {
             mainVisible = visible
-            if (visible) {
-                runCatching { requestAutoCatchupIfDue(context) }
-            }
         }
 
         private fun cancelScanNotificationCompat(context: Context) {
