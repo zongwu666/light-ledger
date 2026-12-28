@@ -44,6 +44,8 @@ object ScreenBillExtractor {
     )
     private val PURE_NUMBER = Regex("^\\d[\\d,]*\\.\\d{2}$")
     private val SIGN_ONLY = Regex("^[+\\-−＋－–—﹣¥￥]{1,3}$")
+    /** v1.39：月份标题行（如「2026年12月」「2026年12月 支出¥123.45」）不是流水文本 */
+    private val MONTH_TITLE_ONLY = Regex("^\\d{4}\\s*年\\s*\\d{1,2}\\s*月(\\s*(支出|收入|合计).*)?$")
 
     private val IGNORE_TEXTS = setOf(
         "账单", "全部账单", "筛选", "搜索", "统计", "常见问题", "导出账单", "收支分析", "账单分类",
@@ -183,13 +185,15 @@ object ScreenBillExtractor {
         screenH: Int,
         bottomGuardFrac: Float = 0.91f,
     ): ScreenTextNode? {
-        val t = n.text
-            .replace('\u00A0', ' ')
+        // v1.39：清掉图标字体私用区字符（PUA）、控制符和零宽字符，否则商户名/备注会带「乱码方块」
+        val t = TextSanitizer.sanitize(n.text)
             .replace('\u3000', ' ')
             .replace(Regex("\\s+"), " ")
             .trim()
         if (t.isEmpty()) return null
         if (t.length > 120) return null
+        // 月份标题（2026年12月 / 2026年12月账单）不是流水文字
+        if (MONTH_TITLE_ONLY.matches(t)) return null
         val top = n.top.coerceIn(0, screenH)
         val bottom = n.bottom.coerceIn(0, screenH)
         if (bottom - top <= 0) return null

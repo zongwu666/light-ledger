@@ -86,6 +86,9 @@ object PayNoticeParser {
     fun parse(pkg: String, titleRaw: String, textRaw: String, debuggable: Boolean): Parsed? {
         val label = labelFor(pkg, debuggable) ?: return null
         val isShopping = pkg in SHOPPING_APPS
+        // v1.39：通知文本先统一修乱码 / 去图标控制符，避免商户名带乱码方块
+        val titleRaw = TextSanitizer.cleanField(titleRaw)
+        val textRaw = TextSanitizer.cleanField(textRaw)
         val title = titleRaw.trim()
         val combined = "$titleRaw $textRaw".trim()
         if (combined.isBlank()) return null
