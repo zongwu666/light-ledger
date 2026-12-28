@@ -151,7 +151,7 @@ fun ProfileScreen(
     val xiaomiDevice = remember { PayNotificationListener.isXiaomiDevice() }
     var a11yOn by remember { mutableStateOf(AutoBillAccessibilityService.isServiceEnabled(context)) }
     var diskAccess by remember { mutableStateOf(BillAutoDiscovery.hasAccess(context)) }
-    var catchupAuto by remember { mutableStateOf(prefs.getBoolean("catchup_auto_enabled", true)) }
+    var catchupAuto by remember { mutableStateOf(prefs.getBoolean("catchup_auto_enabled", false)) }
     var persistedCatchupMsg by remember { mutableStateOf(prefs.getString("catchup_last_message", "") ?: "") }
     var batteryOk by remember { mutableStateOf(A11ySetup.isIgnoringBatteryOptimizations(context)) }
     // v1.37：权限中心逐项状态（每项一个按钮，需要哪个按哪个）
@@ -1122,7 +1122,7 @@ fun ProfileScreen(
                     Text(tr("自动补漏最近账单"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                     Spacer(Modifier.height(2.dp))
                     Text(
-                        tr("打开轻记或通知监听恢复时，每 30 分钟最多自动读取一次微信 / 支付宝当前账单列表，把漏掉的最近几笔补进账本；如果刚有支付通知没解析成功，2 分钟后提前补一次。只读当前屏幕文字，不点任何账单详情、不支付、不转账。"),
+                        tr("默认关闭：只有打开这个开关后才会自动补漏（打开轻记 / 通知监听恢复时，每 30 分钟最多一次，刚有未识别的支付通知时 2 分钟后提前一次）；关闭时只有手动点下方「一键补漏最近账单」才会启动。只读当前屏幕文字，不点任何账单详情、不支付、不转账。"),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -1133,6 +1133,7 @@ fun ProfileScreen(
                     onCheckedChange = { checked ->
                         catchupAuto = checked
                         prefs.edit().putBoolean("catchup_auto_enabled", checked).apply()
+                        AutoBillAccessibilityService.onCatchupAutoSettingChanged(checked)
                     },
                 )
             }
@@ -1154,7 +1155,7 @@ fun ProfileScreen(
                 onClick = {
                     if (scanState.running) {
                         AutoBillAccessibilityService.requestStop("已手动停止补漏（没有做任何多余操作）")
-                        resultMsg = tr("已停止补漏。30 分钟内不会自动补漏；需要时仍可手动点「一键补漏最近账单」。")
+                        resultMsg = tr("已停止补漏。需要时仍可手动点「一键补漏最近账单」；自动补漏开关保持你原来的设置。")
                     } else {
                         resultMsg = tr("当前没有正在进行的补漏。")
                     }
@@ -1163,7 +1164,7 @@ fun ProfileScreen(
                 colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) { Text(tr("⏹ 一键停止补漏")) }
             Text(
-                tr("补漏只把列表屏幕上真实出现、且账本里没有的流水写入；同一笔会自动跳过，不会重复记账；全程不点开账单详情、不点支付 / 转账。"),
+                tr("补漏只把列表屏幕上真实出现、且账本里没有的流水写入；同一笔会自动跳过，不会重复记账；补漏时会顺便核对商户名（乱码、错字、被误认成「商户消费 / 一卡通 / 转账」等）并自动修正；全程不点开账单详情、不点支付 / 转账。"),
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

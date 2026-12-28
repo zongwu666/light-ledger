@@ -7,6 +7,7 @@ import android.util.Log
 import com.zhaoyao.lightledger.util.AutoCategory
 import com.zhaoyao.lightledger.util.BackupCodec
 import com.zhaoyao.lightledger.util.CompatFormat
+import com.zhaoyao.lightledger.util.CatchupMerchantFix
 import com.zhaoyao.lightledger.util.CryptoBox
 import com.zhaoyao.lightledger.util.ExportTx
 import com.zhaoyao.lightledger.util.LedgerExporter
@@ -756,6 +757,36 @@ class LedgerRepository(context: Context) {
             }, SQLiteDatabase.CONFLICT_REPLACE)
         }
         reloadInternal()
+    }
+
+    /**
+     * v1.40：一键补漏核对商户名后，把命中的账本已有流水改成核对后的商户名（必要时补备注、重算分类）。
+     * 只由补漏流程调用，返回实际更新的行数。
+     */
+    @Synchronized
+    fun applyMerchantFixes(fixes: List<CatchupMerchantFix>): Int {
+        awaitReady()
+        if (fixes.isEmpty()) return 0
+        val d = db.writableDatabase
+        var updated = 0
+        d.beginTransaction()
+        try {
+            for (f in fixes) {
+                if (f.id <= 0L) continue
+                val merchant = f.merchant.trim().take(40)
+                if (merchant.isEmpty()) continue
+                val cv = ContentValues()
+                cv.put("merchant", CryptoBox.encrypt(merchant))
+                f.note?.trim()?.take(80)?.let { cv.put("note", CryptoBox.encrypt(it)) }
+                f.categoryId?.takeIf { it > 0L }?.let { cv.put("category_id", it) }
+                updated += d.update("transactions", cv, "id=?", arrayOf(f.id.toString()))
+            }
+            d.setTransactionSuccessful()
+        } finally {
+            d.endTransaction()
+        }
+        if (updated > 0) reloadInternal()
+        return updated
     }
 
     /** 批量导入（账单文件/备份恢复），返回 Pair(成功写入, 跳过重复) */

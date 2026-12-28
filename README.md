@@ -26,6 +26,13 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
+- **v1.40 一键补漏只在你打开开关后启动 + 补漏时核对商户名（重要）**：
+  - **不再自己启动**：「我的 → 账单自动导入 → 自动补漏最近账单」开关默认关闭；升级后默认不会在打开轻记、通知监听恢复或收到支付通知时自动跳去微信 / 支付宝补漏。只有你亲手打开这个开关后才会按 30 分钟节流自动补漏；关闭开关时，已排队的自动补漏会取消、正在跑的自动补漏立即停止（手动点的一键补漏不受影响）；关闭时只有手动点「🔎 一键补漏最近账单（只读账单列表）」才会启动
+  - **补漏时核对商户名**：标题是「商户消费 / 一卡通 / 转账 / 零钱 / 餐饮美食」等交易类型、支付方式或分类标签时，改从备注里挑真正的店名；清洗乱码、图标字体字符、零宽字符与首尾空白；标题本身是真实店名就保留，不会把「早餐套餐」这类商品说明或分类标签错当商户
+  - **按账本纠正错字**：以账本里正式导入账单 / 支付页 / 通知 / 手动记录中的商户名为权威参照，屏幕读数只差一个字（如「瑞幸咖非」→「瑞幸咖啡」、「示例大芋」→「示例大学」）时自动纠正；旧屏幕补漏记录不作为权威，避免把一次 OCR 错字扩散到新账单
+  - **顺手修正旧流水**：补漏判重命中账本已有记录时，旧记录的商户名若是空白、平台泛称、「商户消费 / 一卡通 / 转账」、分类标签或乱码，会改成这次核对后的真实商户名；旧屏幕补漏记录里的商户名是一字 OCR 错字时也会按权威商户纠正（即使这次屏幕读数更长、更乱认不出来）；旧分类若是自动猜的（或旧版一卡通误分的「交通」）会按新商户重算，你手动改过的其他分类不动；反过来正式账单里的正确商户名也不会被屏幕错字覆盖
+  - **补漏结果更清楚**：完成提示、操作日志与「最近一次补漏结果」都会显示「核对商户名 N 笔、修正 M 笔」
+  - **验证**：新增 `V140CatchupMerchantTest` 13 项专项单测，全量 218 项单元测试通过
 - **v1.39 修复账单商家文字乱码与分类错误（重要）**：
   - **导入乱码修复**：不再「UTF-8 严格解码失败就整份按 GB18030 读」——以前自动识别读到下载未完成的半截文件时，整份账单的中文商户会变成「绀轰緥澶у」这类乱码，分类也跟着全错；现在在 UTF-8 / GB18030 / Big5 / UTF-16（含无 BOM）之间按「表头关键词 + 合法字符」打分择优，截断文件只影响最后一个字。另支持 Tab / 竖线分隔的 CSV，xlsx 不再把拼音注音（`rPh`）拼进商户名；每个导入的单元格都会先还原常见乱码（UTF-8→GBK / Latin-1 错配）并去掉图标与控制字符
   - **商家文字清洗**：OCR 与无障碍读到的账单文字统一去掉图标字体的私人区字符（U+E000–U+F8FF）、控制符、零宽字符与替换符；抽取商家名时优先选真正的店名，跳过「商户消费 / 扫二维码付款 / 一卡通 / 零钱 / 余额宝 / 交易类型 / 月份标题」等噪声；付款成功页、账单详情页、支付通知（NotificationListener）都接入同一套清洗与乱码还原
@@ -159,13 +166,13 @@
 - 最新版本：见 [Releases](../../releases/latest)
 - 更新源（`update.json`）：[`update.json`](update.json)
 - 全部版本列表（`releases.json`）：[`releases.json`](releases.json)
-- v1.39 APK：[GitHub Release v1.39](https://github.com/zongwu666/light-ledger/releases/tag/v1.39)（历史版本：[v1.38](https://github.com/zongwu666/light-ledger/releases/tag/v1.38) · [v1.37](https://github.com/zongwu666/light-ledger/releases/tag/v1.37) · [v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36) · [v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33)）
+- v1.40 APK：[GitHub Release v1.40](https://github.com/zongwu666/light-ledger/releases/tag/v1.40)（历史版本：[v1.39](https://github.com/zongwu666/light-ledger/releases/tag/v1.39) · [v1.38](https://github.com/zongwu666/light-ledger/releases/tag/v1.38) · [v1.37](https://github.com/zongwu666/light-ledger/releases/tag/v1.37) · [v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36) · [v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33)）
 
 > 自动更新只访问本仓库的 `update.json` 与 Release 资源：不携带账号、设备标识或账本内容；APK 下载完成后先校验 SHA-256，再由系统安装器确认安装。
 
 ### 安装（以红米 K70E 为例）
 
-1. 把 `轻记-v1.39-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.39-调试版.apk`。
+1. 把 `轻记-v1.40-调试版.apk` 传到手机（微信文件传输助手 / 数据线都行），在文件管理里点开安装；或连电脑开 USB 调试后 `adb install -r 轻记-v1.40-调试版.apk`。
 2. 已装过旧版本（同一签名）可直接覆盖安装，账本数据不丢。
 3. 想让「⚡ 一键开启无障碍模式」直接生效、并在覆盖更新后自动恢复无障碍：连电脑执行一次 `adb shell pm grant com.zhaoyao.lightledger android.permission.WRITE_SECURE_SETTINGS`（只需一次，后续覆盖更新会保留；不授权也能用，只是仍跳系统辅助功能页手动开启）。
 3. 首次打开会请求通知权限（预算提醒、付款提醒）；遇到「未知来源」提示选「继续安装」。
@@ -210,6 +217,13 @@
 - **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
 - **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
 - **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
+- **v1.40 catch-up starts only after you enable it + merchant-name verification during catch-up**:
+  - **No more surprise auto-start**: the Me → Bill auto import → auto catch-up switch is now **off by default**. After upgrading, opening LightLedger, the notification listener reconnecting or an unparsed payment notification no longer jumps to WeChat / Alipay automatically. Only after you turn the switch on does catch-up run automatically (throttled to once per 30 minutes); turning the switch off cancels a queued automatic catch-up and stops a running automatic one immediately (a manually started catch-up is unaffected); while off, it starts only when you tap “🔎 One-tap catch-up (reads bill list only)”
+  - **Merchant check while catching up**: when the title is a transaction type, payment method or category label such as 商户消费 / 一卡通 / 转账 / 零钱 / 餐饮美食, the real store name is picked from the note instead; mojibake, icon-font characters, zero-width characters and extra whitespace are cleaned; a real store name in the title is kept, so product descriptions such as 早餐套餐 or category labels are not mistaken for merchants
+  - **Correction against the ledger**: formal imported bills / payment pages / notifications / manual records in the ledger serve as authoritative merchant names; a screen reading that differs by one character (e.g. 瑞幸咖非 → 瑞幸咖啡, 示例大芋 → 示例大学) is corrected automatically. Old screen-catch-up records are not treated as authoritative, so one OCR typo never spreads to new records
+  - **Fixes existing records on the way**: when catch-up matches a record already in the ledger, an empty, generic-platform, 商户消费 / 一卡通 / 转账, category-label or mojibake merchant is replaced by the verified store name; a one-character OCR typo on an old screen-catch-up record is corrected against the authoritative merchant (even when this screen reading is longer or too garbled to match); an auto-guessed category (or 交通 mis-assigned to old campus-card records) is recalculated from the new merchant, while manual choices of other categories are left alone. Conversely, a good merchant on a formal bill is never overwritten by a wrong screen reading
+  - **Clearer result**: the finish message, action log and “last catch-up result” now show “checked N merchants, corrected M”
+  - **Verified**: 13 new unit tests in `V140CatchupMerchantTest`, 218 unit tests passing in total
 - **v1.39 fix garbled merchant names and wrong categories**:
   - **Import encoding**: no longer falls back to GB18030 for the whole file when strict UTF-8 fails — a half-downloaded file used to turn every Chinese merchant into mojibake such as `绀轰緥澶у`; the importer now scores UTF-8 / GB18030 / Big5 / UTF-16 (with or without BOM) by header keywords and valid characters, so a truncated file only loses its last character. Adds Tab / pipe separated CSV support and ignores phonetic `rPh` runs in xlsx shared strings. Every imported cell is repaired (UTF-8 decoded as GBK / Latin-1) and stripped of icon / control characters
   - **Merchant text cleanup**: OCR and accessibility text drop icon-font private-use characters (U+E000–U+F8FF), control / zero-width / replacement characters; merchant extraction prefers the real store name and skips noise such as 商户消费 / 扫二维码付款 / 一卡通 / 零钱 / 余额宝 / transaction types / month headers. Payment success pages, bill detail pages and payment notifications all use the same cleanup
@@ -332,13 +346,13 @@
 - Latest build: [Releases](../../releases/latest)
 - Update manifest: [`update.json`](update.json)
 - All releases manifest: [`releases.json`](releases.json)
-- v1.39 APK: [GitHub Release v1.39](https://github.com/zongwu666/light-ledger/releases/tag/v1.39) (older: [v1.38](https://github.com/zongwu666/light-ledger/releases/tag/v1.38) · [v1.37](https://github.com/zongwu666/light-ledger/releases/tag/v1.37) · [v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36) · [v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33))
+- v1.40 APK: [GitHub Release v1.40](https://github.com/zongwu666/light-ledger/releases/tag/v1.40) (older: [v1.39](https://github.com/zongwu666/light-ledger/releases/tag/v1.39) · [v1.38](https://github.com/zongwu666/light-ledger/releases/tag/v1.38) · [v1.37](https://github.com/zongwu666/light-ledger/releases/tag/v1.37) · [v1.36](https://github.com/zongwu666/light-ledger/releases/tag/v1.36) · [v1.35](https://github.com/zongwu666/light-ledger/releases/tag/v1.35) · [v1.34](https://github.com/zongwu666/light-ledger/releases/tag/v1.34) · [v1.33](https://github.com/zongwu666/light-ledger/releases/tag/v1.33))
 
 > The updater only contacts this repository's `update.json` and Release assets. It never sends account, device identifiers or ledger data, and verifies the downloaded APK's SHA-256 before invoking the system installer.
 
 ### Install (using Redmi K70E as an example)
 
-1. Copy `轻记-v1.39-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.39-调试版.apk` with USB debugging enabled.
+1. Copy `轻记-v1.40-调试版.apk` to the phone and open it in Files, or run `adb install -r 轻记-v1.40-调试版.apk` with USB debugging enabled.
 2. Upgrading over an older build with the same signature keeps all ledger data.
 3. For the one-tap accessibility toggle and automatic restore after updates, run once: `adb shell pm grant com.zhaoyao.lightledger android.permission.WRITE_SECURE_SETTINGS` (optional; without it the button still opens the system accessibility page).
 3. To change the display language: **Me → Appearance & language**, tap a language and it applies immediately; the choice persists across restarts.

@@ -255,6 +255,29 @@ object RecordDedupe {
     }
 
     /**
+     * v1.40：在已有流水里找出与 [candidate] 判重命中的那一条（补漏时用来顺便核对旧流水的商户名）。
+     * 只比较金额、收支相同的少量候选；优先时间最近、其次保留优先级更高的记录。找不到返回 null。
+     */
+    fun findImportMatch(candidate: TxRecord, existing: List<TxRecord>): TxRecord? {
+        var best: TxRecord? = null
+        var bestDiff = Long.MAX_VALUE
+        var bestScore = Int.MIN_VALUE
+        for (other in existing) {
+            if (other.amountCents != candidate.amountCents || other.type != candidate.type) continue
+            val diff = abs(candidate.timeMillis - other.timeMillis)
+            if (diff > 5 * 60_000L) continue
+            if (!isImportDuplicate(candidate, other)) continue
+            val sc = survivorScore(other)
+            if (diff < bestDiff || (diff == bestDiff && sc > bestScore)) {
+                best = other
+                bestDiff = diff
+                bestScore = sc
+            }
+        }
+        return best
+    }
+
+    /**
      * 清理已经写进数据库的历史重复时更保守：
      *  - 双方都是自动记账：时间差 ≤ 2 分钟且（15 秒内或商户匹配）；
      *  - 一方自动记账、一方正式账单：时间差 ≤ 2 分钟即视为同一笔（自动记的分钟时间 vs 账单秒级时间）；
