@@ -1,6 +1,30 @@
 {
   "releases": [
     {
+      "versionCode": 40,
+      "versionName": "1.39",
+      "date": "2026-12-28",
+      "title": "轻记 v1.39 — 修复账单商家文字乱码与分类错误",
+      "points": [
+        "乱码修复：账单导入不再「UTF-8 解码失败就整份按 GBK 读」，在 UTF-8 / GB18030 / Big5 / UTF-16（含无 BOM）之间按表头关键词与合法字符打分择优，截断或半截文件只影响最后一个字，不会再出现整份中文商户乱码；支持 Tab / 竖线分隔 CSV，xlsx 不再把拼音注音（rPh）拼进商户名，每个导入字段先还原常见乱码并去掉图标与控制字符",
+        "商家文字清洗：OCR 与无障碍读到的文字统一去掉图标字体私人区字符（U+E000–U+F8FF）、控制符、零宽字符与替换符；抽取商家名时跳过「商户消费 / 扫二维码付款 / 一卡通 / 零钱 / 余额宝 / 交易类型 / 月份标题」等噪声，优先选真正的店名；付款成功页、账单详情页与支付通知全部接入同一套清洗与乱码还原",
+        "分类修复：「一卡通」不再被误当交通关键词——含学校 / 校园 / 大学 / 学院 / 食堂 的一卡通、校园卡消费一律归「餐饮」，真正的市政一卡通 / 长安通 / 交通联合 / 公交卡仍归「交通」；新版支付宝账单的「交易分类」列（交通出行 / 文化休闲 / 充值缴费 / 转账红包等）作为分类兜底，没有店名关键词也不会全掉进「其他」",
+        "旧账自动修复：升级后首次启动自动运行一次性修复——还原已入库的乱码商户、清除图标等脏字符、按修复后的商户重算自动分类（不覆盖手动改过的分类），把被误分到「交通」的一卡通学校账单改回「餐饮」，同时清理模板备注和「商户→分类」记忆里的脏键",
+        "自动识别加固：扫描「下载 / 文档」时，刚写入不到 1.5 秒的文件先等待写完再导入，避免读到不完整文件导致商户乱码或解析失败",
+        "验证：新增 15 项专项单元测试，全量 205 项单元测试通过；模拟器从 v1.38 覆盖安装 v1.39，旧账中的乱码商户、被误分交通的一卡通学校账单自动还原并改回餐饮；再导入 GBK 编码 + Tab 分隔的支付宝账单，中文商户与分类全部正确"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.39/light-ledger-v1.39.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.39/light-ledger-v1.39.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.39/light-ledger-v1.39.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.39/light-ledger-v1.39.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.39/light-ledger-v1.39.apk"
+      ],
+      "apkSize": 36226337,
+      "sha256": "b2aa74a1a7b8a09e26a8bcb60ceef1fc4b2373bb070b3c183d83e992fafd731d",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.39"
+    },
+    {
       "versionCode": 39,
       "versionName": "1.38",
       "date": "2026-12-27",
