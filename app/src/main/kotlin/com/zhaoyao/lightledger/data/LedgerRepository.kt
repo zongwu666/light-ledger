@@ -12,6 +12,7 @@ import com.zhaoyao.lightledger.util.CatchupMerchantVerifier
 import com.zhaoyao.lightledger.util.CryptoBox
 import com.zhaoyao.lightledger.util.ExportTx
 import com.zhaoyao.lightledger.util.LedgerExporter
+import com.zhaoyao.lightledger.util.MonthlyReportAssets
 import com.zhaoyao.lightledger.util.MonthlyReportBuilder
 import com.zhaoyao.lightledger.util.MonthlyReportData
 import com.zhaoyao.lightledger.util.MonthlyReportHtml
@@ -947,7 +948,7 @@ class LedgerRepository(context: Context) {
             budgets = _budgets.value,
             generatedAt = generatedAt,
         )
-        val html = MonthlyReportHtml.render(data)
+        val html = MonthlyReportHtml.render(data, MonthlyReportAssets.load(appContext))
         MonthlyReportStore.saveHtml(appContext, yearMonth, html)
         return data
     }

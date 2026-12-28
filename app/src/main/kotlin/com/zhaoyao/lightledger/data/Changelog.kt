@@ -21,6 +21,19 @@ data class ChangelogEntry(
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionCode = 44,
+            versionName = "1.43",
+            date = "2026-12-28",
+            title = "奶蛙月报整改：全部换成原版透明奶蛙/奶家人立绘 + 原版捧腹大笑 GIF + 官网狂笑原声",
+            points = listOf(
+                "不再自己画奶蛙：删掉 v1.42 的手绘 SVG，主奶蛙和奶蛋、奶鼠、奶豆、奶狗、奶粉、奶鸡、豆奶、小奶蛙全部改用 milkyfrog.com 官网「奶氏家族」原版 512×512 透明底单人立绘（APK assets 内置，内联进离线 HTML，不联网加载）",
+                "点击真的有声音、有原版动作：点一下奶蛙立刻播放 naiwa.meme 的「奶蛙捧腹大笑」透明循环 GIF（25 帧，每次点击从头播放约两轮）和 milkyfrog.com 官网交互演示的 4.3 秒狂笑原声；连点 5 下保留奶豆彩蛋",
+                "旧月报自动升级：v1.42 已生成的旧 HTML（手绘 SVG、无声）在打开查看时会自动按 v1.43 原版素材重新生成，不会继续显示旧图；「看本月奶蛙月报」始终使用最新原版素材",
+                "离线与体积控制：全部素材（9 张透明 WEBP + 1 个 GIF + 1 段 MP3）打包在 APK 内并在生成时内联为 data URI，单份月报约 515KB，完全离线、不请求任何网络；仍禁用 WebView 文件/内容访问与网络加载",
+                "观看器允许本地页面播放原声（mediaPlaybackRequiresUserGesture=false），页面本身仍只包含本地可信 HTML；新增 V143MonthlyAssetsTest 专项单测（校验透明图格式、GIF 帧数/循环、MP3 有效性与内联次数）",
+            ),
+        ),
+        ChangelogEntry(
             versionCode = 43,
             versionName = "1.42",
             date = "2026-12-28",

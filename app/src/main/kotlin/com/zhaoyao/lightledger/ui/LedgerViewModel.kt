@@ -17,6 +17,7 @@ import com.zhaoyao.lightledger.util.BillImporter
 import com.zhaoyao.lightledger.util.BillScanner
 import com.zhaoyao.lightledger.util.BillVault
 import com.zhaoyao.lightledger.util.MergeSummary
+import com.zhaoyao.lightledger.util.MonthlyReportHtml
 import com.zhaoyao.lightledger.util.MonthlyReportStore
 import com.zhaoyao.lightledger.util.Notifier
 import com.zhaoyao.lightledger.util.QuickAddPrefill
@@ -79,7 +80,9 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val state = withContext(Dispatchers.IO) {
                 val app = getApplication<Application>()
-                val cached = if (forceGenerate) null else MonthlyReportStore.readHtml(app, yearMonth)
+                // v1.43：旧版 v1.42 的手绘 SVG / 无声月报直接视为过期，按当前原版素材重新生成
+                val cachedHtml = if (forceGenerate) null else MonthlyReportStore.readHtml(app, yearMonth)
+                val cached = cachedHtml?.takeIf { it.contains(MonthlyReportHtml.VERSION_MARKER) }
                 val html = cached ?: run {
                     runCatching {
                         repo.generateMonthlyReport(yearMonth, System.currentTimeMillis())
