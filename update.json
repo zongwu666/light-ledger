@@ -1,24 +1,22 @@
 {
-  "versionCode": 41,
-  "versionName": "1.40",
+  "versionCode": 42,
+  "versionName": "1.41",
   "date": "2026-12-28",
-  "title": "一键补漏只在打开开关后启动；补漏时顺便核对商户名",
+  "title": "彻底移除自动补漏；全账本一次性商户名体检",
   "points": [
-    "一键补漏不再自己启动：自动补漏开关默认关闭。打开轻记、通知监听恢复或收到支付通知都不会再自己跳去微信 / 支付宝补漏，只有亲手打开「我的 → 账单自动导入 → 自动补漏最近账单」后才会按 30 分钟节流自动补漏；关闭开关时，已排队的自动补漏会取消、正在跑的自动补漏会立即停止（手动点的一键补漏不受影响）",
-    "补漏时核对商户名：逐笔检查屏幕读数——标题是「商户消费 / 一卡通 / 转账 / 零钱 / 餐饮美食」等交易类型、支付方式或分类标签时，改从备注里挑真正的店名；清洗乱码、图标字体字符、零宽字符与首尾空白；标题本身是真实店名就保留，不会把「早餐套餐」这类商品说明或分类标签错当商户",
-    "按账本纠正错字：以账本里正式导入账单 / 支付页 / 通知 / 手动记录中的商户名为权威参照，屏幕读数只差一个字（如「瑞幸咖非」→「瑞幸咖啡」、「示例大芋」→「示例大学」）时自动纠正；旧屏幕补漏记录不作为权威，避免一次 OCR 错字扩散到新账单",
-    "顺手修正旧流水：补漏判重命中账本已有记录时，旧记录的商户名若是空白、平台泛称、「商户消费 / 一卡通 / 转账」、分类标签或乱码，会改成这次核对后的真实商户名；旧屏幕补漏记录里的一字 OCR 错字也会按权威商户纠正（即使这次屏幕读数更长、更乱认不出来）；旧分类若是自动猜的（或旧版一卡通误分的「交通」）会按新商户重算，手动改过的其他分类不动；反过来正式账单里的正确商户名也不会被屏幕错字覆盖",
-    "补漏结果更清楚：补漏完成提示、操作日志和「最近一次补漏结果」会显示「核对商户名 N 笔、修正 M 笔」",
-    "验证：新增 13 项 v1.40 专项单元测试，全量 218 项单元测试通过；模拟器从 v1.39 覆盖安装 v1.40，38 条流水与金额完好保留，设置页「自动补漏最近账单」默认关闭且可以正常开关"
+    "彻底移除打开 App 自动补漏：升级首启 / 无障碍重连时一次性把旧 catchup_auto_enabled 重置为 false，清空排队中的自动补漏与停止标记；requestCatchup(automatic=true) 直接拒绝，打开轻记、回前台、通知监听恢复、支付通知都不会启动补漏；设置页移除自动开关，只保留手动「🔎 一键补漏最近账单」和「⏹ 一键停止补漏」",
+    "商户名清洗增强：剥掉「商户全称：」「收款方：」「支付方式：」等字段标签，截掉串尾的支付方式 / 商品说明；结构化备注里有商户字段时优先它，不再被更长的商品说明抢走；「转账-转给张三」「收到李四转账」提取对方姓名；「支付方式：零钱」「备注：」等纯噪声不再当商户",
+    "全账本一次性商户名体检：升级首启自动扫描所有历史流水（只跑一次，失败下轮重试）——清洗带字段标签的旧商户；把被「商户消费 / 一卡通 / 转账 / 餐饮美食 / 微信支付」顶替的旧记录从备注救回真实商户；屏幕补漏来源的旧记录与权威商户一字之差时自动规范；只在分类看起来是自动猜的（或旧版一卡通误分的交通）时按新商户重算分类，不覆盖手动改过的分类",
+    "验证：新增 12 项 v1.41 专项单测，全量 230 项单元测试通过"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.41/light-ledger-v1.41.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.40/light-ledger-v1.40.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.41/light-ledger-v1.41.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.41/light-ledger-v1.41.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.41/light-ledger-v1.41.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.41/light-ledger-v1.41.apk"
   ],
-  "apkSize": 36736705,
-  "sha256": "8095f184441952b492a387b1934c14a816abc5603cccde1543179641fb4e9526",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.40"
+  "apkSize": 35926336,
+  "sha256": "6186cd7c366686f089306d56e8dae59804afc2496ffba212b488ffeea751b3be",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.41"
 }
