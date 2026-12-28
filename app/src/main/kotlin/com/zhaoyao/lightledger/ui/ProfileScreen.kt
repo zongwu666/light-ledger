@@ -92,6 +92,9 @@ import com.zhaoyao.lightledger.util.CompatFormat
 import com.zhaoyao.lightledger.util.LedgerExporter
 import com.zhaoyao.lightledger.util.BillAutoDiscovery
 import com.zhaoyao.lightledger.util.BillInboxWatcher
+import com.zhaoyao.lightledger.util.MonthlyReportManager
+import com.zhaoyao.lightledger.util.MonthlyReportSchedule
+import com.zhaoyao.lightledger.util.MonthlyReportStore
 import com.zhaoyao.lightledger.util.UsbStayAwake
 import com.zhaoyao.lightledger.util.centsToPlain
 import com.zhaoyao.lightledger.util.centsToYuan
@@ -223,6 +226,12 @@ fun ProfileScreen(
     var pendingCompatBytes by remember { mutableStateOf<ByteArray?>(null) }
     var pendingCompatName by remember { mutableStateOf("") }
 
+    // v1.42：奶蛙月度总结（默认关闭，用户可自行开启；每月最后一天 23:00 本地生成）
+    var monthlyReportOn by remember { mutableStateOf(MonthlyReportManager.isEnabled(context)) }
+    var monthlyNextLabel by remember { mutableStateOf(MonthlyReportSchedule.nextTriggerLabel(System.currentTimeMillis())) }
+    var savedReportMonths by remember { mutableStateOf(MonthlyReportStore.savedMonths(context)) }
+    var showReportHistory by remember { mutableStateOf(false) }
+
     // 付款后自动识别
     var payWatchEnabled by remember { mutableStateOf(prefs.getBoolean("pay_watch_enabled", true)) }
     var payWatchWechat by remember { mutableStateOf(prefs.getBoolean("pay_watch_wechat", true)) }
@@ -266,6 +275,9 @@ fun ProfileScreen(
                 notificationOk = NotificationManagerCompat.from(context).areNotificationsEnabled()
                 installPermOk = runCatching { context.packageManager.canRequestPackageInstalls() }.getOrDefault(false)
                 usbStayAwake = UsbStayAwake.isEnabled(context)
+                monthlyReportOn = MonthlyReportManager.isEnabled(context)
+                monthlyNextLabel = MonthlyReportSchedule.nextTriggerLabel(System.currentTimeMillis())
+                savedReportMonths = MonthlyReportStore.savedMonths(context)
                 // 用户可能刚从系统设置开启「所有文件访问」或去文件管理下载完账单回来，立刻重挂监听 + 扫一次
                 runCatching { BillInboxWatcher.refresh(context) }
             }
@@ -879,6 +891,73 @@ fun ProfileScreen(
                 onClick = { showCompatDialog = true },
                 modifier = Modifier.fillMaxWidth(),
             ) { Text(tr("导出给其他记账软件")) }
+        }
+
+        // 2.5 奶蛙月度总结（v1.42，可选开启，纯本地生成）
+        SectionCard {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(tr("🐸 奶蛙月度总结"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        tr("可选开启 · 每月月底 23:00 自动在本地生成"),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Switch(
+                    checked = monthlyReportOn,
+                    onCheckedChange = { checked ->
+                        monthlyReportOn = checked
+                        MonthlyReportManager.setEnabled(context, checked)
+                        monthlyNextLabel = MonthlyReportSchedule.nextTriggerLabel(System.currentTimeMillis())
+                        savedReportMonths = MonthlyReportStore.savedMonths(context)
+                        resultMsg = if (checked) {
+                            tr("已开启奶蛙月度总结：下次自动生成时间 %s（只保存在本机，不联网）").replace("%s", monthlyNextLabel)
+                        } else {
+                            tr("已关闭奶蛙月度总结；已生成的本地月报仍保留。")
+                        }
+                    },
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                tr("开启后，每月最后一天 23:00 自动生成本月的奶蛙主题报告并保存在手机本地；不开启就不会自动生成。报告里点一下奶蛙就会捧腹大笑，还有奶蛋、奶鼠、奶豆、奶狗、奶粉、奶鸡、豆奶、小奶蛙一起出镜。"),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            if (monthlyReportOn) {
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    tr("⏰ 下次自动生成：%s").replace("%s", monthlyNextLabel),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { vm.viewMonthlyReport(monthKey, forceGenerate = true) },
+                    modifier = Modifier.weight(1f),
+                ) { Text(tr("👀 看本月奶蛙月报")) }
+                OutlinedButton(
+                    onClick = {
+                        savedReportMonths = MonthlyReportStore.savedMonths(context)
+                        if (savedReportMonths.isEmpty()) {
+                            resultMsg = tr("还没有已保存的月报：开启后每月月底 23:00 自动生成，也可以先点左边看本月实时预览。")
+                        } else {
+                            showReportHistory = true
+                        }
+                    },
+                    modifier = Modifier.weight(1f),
+                ) { Text(tr("📂 往期月报")) }
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                tr("报告是纯本地 HTML：点一下奶蛙会捧腹大笑，连点 5 下还有奶家人彩蛋；不联网、不上传任何账本数据。"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
 
         // 3. 账单自动导入（主功能保持显眼，但把长说明收进「导入设置与安全规则」）
@@ -1918,6 +1997,33 @@ fun ProfileScreen(
                 }) { Text(tr("打开轻记应用信息")) }
             },
             dismissButton = { TextButton(onClick = { showStabilityGuide = false }) { Text(tr("知道了")) } },
+        )
+    }
+
+    // ------------------------------------------------------------ v1.42：往期奶蛙月报列表
+    if (showReportHistory) {
+        AlertDialog(
+            onDismissRequest = { showReportHistory = false },
+            title = { Text(tr("往期奶蛙月报")) },
+            text = {
+                Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    if (savedReportMonths.isEmpty()) {
+                        Text(tr("还没有已保存的月报。"), style = MaterialTheme.typography.bodySmall)
+                    }
+                    savedReportMonths.forEach { ym ->
+                        val parts = ym.split("-")
+                        val title = if (parts.size == 2) "${parts[0]}年${parts[1].toIntOrNull() ?: parts[1]}月" else ym
+                        TextButton(
+                            onClick = {
+                                showReportHistory = false
+                                vm.viewMonthlyReport(ym, forceGenerate = false)
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) { Text("🐸 $title · 本地月报") }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showReportHistory = false }) { Text(tr("关闭")) } },
         )
     }
 

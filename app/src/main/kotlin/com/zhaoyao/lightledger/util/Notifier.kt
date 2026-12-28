@@ -38,6 +38,8 @@ object Notifier {
     const val CHANNEL_ID = "budget_alerts"
     const val BILL_CHANNEL_ID = "bill_import"
     const val PAY_CHANNEL_ID = "pay_confirm"
+    const val MONTHLY_CHANNEL_ID = "monthly_report"
+    const val MONTHLY_NOTIFICATION_ID = 7501
     const val BILL_IMPORT_NOTIFICATION_ID = 7401
     const val PROMPT_NOTIFICATION_ID = 7101
     const val ACTION_DISMISS_PROMPT = "com.zhaoyao.lightledger.action.DISMISS_PAY_PROMPT"
@@ -63,6 +65,13 @@ object Notifier {
                     description = "检测到付款成功后自动写入账本，并可在通知上直接撤销"
                     enableVibration(true)
                     // 锁屏只显示脱敏后的通用文案，不显示金额和商户
+                    lockscreenVisibility = Notification.VISIBILITY_PRIVATE
+                }
+            )
+            mgr.createNotificationChannel(
+                NotificationChannel(MONTHLY_CHANNEL_ID, "奶蛙月度总结", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                    description = "每月最后一天 23:00 自动生成本地奶蛙月度报告后提醒"
+                    // 锁屏不显示金额与商户，只提示月报已生成
                     lockscreenVisibility = Notification.VISIBILITY_PRIVATE
                 }
             )
@@ -273,6 +282,46 @@ object Notifier {
     }
 
     /** 收起「记一笔？」提醒通知（悬浮卡上点了不记 / 记一笔，或打开 App 处理完后调用） */
+    /** v1.42：奶蛙月度总结生成后的提醒；锁屏脱敏，不显示任何金额或商户，点击打开报告 */
+    fun notifyMonthlyReportReady(context: Context, yearMonth: String, data: com.zhaoyao.lightledger.util.MonthlyReportData? = null) {
+        if (!canPost(context)) return
+        ensureChannel(context)
+        val monthNum = yearMonth.substringAfter('-').toIntOrNull() ?: 0
+        val pi = PendingIntent.getActivity(
+            context, 7501,
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                putExtra(MainActivity.EXTRA_OPEN_MONTHLY_REPORT, yearMonth)
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val publicVersion = NotificationCompat.Builder(context, MONTHLY_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("轻记")
+            .setContentText("奶蛙月度总结出炉啦，解锁后查看")
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .build()
+        val title = if (monthNum > 0) "奶蛙月度总结 · ${monthNum}月" else "奶蛙月度总结"
+        val n = NotificationCompat.Builder(context, MONTHLY_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText("点开看看本月奶蛙笑成啥样！")
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .bigText("奶蛙月度总结已经生成在本地。点开看看本月奶蛙笑成啥样，还有奶蛋、奶鼠、奶豆、奶狗、奶粉、奶鸡、豆奶和小奶蛙一起出镜。")
+            )
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
+            .setAutoCancel(true)
+            .setContentIntent(pi)
+            .setTimeoutAfter(24 * 60 * 60 * 1000L)
+            .build()
+        try {
+            NotificationManagerCompat.from(context).notify(MONTHLY_NOTIFICATION_ID, n)
+        } catch (_: SecurityException) {
+        }
+    }
+
     fun cancelPayPrompt(context: Context) {
         try {
             NotificationManagerCompat.from(context).cancel(PROMPT_NOTIFICATION_ID)

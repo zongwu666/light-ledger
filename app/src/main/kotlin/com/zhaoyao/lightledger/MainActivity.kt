@@ -222,6 +222,14 @@ class MainActivity : ComponentActivity() {
             return
         }
 
+        // v1.42：奶蛙月度总结通知点进来 → 打开对应月份的本地月报
+        val reportMonth = intent.getStringExtra(EXTRA_OPEN_MONTHLY_REPORT)
+        if (!reportMonth.isNullOrBlank()) {
+            intent.removeExtra(EXTRA_OPEN_MONTHLY_REPORT)
+            vm.viewMonthlyReport(reportMonth, forceGenerate = false)
+            return
+        }
+
         // 桌面小组件点击：直接打开「记一笔」面板
         if (intent.getBooleanExtra(EXTRA_OPEN_ADD, false)) {
             intent.removeExtra(EXTRA_OPEN_ADD)
@@ -325,5 +333,6 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_EXT_ID = "quick_ext_id"
         const val EXTRA_TYPE = "quick_type"
         const val EXTRA_CATCHUP_MESSAGE = "catchup_message"
+        const val EXTRA_OPEN_MONTHLY_REPORT = "open_monthly_report"
     }
 }

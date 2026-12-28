@@ -17,6 +17,7 @@ import com.zhaoyao.lightledger.util.BillImporter
 import com.zhaoyao.lightledger.util.BillScanner
 import com.zhaoyao.lightledger.util.BillVault
 import com.zhaoyao.lightledger.util.MergeSummary
+import com.zhaoyao.lightledger.util.MonthlyReportStore
 import com.zhaoyao.lightledger.util.Notifier
 import com.zhaoyao.lightledger.util.QuickAddPrefill
 import com.zhaoyao.lightledger.util.centsToYuan
@@ -62,6 +63,37 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
 
     fun consumeOpenAdd() {
         _openAddRequest.value = 0L
+    }
+
+    /** v1.42：奶蛙月度总结查看器（HTML 由本地账本生成/读取，纯离线 WebView 展示） */
+    data class MonthlyReportUiState(val yearMonth: String, val html: String)
+
+    private val _monthlyReport = MutableStateFlow<MonthlyReportUiState?>(null)
+    val monthlyReport: StateFlow<MonthlyReportUiState?> = _monthlyReport
+
+    /**
+     * 打开某个月的奶蛙月报：forceGenerate=true 时重新按当前账本生成（本月实时预览）；
+     * 否则优先读取本地已保存的月报（通知点进来 / 往期列表），没有才现生成一份。
+     */
+    fun viewMonthlyReport(yearMonth: String, forceGenerate: Boolean = false) {
+        viewModelScope.launch {
+            val state = withContext(Dispatchers.IO) {
+                val app = getApplication<Application>()
+                val cached = if (forceGenerate) null else MonthlyReportStore.readHtml(app, yearMonth)
+                val html = cached ?: run {
+                    runCatching {
+                        repo.generateMonthlyReport(yearMonth, System.currentTimeMillis())
+                        MonthlyReportStore.readHtml(app, yearMonth)
+                    }.getOrNull()
+                } ?: ""
+                MonthlyReportUiState(yearMonth, html)
+            }
+            if (state.html.isNotBlank()) _monthlyReport.value = state
+        }
+    }
+
+    fun closeMonthlyReport() {
+        _monthlyReport.value = null
     }
 
     fun addRecord(record: TxRecord, onAdded: (Long) -> Unit = {}) {
