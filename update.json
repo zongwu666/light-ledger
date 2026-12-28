@@ -1,22 +1,24 @@
 {
-  "versionCode": 42,
-  "versionName": "1.41",
+  "versionCode": 43,
+  "versionName": "1.42",
   "date": "2026-12-28",
-  "title": "彻底移除自动补漏；全账本一次性商户名体检",
+  "title": "可选奶蛙月度总结：月末 23:00 本地生成，点一下奶蛙就笑",
   "points": [
-    "彻底移除打开 App 自动补漏：升级首启 / 无障碍重连时一次性把旧 catchup_auto_enabled 重置为 false，清空排队中的自动补漏与停止标记；requestCatchup(automatic=true) 直接拒绝，打开轻记、回前台、通知监听恢复、支付通知都不会启动补漏；设置页移除自动开关，只保留手动「🔎 一键补漏最近账单」和「⏹ 一键停止补漏」",
-    "商户名清洗增强：剥掉「商户全称：」「收款方：」「支付方式：」等字段标签，截掉串尾的支付方式 / 商品说明；结构化备注里有商户字段时优先它，不再被更长的商品说明抢走；「转账-转给张三」「收到李四转账」提取对方姓名；「支付方式：零钱」「备注：」等纯噪声不再当商户",
-    "全账本一次性商户名体检：升级首启自动扫描所有历史流水（只跑一次，失败下轮重试）——清洗带字段标签的旧商户；把被「商户消费 / 一卡通 / 转账 / 餐饮美食 / 微信支付」顶替的旧记录从备注救回真实商户；屏幕补漏来源的旧记录与权威商户一字之差时自动规范；只在分类看起来是自动猜的（或旧版一卡通误分的交通）时按新商户重算分类，不覆盖手动改过的分类",
-    "验证：新增 12 项 v1.41 专项单测，全量 230 项单元测试通过"
+    "新增可选的奶蛙月度总结（默认关闭）：在「我的 → 🐸 奶蛙月度总结」自己打开开关后，每月最后一天 23:00 自动生成当月奶蛙主题报告并保存在手机本地 filesDir/monthly_reports/；不开启绝不会自动生成，纯本地离线，不上传任何账本数据",
+    "报告内容：总支出 / 总收入 / 结余 / 记账天数、本月名场面（最大头分类、常去商户、最贵一颗奶蛋）、奶家人月度图鉴（奶蛋、奶鼠、奶豆、奶狗、奶粉、奶鸡、豆奶、小奶蛙各对应真实账单数据 + 搞怪文案）、奶蛙学评级与奶蛙抱抱你；空账本也能生成「奶蛙躺平月」",
+    "可点击的奶蛙动画：报告是纯离线单文件 HTML（内联 CSS/JS/SVG，无外链）。点一下奶蛙会小跳「嘿嘿」，连点两下捧腹大笑并随机冒出「哈哈哈哈哈 / 安迪 / 奶鼠奶鼠 / 已老实」等台词，连点 5 下触发「一奶同心！奶家人集合！」奶豆彩蛋；待机时呼吸、眨眼、眼珠跟随手指",
+    "本地查看 / 导出 / 分享：我的页「👀 看本月奶蛙月报」实时预览本月，「📂 往期月报」查看已保存月份；全屏查看器可导出到「下载/轻记月报/」或调用系统分享；查看器禁用 WebView 文件访问、内容访问与网络加载",
+    "错过也能补：月底 23:00 手机没电 / 关机 / 被系统清理时，下次打开轻记或开机后只补最近一个已到期月份；本月才开启不会追溯开启前的月份；定时使用 setAndAllowWhileIdle（不申请精确闹钟权限），关闭开关会立即取消闹钟",
+    "多语言与验证：新增 v1.42 文案的英 / 韩 / 日 / 俄 / 法翻译；新增 8 项 v1.42 专项单测，全量 238 项单元测试通过"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.41/light-ledger-v1.41.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.42/light-ledger-v1.42.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.41/light-ledger-v1.41.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.41/light-ledger-v1.41.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.41/light-ledger-v1.41.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.41/light-ledger-v1.41.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.42/light-ledger-v1.42.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.42/light-ledger-v1.42.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.42/light-ledger-v1.42.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.42/light-ledger-v1.42.apk"
   ],
-  "apkSize": 35926336,
-  "sha256": "6186cd7c366686f089306d56e8dae59804afc2496ffba212b488ffeea751b3be",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.41"
+  "apkSize": 36008476,
+  "sha256": "7dc42378a36c44a26a3b9a9f4166b2bc374564f91239e13777f409c045e1ff55",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.42"
 }
