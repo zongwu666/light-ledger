@@ -1,6 +1,29 @@
 {
   "releases": [
     {
+      "versionCode": 44,
+      "versionName": "1.43",
+      "date": "2026-12-28",
+      "title": "轻记 v1.43 — 奶蛙月报原版立绘 + 捧腹大笑 GIF + 狂笑原声",
+      "points": [
+        "原版奶蛙，不再手绘：删掉 v1.42 的手绘 SVG。主奶蛙与奶蛋、奶鼠、奶豆、奶狗、奶粉、奶鸡、豆奶、小奶蛙，全部换成 milkyfrog.com 官网「奶氏家族」的原版 512×512 透明底单人立绘（打包在 APK assets 内，内联进离线 HTML，不联网加载）",
+        "点一下就有原版捧腹大笑 + 原声：点击奶蛙立即播放 naiwa.meme 的「奶蛙捧腹大笑」透明循环 GIF（180×180、25 帧，每次点击从头播放约两轮）和 milkyfrog.com 官网交互演示的 4.3 秒狂笑原声；连点 5 下保留「一奶同心！奶家人集合！」奶豆彩蛋",
+        "旧月报自动升级：v1.42 生成的手绘 SVG / 无声旧月报，打开查看时会自动按 v1.43 原版素材重新生成，不再显示旧图",
+        "离线自包含：9 张透明 WEBP + 1 个 GIF + 1 段 MP3 内联为 data URI，单份月报约 515KB，不请求任何网络；查看器仍禁用 WebView 文件/内容访问与网络加载，并允许本地页面播放原声",
+        "验证：新增 V143MonthlyAssetsTest（透明 WEBP 格式、GIF 帧数/循环/透明角、MP3 有效性与内联次数），全量 241 项单元测试通过；单文件样例用 Edge 无头模式实测点击后 GIF 显示、音频 readyState=4 / duration=4.322s / paused=false"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.43/light-ledger-v1.43.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.43/light-ledger-v1.43.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.43/light-ledger-v1.43.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.43/light-ledger-v1.43.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.43/light-ledger-v1.43.apk"
+      ],
+      "apkSize": 36380052,
+      "sha256": "e53dab9f87ccd9681932865c24bcbd3c6f69ed83529a453a3edb5d0ec306d4ff",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.43"
+    },
+    {
       "versionCode": 43,
       "versionName": "1.42",
       "date": "2026-12-28",
