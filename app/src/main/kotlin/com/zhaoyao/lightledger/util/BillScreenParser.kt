@@ -76,7 +76,7 @@ object BillScreenParser {
 
         for (raw in rows) {
             // v1.39：清掉图标字体 / 控制字符 / 零宽字符，否则无障碍节点里的 \uE600 会变成「乱码商户」
-            val texts = raw.map { TextSanitizer.sanitize(it) }
+            val texts = raw.map { TextSanitizer.cleanField(it) }
                 .filter { it.isNotEmpty() }
                 .filter { it.any { ch -> ch.isLetterOrDigit() || ch == '¥' || ch == '￥' } }
             if (texts.size < 2) continue

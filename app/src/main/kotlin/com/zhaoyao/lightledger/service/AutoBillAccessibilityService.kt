@@ -135,6 +135,8 @@ class AutoBillAccessibilityService : AccessibilityService() {
     @Volatile
     private var catchupInFlight = false
     @Volatile
+    private var catchupAutomatic = false
+    @Volatile
     private var lastContainerOcrAt = 0L
     @Volatile
     private var payRecordInFlight = false
@@ -237,9 +239,24 @@ class AutoBillAccessibilityService : AccessibilityService() {
         } else {
             pendingScanAt = 0L
             val queuedCatchup = pendingCatchupSources
+            val queuedAuto = pendingCatchupAuto
             if (queuedCatchup.isNotEmpty() && !running) {
                 pendingCatchupSources = emptyList()
-                startCatchup(queuedCatchup, automatic = pendingCatchupAuto)
+                pendingCatchupAuto = false
+                // v1.40：排队期间用户关了自动补漏开关，就不能在服务连上后偷偷启动
+                if (queuedAuto && !prefs.getBoolean("catchup_auto_enabled", false)) {
+                    if (_state.value.running && _state.value.operation == "catchup") {
+                        _state.value = AutoScanState(
+                            running = false,
+                            stage = "",
+                            message = "自动补漏已关闭（不影响手动一键补漏）",
+                            finishedAt = System.currentTimeMillis(),
+                            operation = "catchup",
+                        )
+                    }
+                } else {
+                    startCatchup(queuedCatchup, automatic = queuedAuto)
+                }
             }
         }
     }
@@ -359,6 +376,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         catchupJob?.cancel()
         catchupJob = null
         catchupInFlight = false
+        catchupAutomatic = false
         // v1.22：无障碍服务被系统解绑/关闭时，必须把常驻监听从「流程暂停」状态恢复，否则自动检测会一直停着
         runCatching { BillInboxWatcher.setScanFlowActive(false) }
         pendingParse?.let { parseHandler.removeCallbacks(it) }
@@ -592,12 +610,14 @@ class AutoBillAccessibilityService : AccessibilityService() {
             }
             if (wanted.isEmpty()) return false
             if (automatic) {
-                if (!prefs.getBoolean("catchup_auto_enabled", true)) return false
+                // v1.40：只有用户主动打开过「自动补漏最近账单」开关才允许自动触发（默认关闭）
+                val autoEnabled = prefs.getBoolean("catchup_auto_enabled", false)
+                if (!autoEnabled) return false
                 val now = System.currentTimeMillis()
                 val last = prefs.getLong("catchup_last_at", 0L)
                 val hint = prefs.getLong(PayNotificationListener.KEY_CATCHUP_HINT_AT, 0L)
                 val manualStopAt = prefs.getLong("catchup_manual_stop_at", 0L)
-                if (!CatchupPolicy.shouldAutoRun(now, last, hint, manualStopAt = manualStopAt)) return false
+                if (!CatchupPolicy.shouldAutoRun(now, last, hint, manualStopAt = manualStopAt, autoEnabled = autoEnabled)) return false
             } else {
                 // 用户主动点「一键补漏」：清除之前的手动停止标记，立即开始
                 prefs.edit().remove("catchup_manual_stop_at").apply()
@@ -624,6 +644,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 delay(12_000L)
                 if (pendingCatchupSources.isNotEmpty() && instance == null) {
                     pendingCatchupSources = emptyList()
+                    pendingCatchupAuto = false
                     _state.value = AutoScanState(
                         running = false,
                         message = "补漏没有开始：无障碍开关是开的，但系统一直没把服务连上。请到系统设置 → 无障碍 → 轻记，把开关关掉再重新打开。",
@@ -688,6 +709,28 @@ class AutoBillAccessibilityService : AccessibilityService() {
                     message = reason,
                     finishedAt = System.currentTimeMillis(),
                 )
+            }
+        }
+
+        /** v1.40：关闭「自动补漏最近账单」开关时，取消排队的自动补漏，并停止正在进行的自动补漏（手动补漏不受影响） */
+        fun onCatchupAutoSettingChanged(enabled: Boolean) {
+            if (enabled) return
+            if (pendingCatchupAuto && pendingCatchupSources.isNotEmpty()) {
+                pendingCatchupSources = emptyList()
+                pendingCatchupAuto = false
+                if (instance == null && _state.value.running && _state.value.operation == "catchup") {
+                    _state.value = AutoScanState(
+                        running = false,
+                        stage = "",
+                        message = "自动补漏已关闭（不影响手动一键补漏）",
+                        finishedAt = System.currentTimeMillis(),
+                        operation = "catchup",
+                    )
+                }
+            }
+            val svc = instance ?: return
+            if (svc.catchupInFlight && svc.catchupAutomatic) {
+                svc.stopScan("自动补漏开关已关闭，已停止本次自动补漏")
             }
         }
 
@@ -1633,6 +1676,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         scanJob?.cancel()
         catchupJob?.cancel()
         catchupInFlight = false
+        catchupAutomatic = false
         running = false
         activeNavPkg = ""
         if (wasCatchup) {
@@ -1741,6 +1785,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         if (running || catchupInFlight) return
         running = true
         catchupInFlight = true
+        catchupAutomatic = automatic
         stopRequested = false
         autoCancelled = false
         cancelPendingWechatOcr()
@@ -1759,6 +1804,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 summary = "补漏中断：${e.javaClass.simpleName}: ${e.message ?: ""}（没有做任何多余点击）"
             }
             catchupInFlight = false
+            catchupAutomatic = false
             running = false
             activeNavPkg = ""
             _state.value = AutoScanState(
@@ -1802,6 +1848,8 @@ class AutoBillAccessibilityService : AccessibilityService() {
         var totalInserted = 0
         var totalParsed = 0
         var totalDuplicate = 0
+        var totalMerchantChecked = 0
+        var totalMerchantCorrected = 0
         for (source in sources) {
             if (stopRequested) break
             val target = if (source == "wechat") WECHAT_TARGET else ALIPAY_TARGET
@@ -1888,33 +1936,43 @@ class AutoBillAccessibilityService : AccessibilityService() {
             }
             val applied = withContext(Dispatchers.IO) {
                 repo.awaitReady()
+                val categories = repo.categories.value
                 val plan = CatchupPlanner.plan(
                     parsed = parsedAll,
                     existing = repo.records.value,
                     sourceKey = source,
                     now = System.currentTimeMillis(),
                     categoryIdFor = { m, n, t -> repo.categoryForAuto(m, n, t)?.id ?: -1L },
+                    categoryNameOf = { id -> categories.firstOrNull { it.id == id }?.name },
                 )
+                // v1.40：先应用「核对商户名」对已有流水的修正，再写入新补记的流水
+                val fixedCount = if (plan.merchantFixes.isNotEmpty()) repo.applyMerchantFixes(plan.merchantFixes) else 0
                 val added = if (plan.newRecords.isNotEmpty()) repo.addRecordsBulk(plan.newRecords) else (0 to 0)
-                Triple(plan, added.first, added.second)
+                Triple(plan, added.first, added.second) to fixedCount
             }
-            val plan = applied.first
-            val inserted = applied.second
-            val moreSkipped = applied.third
+            val plan = applied.first.first
+            val inserted = applied.first.second
+            val moreSkipped = applied.first.third
+            val fixedExisting = applied.second
             totalParsed += plan.parsedCount
             totalDuplicate += plan.duplicateCount + moreSkipped
             totalInserted += inserted
-            addAction("$label 补漏结果：补记 $inserted 笔，跳过已有 ${plan.duplicateCount + moreSkipped} 笔")
-            parts.add("$label：补记 $inserted 笔，跳过已有 ${plan.duplicateCount + moreSkipped} 笔")
+            totalMerchantChecked += plan.merchantChecked
+            // 旧流水实际修正数 + 新补记里被修正的商户数（merchantCorrected 含旧流水计划修正数，用实际更新数校正）
+            totalMerchantCorrected += (plan.merchantCorrected - plan.merchantFixes.size + fixedExisting).coerceAtLeast(0)
+            addAction("$label 补漏结果：补记 $inserted 笔，跳过已有 ${plan.duplicateCount + moreSkipped} 笔；核对商户名 ${plan.merchantChecked} 笔，修正 ${plan.merchantCorrected - plan.merchantFixes.size + fixedExisting} 笔")
+            parts.add("$label：补记 $inserted 笔，跳过已有 ${plan.duplicateCount + moreSkipped} 笔，核对商户名 ${plan.merchantChecked} 笔、修正 ${plan.merchantCorrected - plan.merchantFixes.size + fixedExisting} 笔")
         }
         activeNavPkg = ""
         if (stopRequested) {
-            return "已手动停止补漏（本次已补记 $totalInserted 笔）"
+            val extra = if (totalMerchantChecked > 0) "，核对商户名 $totalMerchantChecked 笔、修正 $totalMerchantCorrected 笔" else ""
+            return "已手动停止补漏（本次已补记 $totalInserted 笔$extra）"
         }
+        val merchantTail = if (totalMerchantChecked > 0) "，核对商户名 $totalMerchantChecked 笔、修正 $totalMerchantCorrected 笔" else ""
         val head = if (totalInserted > 0) {
-            "无障碍补漏完成：共补记 $totalInserted 笔，跳过已有 $totalDuplicate 笔。"
+            "无障碍补漏完成：共补记 $totalInserted 笔，跳过已有 $totalDuplicate 笔$merchantTail。"
         } else {
-            "无障碍补漏完成：本次没有新增（跳过已有 $totalDuplicate 笔，识别候选 $totalParsed 笔）。"
+            "无障碍补漏完成：本次没有新增（跳过已有 $totalDuplicate 笔，识别候选 $totalParsed 笔）$merchantTail。"
         }
         return if (parts.isEmpty()) head else head + parts.joinToString("；", prefix = "（", postfix = "）")
     }

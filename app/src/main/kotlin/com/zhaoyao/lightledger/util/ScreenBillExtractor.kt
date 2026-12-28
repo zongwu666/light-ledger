@@ -186,7 +186,7 @@ object ScreenBillExtractor {
         bottomGuardFrac: Float = 0.91f,
     ): ScreenTextNode? {
         // v1.39：清掉图标字体私用区字符（PUA）、控制符和零宽字符，否则商户名/备注会带「乱码方块」
-        val t = TextSanitizer.sanitize(n.text)
+        val t = TextSanitizer.cleanField(n.text)
             .replace('\u3000', ' ')
             .replace(Regex("\\s+"), " ")
             .trim()

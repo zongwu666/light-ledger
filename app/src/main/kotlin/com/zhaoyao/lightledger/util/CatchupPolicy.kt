@@ -17,7 +17,10 @@ object CatchupPolicy {
         hintAt: Long,
         intervalMs: Long = AUTO_INTERVAL_MS,
         manualStopAt: Long = 0L,
+        autoEnabled: Boolean = true,
     ): Boolean {
+        // v1.40：自动补漏开关默认关闭；只有用户主动打开开关后才允许任何自动触发（手动点「一键补漏」不受此限制）
+        if (!autoEnabled) return false
         // v1.37：用户手动点过「一键停止补漏」后，30 分钟内不再自动重启补漏（手动再点补漏不受限制）
         if (manualStopAt > 0L) {
             if (now < manualStopAt) return true
