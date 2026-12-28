@@ -21,6 +21,17 @@ class V142MonthlyReportTest {
 
     private val zone = ZoneId.of("Asia/Shanghai")
 
+    /** v1.43：月报素材改为 APK assets 内的原版透明图/GIF/原声，测试从同一份源文件读取并内联校验 */
+    private fun reportAssets(): Map<String, ByteArray> {
+        val dir = File("src/main/assets/monthly_report")
+        assertTrue("月报素材目录不存在：${dir.absolutePath}", dir.isDirectory)
+        val files = dir.listFiles().orEmpty().filter { it.isFile }.associate { it.name to it.readBytes() }
+        for (name in MonthlyReportAssets.REQUIRED) {
+            assertTrue("缺少月报素材 $name", files[name]?.isNotEmpty() == true)
+        }
+        return files
+    }
+
     private fun at(y: Int, m: Int, d: Int, h: Int = 12, min: Int = 0): Long =
         LocalDateTime.of(y, m, d, h, min).atZone(zone).toInstant().toEpochMilli()
 
@@ -110,7 +121,7 @@ class V142MonthlyReportTest {
         assertEquals(0, d.topCategorySharePercent)
         assertEquals(31, d.noSpendDays)
         assertNull(d.expenseDeltaPercent)
-        val html = MonthlyReportHtml.render(d)
+        val html = MonthlyReportHtml.render(d, reportAssets())
         assertTrue(html.contains("id=\"frog\""))
         assertTrue(html.contains("奶蛙躺平月"))
         assertTrue(html.contains("奶蛋"))
@@ -129,11 +140,15 @@ class V142MonthlyReportTest {
             "2026-12", sampleRecords(), cats, mapOf("2026-12" to 100000L),
             generatedAt = at(2026, 12, 31, 23, 0), zone = zone,
         )
-        val html = MonthlyReportHtml.render(d)
+        val html = MonthlyReportHtml.render(d, reportAssets())
         assertTrue(html.contains("<!DOCTYPE html>"))
         assertTrue(html.contains("id=\"frog\""))
         assertTrue(html.contains("addEventListener('click', tap)"))
-        assertTrue(html.contains("stage-mega"))
+        assertTrue(html.contains("playOriginalGif"))
+        assertTrue(html.contains("playOriginalSound"))
+        assertTrue(html.contains("data:image/gif;base64,"))
+        assertTrue(html.contains("data:audio/mpeg;base64,"))
+        assertFalse("v1.43 不应再出现手绘 SVG", html.contains("<svg"))
         assertTrue(html.contains("奶蛙月度营业报告"))
         assertTrue(html.contains("奶蛙学评级"))
         assertTrue(html.contains("招财金蛙"))
@@ -168,7 +183,7 @@ class V142MonthlyReportTest {
             )
         )
         val d = MonthlyReportBuilder.build("2026-12", evil, cats, emptyMap(), generatedAt = at(2026, 12, 31, 23), zone = zone)
-        val html = MonthlyReportHtml.render(d)
+        val html = MonthlyReportHtml.render(d, reportAssets())
         assertFalse(html.contains("<script>alert(1)</script>"))
         assertTrue(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"))
         assertEquals("D", d.grade)
