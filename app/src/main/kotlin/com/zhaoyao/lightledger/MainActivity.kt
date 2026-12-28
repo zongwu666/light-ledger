@@ -113,6 +113,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // v1.41：升级后一次性重置旧版残留的「自动补漏」开关，打开 App 绝不自动补漏
+        runCatching { AutoBillAccessibilityService.migrateCatchupAutoOff(this) }
         enableEdgeToEdge()
         // v1.19：截图始终允许；secure_screen 设置现在只控制防悬浮窗遮挡等隐私加固
         applyWindowSecurity(getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean("secure_screen", true))
