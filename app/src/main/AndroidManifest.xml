@@ -178,6 +178,25 @@
             </intent-filter>
         </receiver>
 
+        <!-- v1.42：每月最后一天 23:00 的奶蛙月度总结本地闹钟（只读本地账本、只写本地文件） -->
+        <receiver
+            android:name=".service.MonthlyReportReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.zhaoyao.lightledger.action.GENERATE_MONTHLY_REPORT" />
+            </intent-filter>
+        </receiver>
+        <receiver
+            android:name=".service.MonthlyReportBootReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
         <!-- 内置演练页：模拟支付宝「支付成功」页，验证付款后自动识别 + 悬浮确认卡（不会产生任何真实扣款） -->
         <activity
             android:name=".MockPayActivity"

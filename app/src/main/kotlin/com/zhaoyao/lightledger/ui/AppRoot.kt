@@ -82,6 +82,7 @@ import com.zhaoyao.lightledger.data.TxRecord
 import com.zhaoyao.lightledger.data.UpdateClient
 import com.zhaoyao.lightledger.service.AutoBillAccessibilityService
 import com.zhaoyao.lightledger.util.A11ySetup
+import com.zhaoyao.lightledger.util.MonthlyReportManager
 import com.zhaoyao.lightledger.util.centsToYuan
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -107,6 +108,8 @@ fun AppRoot(
     val incomingBackup by BackupInbox.incoming.collectAsStateWithLifecycle()
     // v1.37：补漏 / 扫描进行中时在页面顶部显示进度 + 一键停止补漏按钮
     val billScanState by AutoBillAccessibilityService.state.collectAsStateWithLifecycle()
+    // v1.42：奶蛙月度总结查看器（通知点击 / 我的页按钮 / 往期列表都走这里）
+    val monthlyReport by vm.monthlyReport.collectAsStateWithLifecycle()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     LaunchedEffect(incomingBackup) {
@@ -132,6 +135,13 @@ fun AppRoot(
     var startupLocalFrom by remember { mutableStateOf<String?>(null) }
     var startupRemote by remember { mutableStateOf<RemoteRelease?>(null) }
     var showA11yRestore by remember { mutableStateOf(false) }
+    // v1.42：账本加载完成后，如果用户开启过奶蛙月度总结，重排下一次月底 23:00 并补生成漏掉的月份（只读本地，不弹界面）
+    LaunchedEffect(repoReady) {
+        if (repoReady) {
+            runCatching { MonthlyReportManager.scheduleAndCatchUpAsync(appContext) }
+        }
+    }
+
     LaunchedEffect(Unit) {
         val seen = updatePrefs.getInt("seen_version_code", 0)
         if (installedCode > 0 && installedCode > seen) {
@@ -351,6 +361,15 @@ fun AppRoot(
         // 保存成功后的撒花 + 金币庆祝层（不拦截触摸）
         ConfettiBurst(trigger = confetti.trigger, modifier = Modifier.fillMaxSize())
     }
+    }
+
+    // v1.42：奶蛙月度总结全屏查看器
+    monthlyReport?.let { state ->
+        MonthlyReportDialog(
+            yearMonth = state.yearMonth,
+            html = state.html,
+            onClose = { vm.closeMonthlyReport() },
+        )
     }
 
     if (sheetOpen) {

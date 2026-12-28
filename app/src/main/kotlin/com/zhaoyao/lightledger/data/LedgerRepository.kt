@@ -12,6 +12,10 @@ import com.zhaoyao.lightledger.util.CatchupMerchantVerifier
 import com.zhaoyao.lightledger.util.CryptoBox
 import com.zhaoyao.lightledger.util.ExportTx
 import com.zhaoyao.lightledger.util.LedgerExporter
+import com.zhaoyao.lightledger.util.MonthlyReportBuilder
+import com.zhaoyao.lightledger.util.MonthlyReportData
+import com.zhaoyao.lightledger.util.MonthlyReportHtml
+import com.zhaoyao.lightledger.util.MonthlyReportStore
 import com.zhaoyao.lightledger.util.RecordDedupe
 import com.zhaoyao.lightledger.util.TextSanitizer
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -929,9 +933,28 @@ class LedgerRepository(context: Context) {
         return inserted to skipped
     }
 
-    /** 导出备份（v2）：分类带 id/name 对齐、流水/模板带分类名，跨手机恢复不会错位；可选密码加密 */
+    /**
+     * v1.42：生成某个月的奶蛙月度总结，并把纯离线 HTML 保存到 filesDir/monthly_reports/。
+     * 只读本地已解锁的 _records/_categories/_budgets，不联网；必须在后台线程调用（会 awaitReady）。
+     */
     @Synchronized
+    fun generateMonthlyReport(yearMonth: String, generatedAt: Long = System.currentTimeMillis()): MonthlyReportData {
+        awaitReady()
+        val data = MonthlyReportBuilder.build(
+            yearMonth = yearMonth,
+            records = _records.value,
+            categories = _categories.value,
+            budgets = _budgets.value,
+            generatedAt = generatedAt,
+        )
+        val html = MonthlyReportHtml.render(data)
+        MonthlyReportStore.saveHtml(appContext, yearMonth, html)
+        return data
+    }
+
+    /** 导出备份（v2）：分类带 id/name 对齐、流水/模板带分类名，跨手机恢复不会错位；可选密码加密 */
     /** v1.19：更新前自动备份当前账本（同时在本机私有目录留一份快照）；失败返回 null，不阻断更新 */
+    @Synchronized
     fun exportPreUpdateBackup(): String? {
         return try {
             awaitReady()
