@@ -124,6 +124,12 @@ object PayPageParser {
         "转账成功", "已转账", "转账完成", "对方已收款", "转账", "零钱", "零钱通", "银行卡", "余额", "余额宝",
         "花呗", "立即通知收款人", "通知对方已转账", "转账详情", "查看转账详情", "申请转账电子凭证",
         "转账给", "收款", "付款", "微信支付", "支付宝", "支付宝支付", "云闪付", "已支付",
+        // v1.39：账单列表 / 详情页常见结构词
+        "交易对账", "交易对方", "商户消费", "扫二维码付款", "二维码收款", "群收款", "充值提现", "信用卡还款",
+        "零钱提现", "零钱充值", "生活缴费", "手机充值", "收支统计", "账单明细", "全部交易", "月账单",
+        "常见问题", "导出账单", "账单分类", "交易分类", "收支类型", "商品名称", "当前状态", "转账对象",
+        "退款", "部分退款", "已退款", "全额退款", "账单", "查看全部账单", "展开全部", "收起全部",
+        "退款成功", "退款中", "交易关闭", "等待付款", "待付款", "已取消", "支付失败", "转账失败",
     )
 
     private val NOISE_CONTAINS = listOf(
@@ -152,7 +158,9 @@ object PayPageParser {
     private data class Am(val cents: Long, val type: Int) // type: -1 未知, 0 支出, 1 收入
 
     fun normalize(raw: String): String {
-        var s = raw.replace(ZERO_WIDTH, "")
+        // v1.39：先修 UTF-8→GBK 乱码、再清掉图标字体私人区字符 / 控制符 / 零宽字符，防止乱码被当商户名
+        var s = TextSanitizer.cleanField(raw)
+        s = s.replace(ZERO_WIDTH, "")
         s = s.replace('\u00A0', ' ').replace('\u3000', ' ')
         s = s.replace('\uFF0D', '-').replace('\u2212', '-').replace('\uFF0B', '+')
         s = s.replace('\uFFE5', '¥')
@@ -551,8 +559,10 @@ object PayPageParser {
     }
 
     private fun validMerchant(raw: String): String? {
-        val v = normalize(raw).trim(' ', '：', ':', '>', '›', '·', '•', ',', '，')
+        val v = normalize(raw).trim(' ', '：', ':', '>', '›', '·', '•', ',', '，', '-', '—')
         if (v.isEmpty() || v.length > 40) return null
+        // v1.39：清完图标字符后可能只剩标点 / 空串，必须仍有有意义的文字
+        if (!TextSanitizer.hasMeaningfulText(v)) return null
         if (v in NOISE_EXACT) return null
         if (NOISE_CONTAINS.any { v.contains(it) }) return null
         if (v.all { it.isDigit() } || v.matches(Regex("^\\d{1,2}[:：]\\d{2}.*$")) || DATE_LIKE.containsMatchIn(v)) return null
@@ -566,12 +576,17 @@ object PayPageParser {
     /** 没有标签时的兜底：取第一个没被标签消费、看起来像名称的文本（如支付宝成功页左侧的商户名） */
     private fun fallbackMerchant(texts: List<String>): String? {
         val consumed = consumedValueIndices(texts)
+        val candidates = ArrayList<String>()
         for (i in texts.indices) {
             if (i in consumed) continue
             val v = validMerchant(texts[i]) ?: continue
-            return v
+            candidates.add(v)
         }
-        return null
+        if (candidates.isEmpty()) return null
+        // v1.39：支付宝成功页顶部金额上方常有「成功」图标/时间小字，优先选含 ≥2 个汉字、像商家名的候选
+        val cjkCount = Regex("[\\u4e00-\\u9fff]")
+        candidates.firstOrNull { cjkCount.findAll(it).count() >= 2 }?.let { return it }
+        return candidates.first()
     }
 
     /** 复用 BillScreenParser 的日期解析（到分钟），再把详情页里常见的「时:分:秒」秒数补上 */

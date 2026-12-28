@@ -31,7 +31,8 @@ object AutoCategory {
 
     private val transportKeywords = listOf(
         "滴滴", "花小猪", "T3出行", "曹操出行", "高德打车", "打车", "出租", "网约车", "顺风车", "快车", "专车", "拼车", "骑行",
-        "地铁", "公交", "轨道交通", "乘车码", "通卡", "一卡通", "交通卡",
+        "地铁", "公交", "轨道交通", "乘车码", "通卡", "交通卡", "公交卡", "地铁卡", "交通联合", "交通一卡通",
+        "长安通", "羊城通", "深圳通", "天府通", "上海交通卡", "市政一卡通",
         "哈啰", "青桔", "美团单车", "共享单车", "单车", "12306", "铁路", "火车", "高铁", "动车",
         "航空", "机票", "机场", "船票", "加油", "中国石化", "中石化", "中国石油", "中石油", "壳牌", "道达尔",
         "停车", "停车费", "高速", "ETC", "充电桩", "车费", "代驾", "洗车",
@@ -147,4 +148,44 @@ object AutoCategory {
     }
 
     private fun isAmbiguousFoodPlatform(merchant: String): Boolean = isAmbiguousPlatform(merchant)
+
+    /** v1.39：是否含「学校 / 校园 / 大学 / 学院 / 食堂」等强规则词（用户约定：含学校一律算餐饮） */
+    fun hasSchoolKeyword(text: String): Boolean =
+        text.isNotBlank() && mealStores.any { text.contains(it, ignoreCase = true) }
+
+    /**
+     * v1.39：把支付宝「交易分类」/ 微信「交易类型」等平台自带分类映射成本地分类名。
+     * 只在本地规则猜不出（其他）或商户是美团这类泛称时作为兜底，不覆盖明确的店名关键词。
+     */
+    fun categoryFromPlatform(raw: String, merchant: String = "", detail: String = "", type: Int = 0): String? {
+        if (type == TYPE_INCOME) return null
+        val s = raw.trim()
+        if (s.isEmpty()) return null
+        val combo = "$merchant $detail"
+        return when {
+            s.contains("餐饮") || s.contains("美食") || s.contains("食品") || s.contains("生鲜") ||
+                s.contains("茶饮") || s.contains("咖啡") || s.contains("外卖") -> "餐饮"
+            s.contains("交通") || s.contains("出行") || s.contains("爱车") || s.contains("养车") ||
+                s.contains("汽车") || s.contains("加油") || s.contains("停车") || s.contains("打车") -> "交通"
+            s.contains("医疗") || s.contains("医药") || s.contains("健康") || s.contains("药店") -> "医疗"
+            s.contains("教育") || s.contains("培训") || s.contains("学习") || s.contains("图书") || s.contains("文教") -> "学习"
+            s.contains("充值缴费") || s.contains("生活缴费") || s.contains("通讯") || s.contains("通信") -> {
+                val phone = combo.contains("话费") || combo.contains("流量") || combo.contains("宽带") ||
+                    combo.contains("移动") || combo.contains("联通") || combo.contains("电信") || combo.contains("手机")
+                if (phone) "通讯" else "居住"
+            }
+            s.contains("住房") || s.contains("物业") || s.contains("房租") || s.contains("居住") ||
+                s.contains("水电") || s.contains("燃气") -> "居住"
+            s.contains("文化") || s.contains("休闲") || s.contains("娱乐") || s.contains("旅游") ||
+                s.contains("酒店") || s.contains("演出") || s.contains("运动") || s.contains("户外") ||
+                s.contains("影") || s.contains("游戏") -> "娱乐"
+            s.contains("服饰") || s.contains("装扮") || s.contains("日用") || s.contains("百货") ||
+                s.contains("数码") || s.contains("电器") || s.contains("美妆") || s.contains("护肤") ||
+                s.contains("家居") || s.contains("家装") || s.contains("母婴") || s.contains("亲子") ||
+                s.contains("宠物") || s.contains("珠宝") || s.contains("购物") -> "购物"
+            s.contains("转账") || s.contains("红包") || s.contains("人情") || s.contains("礼金") ||
+                s.contains("公益") || s.contains("捐赠") -> "人情"
+            else -> null
+        }
+    }
 }

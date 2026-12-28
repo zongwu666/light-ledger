@@ -266,6 +266,11 @@ object BillInboxWatcher {
                 continue
             }
             if (c.sig in known || c.sig in failed) continue
+            // v1.39：刚写入 / 下载工具还在追加内容的文件先不读，避免读到半截文件（末尾截断会让解码和解析都出错）
+            if (c.lastModified > 0 && System.currentTimeMillis() - c.lastModified < 1500L) {
+                pending[c.sig] = now
+                continue
+            }
             val firstSeen = pending[c.sig]
             if (firstSeen == null) {
                 pending[c.sig] = now

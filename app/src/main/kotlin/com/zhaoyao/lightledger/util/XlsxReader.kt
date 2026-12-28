@@ -93,7 +93,9 @@ object XlsxReader {
     private fun newParser(data: ByteArray): XmlPullParser {
         val p = Xml.newPullParser()
         p.setFeature(XmlPullParser.FEATURE_PROCESS_NAMESPACES, false)
-        p.setInput(ByteArrayInputStream(data), "UTF-8")
+        // v1.39：去掉 UTF-8 BOM 并让解析器按 BOM / XML 声明自动识别编码，避免首个字符串带 \uFEFF
+        val start = if (data.size >= 3 && data[0] == 0xEF.toByte() && data[1] == 0xBB.toByte() && data[2] == 0xBF.toByte()) 3 else 0
+        p.setInput(ByteArrayInputStream(data, start, data.size - start), "UTF-8")
         return p
     }
 
@@ -104,15 +106,19 @@ object XlsxReader {
         var event = p.eventType
         var cur: StringBuilder? = null
         var inT = false
+        // v1.39：<rPh> 是拼音标注（中文 Excel 偶发带），不是单元格正文，不能拼进商户名
+        var inPhonetic = false
         while (event != XmlPullParser.END_DOCUMENT) {
             when (event) {
                 XmlPullParser.START_TAG -> when (p.name) {
                     "si" -> cur = StringBuilder()
-                    "t" -> inT = true
+                    "rPh" -> inPhonetic = true
+                    "t" -> if (!inPhonetic) inT = true
                 }
-                XmlPullParser.TEXT -> if (inT && cur != null) cur.append(p.text ?: "")
+                XmlPullParser.TEXT -> if (inT && !inPhonetic && cur != null) cur.append(p.text ?: "")
                 XmlPullParser.END_TAG -> when (p.name) {
                     "t" -> inT = false
+                    "rPh" -> inPhonetic = false
                     "si" -> {
                         result.add(cur?.toString() ?: "")
                         cur = null

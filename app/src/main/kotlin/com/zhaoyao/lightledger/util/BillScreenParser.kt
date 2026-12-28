@@ -42,8 +42,23 @@ object BillScreenParser {
     /** 交易状态 / 装饰性文字，不参与商户名和备注 */
     private val NOISE_TEXTS = setOf(
         ">", "›", "·", "•", "详情", "查看详情", "交易成功", "支付成功", "已收款", "已转账",
-        "已存入零钱", "已到账", "当前状态", "全部交易", "全部",
+        "已存入零钱", "已到账", "当前状态", "全部交易", "全部", "微信支付", "账单明细", "收支统计",
+        "月账单", "本月支出", "本月收入", "支付凭证", "交易提醒", "展开全部", "收起全部", "更多",
     )
+
+    /**
+     * v1.39：交易类型 / 支付方式这类文字常在账单行里出现，但不能当商户名（除非整行只剩它）。
+     * 以前直接用 titleParts.first()，OCR 或无障碍把「一卡通 / 商户消费 / 零钱」排前面时，
+     * 真正的商户名就被挤到备注里，列表显示的文字和自动分类全都错。
+     */
+    private val SOFT_NOISE_TEXTS = setOf(
+        "商户消费", "扫二维码付款", "二维码收付款", "二维码收款", "微信红包", "群收款", "转账",
+        "充值提现", "信用卡还款", "零钱提现", "零钱充值", "生活缴费", "手机充值", "Q币充值", "AA收款",
+        "零钱", "零钱通", "银行卡", "信用卡", "花呗", "余额宝", "余额", "一卡通", "校园卡", "校园一卡通",
+        "支付宝", "支付宝支付", "微信", "云闪付", "收入", "支出", "不计收支",
+    )
+
+    private val MONTH_ONLY = Regex("^\\d{4}\\s*年\\s*\\d{1,2}\\s*月.*$")
 
     private val INCOME_HINTS = listOf("收入", "收款", "到账", "转入", "工资", "奖金", "利息", "收益", "分红")
 
@@ -60,8 +75,10 @@ object BillScreenParser {
         val idCount = HashMap<String, Int>()
 
         for (raw in rows) {
-            val texts = raw.map { it.replace('\u00A0', ' ').replace(Regex("\\s+"), " ").trim() }
+            // v1.39：清掉图标字体 / 控制字符 / 零宽字符，否则无障碍节点里的 \uE600 会变成「乱码商户」
+            val texts = raw.map { TextSanitizer.sanitize(it) }
                 .filter { it.isNotEmpty() }
+                .filter { it.any { ch -> ch.isLetterOrDigit() || ch == '¥' || ch == '￥' } }
             if (texts.size < 2) continue
 
             val joined = texts.joinToString(" ")
@@ -92,12 +109,17 @@ object BillScreenParser {
                 }
             }
             val titleParts = nonAmount.filterIndexed { i, t ->
-                i != timeIdx && t !in NOISE_TEXTS && t != "支出" && t != "收入" && t != "合计"
-            }.map { it.trim() }.filter { it.isNotEmpty() }
+                i != timeIdx && t !in NOISE_TEXTS && t != "支出" && t != "收入" && t != "合计" &&
+                    !MONTH_ONLY.matches(t)
+            }.map { it.trim() }.filter { it.isNotEmpty() && TextSanitizer.hasMeaningfulText(it) }
             if (titleParts.isEmpty()) continue
 
-            val title = titleParts.first().take(40)
-            val rawNote = titleParts.drop(1).joinToString(" · ").take(80)
+            // 商户名优先选「像店名」的那一段：跳过交易类型 / 支付方式 / 图标残片
+            val preferredIdx = titleParts.indexOfFirst { it !in SOFT_NOISE_TEXTS }
+                .let { if (it >= 0) it else titleParts.indexOfFirst { TextSanitizer.hasMeaningfulText(it) } }
+            val titleIdx = if (preferredIdx >= 0) preferredIdx else 0
+            val title = titleParts[titleIdx].take(40)
+            val rawNote = titleParts.filterIndexed { i, _ -> i != titleIdx }.joinToString(" · ").take(80)
             val note = if (rawNote == title) "" else rawNote
 
             val type = when (hit.second) {

@@ -87,9 +87,12 @@ object BillImporter {
                 xlsx.map { r -> r.map { clean(it) } }.filter { r -> r.any { it.isNotEmpty() } }
             } else {
                 val text = decodeSmart(bytes)
+                // v1.39：支付宝部分导出是 | 或 Tab 分隔；自动识别分隔符
+                val rawRecords = splitCsvRecords(text)
+                val delimiter = detectDelimiter(rawRecords)
                 // v1.31：按 CSV 引号规则拆行，支持引号字段里的逗号、换行和 "" 转义
-                splitCsvRecords(text)
-                    .map { line -> parseCsvLine(line.trim().trimStart('`').trim()).map { clean(it) } }
+                rawRecords
+                    .map { line -> parseCsvLine(line.trim().trimStart('`').trim(), delimiter).map { clean(it) } }
                     .filter { it.isNotEmpty() }
             }
         }
@@ -112,8 +115,17 @@ object BillImporter {
 
         val catId = HashMap<String, Long>()
         for (c in categories) catId["${c.type}:${c.name}"] = c.id
-        fun resolve(type: Int, merchant: String, detail: String, fallbackName: String): Long {
-            var name = AutoCategory.categoryNameForMerchant(merchant, detail, type)
+        fun resolve(type: Int, merchant: String, detail: String, fallbackName: String, platformCat: String = ""): Long {
+            // v1.39：「含学校一律吃饭」优先于平台分类；其次平台自带的交易分类作为兜底
+            var name = if (type != TYPE_INCOME && AutoCategory.hasSchoolKeyword("$merchant $detail")) {
+                "餐饮"
+            } else {
+                AutoCategory.categoryNameForMerchant(merchant, detail, type)
+            }
+            val mapped = AutoCategory.categoryFromPlatform(platformCat, merchant, detail, type)
+            if (mapped != null && mapped != name) {
+                if (name == "其他" || AutoCategory.isAmbiguousPlatform(merchant)) name = mapped
+            }
             if (name == "其他" && fallbackName != "其他" && catId.containsKey("$type:$fallbackName")) name = fallbackName
             return catId["$type:$name"] ?: catId["$type:其他"] ?: categories.firstOrNull { it.type == type }?.id ?: 0L
         }
@@ -133,7 +145,7 @@ object BillImporter {
         header: List<String>,
         preamble: String,
         col: (List<String>) -> Int,
-        resolve: (Int, String, String, String) -> Long,
+        resolve: (Int, String, String, String, String) -> Long,
         categories: List<Category>,
     ): BillParseResult {
         val iTime = col(listOf("交易时间", "交易日期", "付款时间", "时间"))
@@ -146,11 +158,14 @@ object BillImporter {
         val iMerchant = col(listOf("交易对方", "商户名称", "交易商户", "对方户名", "商户"))
         val iGoods = col(listOf("商品说明", "商品", "交易说明", "商品名称", "交易备注"))
         val iStatus = col(listOf("当前状态", "交易状态", "状态"))
-        val iTradeType = col(listOf("交易类型", "交易分类", "类型"))
+        // 注意：「交易分类」是平台分类，只走 iPlatformCat 做兜底，不塞进商品说明里
+        val iTradeType = col(listOf("交易类型", "类型"))
         // v1.31：支付宝官方导出第一列是「交易号」，以前漏了它导致交易单号全空、跨年账单只能靠模糊去重
         val iExt = col(listOf("交易单号", "交易订单号", "交易号", "交易流水号", "订单号", "流水号", "商户单号"))
         val iPlatform = col(listOf("平台"))
         val iCategory = col(listOf("分类"))
+        // 新版支付宝账单有「交易分类」列（餐饮美食 / 交通出行 / 文化休闲…），直接用来兜底分类
+        val iPlatformCat = header.indexOfFirst { it == "交易分类" }.takeIf { it >= 0 } ?: -1
 
         val sig = header.joinToString("|")
         val lowPre = preamble.lowercase()
@@ -214,11 +229,12 @@ object BillImporter {
             val extId = uniqueExt(rawExt, seenExt)
             val rowSource = if (mergedMode) sourceFromPlatformLabel(cell(iPlatform)) else source
             val storedCat = if (mergedMode) cell(iCategory) else ""
+            val platformCat = if (!mergedMode && iPlatformCat >= 0) cell(iPlatformCat) else ""
             val categoryId = if (storedCat.isNotBlank()) {
                 categories.firstOrNull { it.type == type && it.name == storedCat }?.id
-                    ?: resolve(type, merchant, detailForCategory, storedCat)
+                    ?: resolve(type, merchant, detailForCategory, storedCat, platformCat)
             } else {
-                resolve(type, merchant, detailForCategory, "其他")
+                resolve(type, merchant, detailForCategory, "其他", platformCat)
             }
 
             records.add(
@@ -365,8 +381,12 @@ object BillImporter {
         return if (n == 1) cleaned else "$cleaned#$n"
     }
 
+    /**
+     * 单元格清理：v1.39 起先修「UTF-8 被当成 GBK / Latin-1」的乱码（文件在别处被错误转存时会出现），
+     * 再清掉 BOM、图标字体私人区字符、控制符与零宽字符。
+     */
     private fun clean(s: String): String =
-        s.replace("\uFEFF", "").trim().trim('\t', '"', '\'', '`').trim()
+        TextSanitizer.cleanField(s.replace("\uFEFF", "")).trim().trim('\t', '"', '\'', '`').trim()
 
     private fun isZip(b: ByteArray): Boolean = b.size > 4 && b[0] == 0x50.toByte() && b[1] == 0x4B.toByte()
 
@@ -405,25 +425,119 @@ object BillImporter {
         return out
     }
 
-    private fun decodeSmart(bytes: ByteArray): String {
+    /**
+     * v1.39：编码识别改为「候选解码 + 评分」，不再「UTF-8 严格解码一旦失败就整份按 GB18030」。
+     *  - UTF-8 文件末尾被截断（自动导入刚好读到下载中的半截文件）时，只坏最后一个字，
+     *    以前会整份按 GBK 解成「闄曡タ绉戞妧澶у」这种乱码，商户名和分类全毁；
+     *  - 现在严格 UTF-8 失败后会用「宽松 UTF-8（只把坏字节替换成 ）」参与评分，配合账单表头关键词，
+     *    正确的那份解码方式得分远高于错配的 GBK / Big5；
+     *  - 同时支持 UTF-16LE/BE 无 BOM（Excel「Unicode 文本」另存）与 Big5（港澳台繁体导出）。
+     */
+    internal fun decodeSmart(bytes: ByteArray): String {
+        if (bytes.isEmpty()) return ""
+        // BOM 优先
         if (bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte()) {
-            return String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+            return String(bytes, 3, bytes.size - 3, Charsets.UTF_8).replace("\u0000", "")
         }
-        // v1.22：部分 Excel / 支付宝导出的 CSV 是 UTF-16LE / BE 带 BOM，直接按 UTF-8/GB18030 读会全是乱码
         if (bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte()) {
-            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE).replace("\u0000", "")
         }
         if (bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte()) {
-            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+            return String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE).replace("\u0000", "")
         }
-        return try {
-            val dec = Charsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-            dec.decode(ByteBuffer.wrap(bytes)).toString()
-        } catch (_: Exception) {
-            String(bytes, Charset.forName("GB18030"))
+        // 无 BOM 的 UTF-16（ASCII / 数字占一半字节为 0）
+        if (looksUtf16(bytes, little = true)) {
+            return String(bytes, Charsets.UTF_16LE).replace("\u0000", "")
         }
+        if (looksUtf16(bytes, little = false)) {
+            return String(bytes, Charsets.UTF_16BE).replace("\u0000", "")
+        }
+
+        val utf8Strict = decodeStrict(bytes, Charsets.UTF_8)
+        val candidates = ArrayList<String>(4)
+        if (utf8Strict != null) candidates.add(utf8Strict)
+        candidates.add(decodeLenient(bytes, Charsets.UTF_8))
+        candidates.add(decodeLenient(bytes, Charset.forName("GB18030")))
+        candidates.add(decodeLenient(bytes, Charset.forName("Big5")))
+
+        var best = candidates[0]
+        var bestScore = Long.MIN_VALUE
+        for ((idx, c) in candidates.withIndex()) {
+            var sc = scoreEncoding(c)
+            // 严格 UTF-8 本来就干净，同分优先它（避免短文件 GBK 误判）
+            if (idx == 0 && utf8Strict != null) sc += 10
+            if (sc > bestScore) {
+                bestScore = sc
+                best = c
+            }
+        }
+        return best.replace("\u0000", "")
+    }
+
+    private fun decodeStrict(bytes: ByteArray, cs: Charset): String? = try {
+        cs.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    } catch (_: Throwable) {
+        null
+    }
+
+    private fun decodeLenient(bytes: ByteArray, cs: Charset): String = try {
+        cs.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPLACE)
+            .onUnmappableCharacter(CodingErrorAction.REPLACE)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    } catch (_: Throwable) {
+        String(bytes, cs)
+    }
+
+    private fun looksUtf16(bytes: ByteArray, little: Boolean): Boolean {
+        if (bytes.size < 8 || bytes.size % 2 != 0) return false
+        var zeros = 0
+        var units = 0
+        var i = 0
+        while (i + 1 < bytes.size) {
+            val hi = bytes[i + 1].toInt() and 0xFF
+            val lo = bytes[i].toInt() and 0xFF
+            if (if (little) hi == 0 else lo == 0) zeros++
+            units++
+            i += 2
+        }
+        return zeros >= 2 && zeros * 100 / units >= 10
+    }
+
+    private fun scoreEncoding(s: String): Long {
+        var score = 0L
+        val cap = minOf(s.length, 200_000)
+        var i = 0
+        while (i < cap) {
+            val c = s[i].code
+            score += when {
+                c in 0x4E00..0x9FFF -> 4
+                c in 0x3400..0x4DBF || c in 0xF900..0xFAFF -> 1
+                c in '0'.code..'9'.code || c in 'A'.code..'Z'.code || c in 'a'.code..'z'.code -> 1
+                c == 0x0A || c == 0x0D || c == 0x09 || c == ','.code || c == ' '.code -> 1
+                c in 0x20..0x7E -> 1
+                c == '¥'.code || c == '￥'.code || c in 0x3000..0x303F || c in 0xFF01..0xFF5E -> 2
+                c == 0xFFFD -> -60
+                c < 0x20 || c in 0x7F..0x9F -> -25
+                c in 0xE000..0xF8FF -> -25
+                c in 0x80..0x24F || c in 0x400..0x52F -> -4
+                c in 0x3040..0x30FF -> -2
+                else -> 0
+            }
+            i++
+        }
+        val head = s.take(4000)
+        val hits = listOf(
+            "交易时间", "交易对方", "交易分类", "交易类型", "收/支", "金额", "账单", "微信", "支付宝",
+            "订单号", "商品", "商户", "收入", "支出", "退款", "付款时间", "交易单号", "金额(元)", "金额（元）",
+        )
+        for (k in hits) if (head.contains(k)) score += 300
+        return score
     }
 
     /** 按 CSV 规则拆记录：只在引号外遇到换行时才结束一条记录，引号内的换行保留在字段中 */
@@ -455,7 +569,43 @@ object BillImporter {
         return out
     }
 
-    private fun parseCsvLine(line: String): List<String> {
+    /** v1.39：识别 CSV 分隔符（英文逗号 / Tab / 管道符 / 分号），默认英文逗号 */
+    internal fun detectDelimiter(records: List<String>): Char {
+        val candidates = charArrayOf(',', '\t', '|', ';')
+        for (line in records.take(80)) {
+            val t = line.replace("\uFEFF", "")
+            if (t.length < 8) continue
+            val isHeaderish = t.contains("交易时间") || t.contains("交易对方") || t.contains("交易分类") ||
+                t.contains("订单号") || t.contains("金额") || t.contains("收/支")
+            if (!isHeaderish) continue
+            var bestCh = ','
+            var bestN = 0
+            for (d in candidates) {
+                val n = countOutsideQuotes(t, d)
+                if (n > bestN) { bestN = n; bestCh = d }
+            }
+            if (bestN >= 2) return bestCh
+        }
+        return ','
+    }
+
+    private fun countOutsideQuotes(line: String, delimiter: Char): Int {
+        var inQuotes = false
+        var n = 0
+        var i = 0
+        while (i < line.length) {
+            val ch = line[i]
+            if (ch == '"') {
+                if (inQuotes && i + 1 < line.length && line[i + 1] == '"') i++ else inQuotes = !inQuotes
+            } else if (ch == delimiter && !inQuotes) {
+                n++
+            }
+            i++
+        }
+        return n
+    }
+
+    internal fun parseCsvLine(line: String, delimiter: Char = ','): List<String> {
         if (line.isEmpty()) return emptyList()
         val out = ArrayList<String>()
         val sb = StringBuilder()
@@ -471,7 +621,7 @@ object BillImporter {
                         inQuotes = !inQuotes
                     }
                 }
-                ch == ',' && !inQuotes -> {
+                ch == delimiter && !inQuotes -> {
                     out.add(sb.toString()); sb.clear()
                 }
                 else -> sb.append(ch)

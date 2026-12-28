@@ -11,6 +11,7 @@ import com.zhaoyao.lightledger.util.CryptoBox
 import com.zhaoyao.lightledger.util.ExportTx
 import com.zhaoyao.lightledger.util.LedgerExporter
 import com.zhaoyao.lightledger.util.RecordDedupe
+import com.zhaoyao.lightledger.util.TextSanitizer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -62,6 +63,9 @@ class LedgerRepository(context: Context) {
                 }
                 runCatching { recategorizeOthersV118() }
                     .onFailure { Log.w("LedgerRepository", "v1.18 旧账智能重分类失败：${it.javaClass.simpleName}") }
+                // v1.39：修复历史账本里的乱码商户 / 图标脏字符，并按修复后的商户重算自动分类
+                runCatching { repairTextV139() }
+                    .onFailure { Log.w("LedgerRepository", "v1.39 文字修复迁移失败：${it.javaClass.simpleName}") }
                 reloadInternal()
                 runCatching { cleanupDuplicatesOnStartup() }
                     .onFailure { Log.w("LedgerRepository", "历史重复流水清理失败：${it.javaClass.simpleName}") }
@@ -268,6 +272,131 @@ class LedgerRepository(context: Context) {
             }
         }
         settingsPrefs.edit().putBoolean("auto_category_v118b_done", true).apply()
+    }
+
+    /**
+     * v1.39：一次性修复历史账本里的坏文字（只跑一次，打标记）：
+     *  1) 还原「UTF-8 被当成 GB18030 / Latin-1 解码」产生的乱码商户名（如 绀轰緥澶у → 示例大学）；
+     *  2) 去掉 OCR / 图标字体带进来的私人区字符、控制字符、零宽字符；
+     *  3) 文字有改动且原分类是「其他」或恰好等于旧文字的自动分类时，按修复后的商户名重算分类；
+     *  4) 定向修正：商户 / 备注含「一卡通 / 校园卡」且含学校关键词、却被分到「交通」的旧账 → 「餐饮」；
+     *  5) 同步清理模板备注和「商户→分类」记忆里带乱码 / 可疑字符的键。
+     * 全程单事务，失败下一轮启动重试。
+     */
+    private fun repairTextV139() {
+        if (settingsPrefs.getBoolean("text_repair_v139_done", false)) return
+        val d = db.writableDatabase
+        val catName = HashMap<Long, String>()
+        val catType = HashMap<Long, Int>()
+        d.rawQuery("SELECT id,name,type FROM categories", null).use { c ->
+            while (c.moveToNext()) {
+                val id = c.getLong(0)
+                catName[id] = c.getString(1) ?: ""
+                catType[id] = c.getInt(2)
+            }
+        }
+        val nameToId = HashMap<String, Long>()
+        for ((id, name) in catName) {
+            val t = catType[id] ?: 0
+            nameToId["$t|$name"] = id
+        }
+        fun catId(type: Int, name: String): Long? = nameToId["$type|$name"]
+
+        val plan = ArrayList<Triple<Long, ContentValues, Boolean>>()
+        val rows = ArrayList<List<Any>>()
+        d.rawQuery("SELECT id,type,note,merchant,category_id FROM transactions", null).use { c ->
+            while (c.moveToNext()) {
+                rows.add(listOf(c.getLong(0), c.getInt(1), c.getString(2) ?: "", c.getString(3) ?: "", c.getLong(4)))
+            }
+        }
+        for (r in rows) {
+            val id = r[0] as Long
+            val type = r[1] as Int
+            val oldNote = r[2] as String
+            val oldMerchant = r[3] as String
+            val oldCatId = r[4] as Long
+
+            val note = if (CryptoBox.isEncrypted(oldNote) || oldNote.isEmpty()) CryptoBox.decrypt(oldNote) else oldNote
+            val merchant = if (CryptoBox.isEncrypted(oldMerchant) || oldMerchant.isEmpty()) CryptoBox.decrypt(oldMerchant) else oldMerchant
+            val fixedNote = TextSanitizer.cleanField(note)
+            val fixedMerchant = TextSanitizer.cleanField(merchant)
+            val textChanged = fixedNote != note || fixedMerchant != merchant
+
+            val curName = catName[oldCatId] ?: ""
+            var newCatId: Long? = null
+            // 4) 定向修正：一卡通 / 校园卡 + 学校 → 餐饮（以前把「一卡通」当交通关键词误分）
+            if (type == 0 && curName == "交通") {
+                val combo = "$fixedMerchant $fixedNote"
+                val cardLike = fixedMerchant.contains("一卡通") || fixedMerchant.contains("校园卡") ||
+                    fixedNote.contains("一卡通") || fixedNote.contains("校园卡")
+                if (cardLike && AutoCategory.hasSchoolKeyword(combo)) {
+                    newCatId = catId(0, "餐饮")
+                }
+            }
+            if (newCatId == null && textChanged && fixedMerchant.isNotBlank()) {
+                val oldGuess = AutoCategory.categoryNameForMerchant(merchant, note, type)
+                val autoManaged = curName == "其他" || curName == oldGuess
+                if (autoManaged) {
+                    val guess = AutoCategory.categoryNameForMerchant(fixedMerchant, fixedNote, type)
+                    if (guess != curName) catId(type, guess)?.let { newCatId = it }
+                }
+            }
+            if (textChanged || newCatId != null) {
+                val cv = ContentValues()
+                if (textChanged) {
+                    cv.put("note", CryptoBox.encrypt(fixedNote))
+                    cv.put("merchant", CryptoBox.encrypt(fixedMerchant))
+                }
+                if (newCatId != null && newCatId != oldCatId) cv.put("category_id", newCatId)
+                if (cv.size() > 0) plan.add(Triple(id, cv, true))
+            }
+        }
+
+        // 模板备注
+        val tplPlan = ArrayList<Pair<Long, String>>()
+        val tplRows = ArrayList<Pair<Long, String>>()
+        d.rawQuery("SELECT id,note FROM templates", null).use { c ->
+            while (c.moveToNext()) tplRows.add(c.getLong(0) to (c.getString(1) ?: ""))
+        }
+        for ((id, enc) in tplRows) {
+            if (enc.isEmpty()) continue
+            val note = if (CryptoBox.isEncrypted(enc)) CryptoBox.decrypt(enc) else enc
+            val fixed = TextSanitizer.cleanField(note)
+            if (fixed != note) tplPlan.add(id to fixed)
+        }
+
+        if (plan.isNotEmpty() || tplPlan.isNotEmpty()) {
+            d.beginTransaction()
+            try {
+                for ((id, cv, _) in plan) d.update("transactions", cv, "id=?", arrayOf(id.toString()))
+                for ((id, fixed) in tplPlan) {
+                    d.update("templates", ContentValues().apply { put("note", CryptoBox.encrypt(fixed)) }, "id=?", arrayOf(id.toString()))
+                }
+                d.setTransactionSuccessful()
+            } finally {
+                d.endTransaction()
+            }
+        }
+
+        // 商户记忆里带乱码 / 可疑字符的键直接丢弃（下次遇到会用修好的商户名重新记）
+        try {
+            val map = readMerchantMap()
+            val bad = ArrayList<String>()
+            val keys = map.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val merchantPart = k.substringAfter('|', k)
+                val repaired = TextSanitizer.cleanField(merchantPart)
+                if (TextSanitizer.looksSuspicious(merchantPart) || repaired != merchantPart) bad.add(k)
+            }
+            if (bad.isNotEmpty()) {
+                for (k in bad) map.remove(k)
+                settingsPrefs.edit().putString("merchant_cat_map", map.toString()).apply()
+            }
+        } catch (_: Exception) {
+        }
+
+        settingsPrefs.edit().putBoolean("text_repair_v139_done", true).apply()
     }
 
     /**
