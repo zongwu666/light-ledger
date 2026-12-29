@@ -140,8 +140,10 @@ class PayNotificationListener : NotificationListenerService() {
         val combined = parsed.combined
 
         val now = System.currentTimeMillis()
-        // v1.32：通知可能延迟送达 / 断线后补处理，优先使用系统记录的发布时间；明显异常时回退到当前时间
-        val eventTime = ListenerRebindPolicy.eventTimeOrNow(sbn.postTime, now)
+        // v1.32：通知可能延迟送达 / 断线后补处理，优先使用系统记录的发布时间；
+        // v1.46：旧通知（例如昨天重发的支付宝通知）绝不能再退回「当前时间」记成今天，
+        // 24 小时内保留真实 postTime 供去重匹配，超过 24 小时直接忽略。
+        val eventTime = ListenerRebindPolicy.notificationRecordTime(sbn.postTime, now) ?: return
 
         // 同一笔付款可能被支付 App 和购物 App 各推一次：60 秒内同金额且商户匹配只记一次（v1.24：不同商户不再误合并）
         val lastTime = prefs.getLong("last_notify_time", 0L)

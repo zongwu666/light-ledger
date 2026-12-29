@@ -136,24 +136,41 @@ object ScreenBillExtractor {
         for (a in amountNodes) {
             val header = headers.lastOrNull { it.first < a.centerY - 8 }
             val rowDate = header?.second ?: lastHeaderDate ?: fallbackDate
-            val dateLabelText = when {
+            // v1.46：只有真的存在日期标题 / 上一页兜底日期时才算「今天」，
+            // 不能在没有日期上下文时把裸时间（如 12:30）默认当成今天——否则昨天的账单会被复制成今天。
+            val contextLabel: String? = when {
                 header != null -> header.third
                 fallbackDate != null -> formatFullDate(fallbackDate)
-                else -> "今天"
+                else -> null
             }
             val members = byAmount[a].orEmpty()
                 .sortedWith(compareBy<ScreenTextNode> { it.top }.thenBy { it.left })
+            // v1.46：支付宝部分版本把日期「12-28」和时分「21:37」拆成两个节点；
+            // 先合并成「12-28 21:37」，避免只取到日期而按 12:00 记、或漏掉日期被当今天。
+            val memberTexts = mergeSplitDateAndTime(
+                members.map { it.text }.filter { it !in IGNORE_TEXTS }
+            )
             val texts = ArrayList<String>()
             var timeInjected = false
             var hasAnyTimeNode = false
-            for (m in members) {
-                val t = m.text
-                if (t in IGNORE_TEXTS) continue
-                val looksTime = BillScreenParser.parseTimeLabel(t, timeNowFor(today), java.time.ZoneId.systemDefault()) != null ||
-                    BARE_TIME.matches(t) || t.startsWith("今天") || t.startsWith("昨天")
+            var hasExplicitDate = false
+            var ambiguousBareTime = false
+            for (t in memberTexts) {
+                if (HAS_DATE_CONTEXT.containsMatchIn(t) || t.startsWith("今天") || t.startsWith("昨天")) {
+                    hasExplicitDate = true
+                }
+                val isBare = BARE_TIME.matches(t)
+                val looksTime = isBare ||
+                    BillScreenParser.parseTimeLabel(t, timeNowFor(today), java.time.ZoneId.systemDefault()) != null ||
+                    t.startsWith("今天") || t.startsWith("昨天")
                 if (looksTime) {
+                    if (isBare && contextLabel == null) {
+                        // 没有任何日期上下文，裸 HH:mm 无法判断今天还是昨天；宁可不记也不能记成今天
+                        ambiguousBareTime = true
+                        continue
+                    }
                     hasAnyTimeNode = true
-                    val enriched = enrichTimeLabel(t, dateLabelText)
+                    val enriched = if (contextLabel != null) enrichTimeLabel(t, contextLabel) else t
                     if (!timeInjected) {
                         texts.add(enriched)
                         timeInjected = true
@@ -163,12 +180,13 @@ object ScreenBillExtractor {
                 // 行内的重复文字（OCR 偶发把同一文字切两行）保留一次
                 if (texts.none { it == t }) texts.add(t)
             }
+            // 只有裸时间、又没有任何日期标题/行内日期：整行丢弃，防止跨天复制
+            if (ambiguousBareTime && !hasAnyTimeNode && !hasExplicitDate) continue
             // 没有识别到时间时，不能凭空补「今天 12:00」：微信「账单明细」每行都自带日期，
             // 没读到日期的行通常是翻页/滚动时被屏幕底边截断的半行，应跳过，下一页还会完整出现。
             // 只有确实存在日期分组标题（支付宝 / 微信原生账单列表）或上一页兜底日期时才用分组日期补 12:00。
             if (!hasAnyTimeNode) {
-                val hasGroupDate = header != null || fallbackDate != null
-                if (hasGroupDate) texts.add("$dateLabelText 12:00") else continue
+                if (contextLabel != null) texts.add("$contextLabel 12:00") else continue
             }
             if (texts.isEmpty()) continue
             texts.add(a.text.trim())
@@ -241,6 +259,26 @@ object ScreenBillExtractor {
         val t = text.trim()
         if (t.length < 4 || t.length > 16) return false
         return BillScreenParser.parseAmountText(t) != null
+    }
+
+    /** v1.46：把同一行里被拆开的「日期」和「时分」拼回一个完整时间，例如 12-28 + 21:37 → 12-28 21:37 */
+    private val DATE_ONLY_TOKEN = Regex(
+        "^(今天|昨天|\\d{4}年\\d{1,2}月\\d{1,2}日|\\d{4}[-/.]\\d{1,2}[-/.]\\d{1,2}|\\d{1,2}月\\d{1,2}日|\\d{1,2}[-/.]\\d{1,2})$"
+    )
+
+    private fun mergeSplitDateAndTime(texts: List<String>): List<String> {
+        val dateIdx = texts.indexOfFirst { DATE_ONLY_TOKEN.matches(it) }
+        val timeIdx = texts.indexOfFirst { BARE_TIME.matches(it) }
+        if (dateIdx < 0 || timeIdx < 0) return texts
+        val out = ArrayList<String>(texts.size)
+        for ((i, t) in texts.withIndex()) {
+            when (i) {
+                dateIdx -> out.add("${texts[dateIdx]} ${texts[timeIdx]}")
+                timeIdx -> Unit
+                else -> out.add(t)
+            }
+        }
+        return out
     }
 
     private fun enrichTimeLabel(timeText: String, dateLabelText: String): String {
