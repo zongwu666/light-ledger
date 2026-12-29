@@ -80,7 +80,7 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             val state = withContext(Dispatchers.IO) {
                 val app = getApplication<Application>()
-                // v1.43：旧版 v1.42 的手绘 SVG / 无声月报直接视为过期，按当前原版素材重新生成
+                // v1.44：旧版 v1.42 手绘 SVG / v1.43 低清 GIF 月报直接视为过期，按当前 720p 3D 原片重新生成
                 val cachedHtml = if (forceGenerate) null else MonthlyReportStore.readHtml(app, yearMonth)
                 val cached = cachedHtml?.takeIf { it.contains(MonthlyReportHtml.VERSION_MARKER) }
                 val html = cached ?: run {

@@ -43,8 +43,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * v1.43：全屏奶蛙月报查看器。报告本身是完全离线的单文件 HTML（原版透明立绘 + 原版捧腹大笑 GIF + 原声），
- * 用 WebView 承载：点一下奶蛙就会播放原版捧腹大笑和原声，连点 5 下有奶豆彩蛋。
+ * v1.44：全屏奶蛙月报查看器。报告本身是完全离线的单文件 HTML（原版透明立绘 + 720p 3D 狂笑原片 5 段形态 + 原声），
+ * 用 WebView 承载：点奶蛙或形态按钮播放对应 3D 片段与原声，连点 5 下有奶豆彩蛋。
  * 禁用文件/内容访问与网络加载，只渲染我们生成的 HTML 字符串。
  */
 @Composable
@@ -131,7 +131,7 @@ fun MonthlyReportDialog(
                         WebView(ctx).apply {
                             setBackgroundColor(Color.TRANSPARENT)
                             settings.javaScriptEnabled = true
-                            // v1.43：允许点击后直接播放内联的原版狂笑声（页面为本地可信离线 HTML）
+                            // v1.44：允许点击后直接播放内联的原版狂笑声与 720p 3D 视频（页面为本地可信离线 HTML）
                             runCatching { settings.mediaPlaybackRequiresUserGesture = false }
                             settings.domStorageEnabled = false
                             settings.allowFileAccess = false

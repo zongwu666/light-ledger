@@ -26,15 +26,12 @@
 - **简洁版「我的」页（v1.17）**：主页只保留 本月预算 / 导出与备份 / 账单自动导入 / 常用设置 / 检测更新 / 关于 六个紧凑区域；外观与语言、付款后自动识别、隐私与安全、导入设置与安全规则（文件夹授权 / 单文件导入 / 演练 / 诊断）全部收进二级弹窗
 - **下载期间自动发现并导入（v1.17）**：下载账单时同时监听手机「下载 / 文档」目录（需在系统设置手动开启自动识别）与已授权文件夹，只按文件名匹配账单关键词的 csv / xlsx / zip（≤15MB）；文件写稳后自动解析、分类去重入库，并复制到「下载 / 轻记账单」或授权文件夹，不用手动挪文件；每次下载都可重复使用
 - **修复导入微信账单后卡死闪退（v1.17）**：旧版逐字段调用 Android Keystore 加密且在主线程加载（实测 2370 笔触发 ANR）；改为信封加密（内存 DEK 批量 AES-GCM，Keystore 只包裹一次），旧数据首次启动后台分批自动迁移并显示进度，之后启动、导入、导出均为毫秒级
-- **v1.43 可选的奶蛙主题月度总结（本月新功能：原版透明立绘 + 原版捧腹大笑 + 原声）**：
-  - **可选开关，默认关闭**：「我的 → 🐸 奶蛙月度总结」自己决定是否开启；开启后每月最后一天 **23:00** 自动生成本月的奶蛙主题报告，保存在手机本地 `filesDir/monthly_reports/lightledger-monthly-YYYY-MM.html`。不开启就不会自动生成；全程离线，不上传任何账本数据
-  - **报告内容**：总支出 / 总收入 / 结余 / 记账天数、本月名场面（最大头分类、常去商户、最贵一颗奶蛋）、奶家人月度图鉴（奶蛋、奶鼠、奶豆、奶狗、奶粉、奶鸡、豆奶、小奶蛙各对应一项真实账单数据 + 搞怪文案）、奶蛙学评级与奶蛙抱抱你；空账本也能生成「奶蛙躺平月」
-  - **原版奶蛙，不再手绘**：主奶蛙与 8 位奶家人全部使用 milkyfrog.com 官网「奶氏家族」原版 512×512 透明底单人立绘（APK assets 内置并内联进离线 HTML，不联网加载）
-  - **点一下就有原版捧腹大笑 + 原声**：点击奶蛙立即播放 naiwa.meme 的「奶蛙捧腹大笑」透明循环 GIF（25 帧，每次点击从头播放约两轮）+ milkyfrog.com 官网交互演示的 4.3 秒狂笑原声；连点 5 下保留「一奶同心！奶家人集合！」奶豆彩蛋
-  - **旧月报自动升级**：v1.42 生成的手绘 SVG / 无声旧月报在打开时会自动按 v1.43 原版素材重新生成
-  - **查看 / 导出 / 分享**：我的页「👀 看本月奶蛙月报」随时实时预览本月，「📂 往期月报」查看已保存月份；全屏查看器可导出到「下载/轻记月报/」或调用系统分享。查看器禁用 WebView 文件访问、内容访问与网络加载，只渲染本地生成的 HTML
-  - **错过也能补**：月底 23:00 手机没电 / 关机 / 被系统清理时，下次打开轻记或开机后只补最近一个已到期月份；本月才开启不会追溯开启前的月份。定时使用 `setAndAllowWhileIdle`（不申请精确闹钟权限），关闭开关立即取消闹钟
-  - **验证**：新增 `V143MonthlyAssetsTest` 专项单测（透明 WEBP 格式、GIF 25 帧循环与透明角、MP3 非静音有效性与内联次数），全量 241 项单元测试通过
+- **v1.44 奶蛙月报画质大升级：官网 720p 3D 原片 + 5 种热门狂笑形态（本月新功能）**：
+  - **180p 低清 GIF 彻底删掉**：不再打包、不再内联旧 180×180 捧腹大笑 GIF；改用 milkyfrog.com 官网 720×900（720p、4:5、24fps、H.264 Baseline）3D 演示原片重编码，白色背景用正片叠底融进奶油小舞台，角色立体质感与边缘清晰度明显提升；整段 17.5 秒原片只内联一次
+  - **5 种热门狂笑形态随便换**：从官网原片精确裁出「仰头捧腹」「弯腰狂笑」「抱头大笑」「后仰大笑」「笑到躺地蹬腿」5 段动作；点奶蛙会轮换播放，下方 5 个形态按钮也可直接点选。循环段在官网 4.4 秒狂笑原声内无缝接续，躺地段播完定格最后一帧收尾再回静止立绘；每次点击同步播原声；连点 5 下仍有「一奶同心！奶家人集合！」奶豆彩蛋
+  - **全身待机立绘无缝衔接**：`idle.webp` 换成官网原片首帧抠出的 480×600 透明全身 3D 立绘，与 5 段动画同机位同比例，不再出现“半身像一点击突然长出腿”
+  - **旧月报自动升级与 WebView 兼容**：v1.42 手绘 SVG / v1.43 低清 GIF 旧月报打开时自动按 v1.44 重新生成；视频特意用 H.264 Baseline profile（实测 High profile 在 Android WebView 会解码失败导致整页白屏），模拟器真实 WebView 已验证正常渲染与点击播放；切到后台自动停视频和声音
+  - **验证**：新增 `V144Monthly3DTest` 专项单测（11 个官网素材、无 GIF/SVG 残留、H.264 Baseline profile、5 段精确时间轴、视频/音频只内联一次），全量 241 项单测通过，并在 Edge Chromium 与 Android 模拟器 WebView 双端实测
 - **v1.41 彻底移除打开 App 自动补漏 + 全账本一次性商户名体检（重要）**：
   - **打开 App 绝不自动补漏**：v1.40 只改了默认值，老版本可能已把 `catchup_auto_enabled` 存成 `true`，升级后打开轻记仍会自己跳去微信/支付宝。v1.41 升级首启 / 无障碍重连时一次性把旧开关重置为 `false`，清空排队中的自动补漏与停止标记；`requestCatchup(automatic=true)` 直接拒绝，打开轻记 / 回前台 / 通知监听恢复 / 支付通知都不会启动补漏；设置页移除自动开关，只保留手动「🔎 一键补漏最近账单」和「⏹ 一键停止补漏」
   - **商户名清洗增强**：剥掉「商户全称：」「收款方：」「支付方式：」等字段标签，截掉串尾的支付方式 / 商品说明；结构化备注里明确写了商户字段时优先它，不再被更长的商品说明抢走；「转账-转给张三」「转账给张三」「收到李四转账」提取对方姓名；纯噪声字段（`支付方式：零钱`、`备注：`）不再当商户
@@ -231,6 +228,12 @@
 - **Cleaner Me page (v1.17)**: the main page keeps only six compact sections — Monthly budget, Export & backup, Bill auto import, Common settings, Update check and About. Appearance & language, auto-detect after payment, privacy & security, and import settings & safety rules (folder authorisation / single-file import / dry run / diagnostics) move into secondary dialogs
 - **Auto-discover & import while downloading (v1.17)**: while downloading bills, LightLedger watches the phone's Download / Documents folders (needs the user to enable all-files access in system settings) and the authorised folder. It only matches csv / xlsx / zip (≤15MB) whose filename contains bill keywords, waits for the write to settle, then parses, categorises, dedupes and imports — and copies a file into Download/轻记账单 or the authorised folder. No manual moving; works on every future download
 - **Fixed freeze and crashes after importing WeChat bills (v1.17)**: the old version called Android Keystore per field and loaded everything on the main thread (2,370 records triggered an ANR). It now uses envelope encryption (in-memory DEK with batched AES-GCM; Keystore only wraps the key once); legacy data migrates in the background in batches on first launch with a progress dialog, after which startup, import and export all take milliseconds
+- **v1.44 frog monthly report upgrade: official 720p 3D clip + five viral laugh poses**:
+  - **Low-res 180×180 GIF removed**: replaced by the official milkyfrog.com 720×900 (4:5, 24fps, H.264 Baseline) 3D demo clip, re-encoded and inlined once; `mix-blend-mode: multiply` blends the white background into the cream stage for crisp 3D edges
+  - **Five viral poses**: head-back belly laugh, bent-over belly laugh, hands-on-head laugh, leaning-back laugh and laughing-on-the-floor leg kick. Tap the frog to cycle or use the five pose buttons; looping segments continue seamlessly within the 4.4s official laugh audio, the floor segment freezes on its last frame before returning to the idle pose; tapping five times still triggers the frog-family egg
+  - **Seamless full-body idle art**: `idle.webp` is now a 480×600 transparent full-body 3D frame cut from the official clip (same camera and scale as the animations)
+  - **Auto-upgrade & WebView compatibility**: old SVG (v1.42) and low-res GIF (v1.43) reports regenerate automatically; H.264 Baseline profile is required because High profile failed to decode and blanked the whole page in Android WebView (verified on an emulator WebView); video and audio stop when the app goes to background
+  - **Verified**: new `V144Monthly3DTest` (11 official assets, no GIF/SVG, H.264 Baseline, 5 timing ranges, single video/audio inline), all 241 unit tests pass, checked in Edge Chromium and Android emulator WebView
 - **v1.40 catch-up starts only after you enable it + merchant-name verification during catch-up**:
   - **No more surprise auto-start**: the Me → Bill auto import → auto catch-up switch is now **off by default**. After upgrading, opening LightLedger, the notification listener reconnecting or an unparsed payment notification no longer jumps to WeChat / Alipay automatically. Only after you turn the switch on does catch-up run automatically (throttled to once per 30 minutes); turning the switch off cancels a queued automatic catch-up and stops a running automatic one immediately (a manually started catch-up is unaffected); while off, it starts only when you tap “🔎 One-tap catch-up (reads bill list only)”
   - **Merchant check while catching up**: when the title is a transaction type, payment method or category label such as 商户消费 / 一卡通 / 转账 / 零钱 / 餐饮美食, the real store name is picked from the note instead; mojibake, icon-font characters, zero-width characters and extra whitespace are cleaned; a real store name in the title is kept, so product descriptions such as 早餐套餐 or category labels are not mistaken for merchants

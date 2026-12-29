@@ -21,7 +21,7 @@ class V142MonthlyReportTest {
 
     private val zone = ZoneId.of("Asia/Shanghai")
 
-    /** v1.43：月报素材改为 APK assets 内的原版透明图/GIF/原声，测试从同一份源文件读取并内联校验 */
+    /** v1.44：月报素材改为 APK assets 内的原版透明图/720p 3D 原片/原声，测试从同一份源文件读取并内联校验 */
     private fun reportAssets(): Map<String, ByteArray> {
         val dir = File("src/main/assets/monthly_report")
         assertTrue("月报素材目录不存在：${dir.absolutePath}", dir.isDirectory)
@@ -143,12 +143,13 @@ class V142MonthlyReportTest {
         val html = MonthlyReportHtml.render(d, reportAssets())
         assertTrue(html.contains("<!DOCTYPE html>"))
         assertTrue(html.contains("id=\"frog\""))
-        assertTrue(html.contains("addEventListener('click', tap)"))
-        assertTrue(html.contains("playOriginalGif"))
+        assertTrue(html.contains("addEventListener('click', onFrogClick)"))
         assertTrue(html.contains("playOriginalSound"))
-        assertTrue(html.contains("data:image/gif;base64,"))
+        assertTrue(html.contains("id=\"frogVideo\""))
+        assertTrue(html.contains("data:video/mp4;base64,"))
         assertTrue(html.contains("data:audio/mpeg;base64,"))
-        assertFalse("v1.43 不应再出现手绘 SVG", html.contains("<svg"))
+        assertFalse("v1.44 不应再使用低清 GIF", html.contains("data:image/gif;base64,"))
+        assertFalse("v1.44 不应再出现手绘 SVG", html.contains("<svg"))
         assertTrue(html.contains("奶蛙月度营业报告"))
         assertTrue(html.contains("奶蛙学评级"))
         assertTrue(html.contains("招财金蛙"))
