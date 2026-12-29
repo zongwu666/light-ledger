@@ -80,7 +80,7 @@ class V144Monthly3DTest {
     fun htmlEmbedsFive3dActionsAndVideoOnce() {
         val html = sampleHtml()
         assertTrue(html.contains("<!-- ${MonthlyReportHtml.VERSION_MARKER} -->"))
-        assertTrue(html.contains("monthly-report:1.44"))
+        assertTrue(html.contains("monthly-report:1.45"))
         assertFalse("不能再出现任何手绘 SVG", html.contains("<svg"))
         assertFalse("v1.43 的低清 GIF 不能再出现", html.contains("data:image/gif;base64,"))
         assertFalse("旧 GIF 交互必须清理", html.contains("frogLaugh") || html.contains("playOriginalGif"))
@@ -125,16 +125,18 @@ class V144Monthly3DTest {
         assertTrue(html.contains("loadedmetadata"))
         assertTrue(html.contains("visibilitychange"))
 
-        // 原版狂笑声音：只内联一次，点击同步 play，4.4s 后收起角色
+        // 原版狂笑声音 + v1.45 的 8 首奶家人专属音效/音乐：共 9 份互不相同的 MP3，各自只内联一次
+        val audioUris = Regex("data:audio/mpeg;base64,[A-Za-z0-9+/=]+").findAll(html).map { it.value }.toSet()
         val audioCount = Regex("data:audio/mpeg;base64,[A-Za-z0-9+/=]+").findAll(html).count()
-        assertEquals(1, audioCount)
+        assertEquals(9, audioCount)
+        assertEquals(9, audioUris.size)
         assertTrue(html.contains("id=\"laughAudio\""))
         assertTrue(html.contains("audio.currentTime = 0"))
         assertTrue(html.contains("audio.play()"))
         assertTrue(html.contains("LAUGH_MS = 4400"))
 
-        // 单文件离线且尺寸可控（WebView loadData 约 1.1MB）
-        assertTrue("月报 HTML 体积异常：${html.length}", html.length in 950_000..1_450_000)
+        // 单文件离线且尺寸可控（v1.45 增加 8 首内联奶家人专属音效，约 1.7MB）
+        assertTrue("月报 HTML 体积异常：${html.length}", html.length in 1_350_000..1_950_000)
         assertFalse(html.contains("src=\"http"))
         assertFalse(html.contains("href=\"http"))
         assertFalse(html.contains("<link"))
