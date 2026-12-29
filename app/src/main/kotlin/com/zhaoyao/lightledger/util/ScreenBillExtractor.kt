@@ -64,7 +64,10 @@ object ScreenBillExtractor {
         bottomGuardFrac: Float = 0.91f,
     ): ScreenBillPage {
         if (screenW <= 0 || screenH <= 0) return ScreenBillPage(emptyList(), fallbackDate)
-        val nodes = mergeAmountFragments(rawNodes.mapNotNull { normalizeNode(it, screenW, screenH, bottomGuardFrac) })
+        // v1.47：先拆开 OCR 把「商户 / 优惠 + 金额」合并成的一行（如「示例大学 -12.50」→ 商户 + -12.50），
+        // 再合并被切开的「-¥」与「15.90」碎片
+        val normalized = rawNodes.mapNotNull { normalizeNode(it, screenW, screenH, bottomGuardFrac) }
+        val nodes = mergeAmountFragments(splitInlineTrailingAmount(normalized))
         if (nodes.isEmpty()) return ScreenBillPage(emptyList(), fallbackDate)
 
         // 先找日期分组标题；记录 y 坐标，供每个金额行匹配「上方最近的日期标题」
@@ -83,15 +86,17 @@ object ScreenBillExtractor {
                 (n.text.contains("支出") || n.text.contains("收入") || n.text.contains("收支统计"))
         }.map { it.centerY }
 
-        // 金额锚点：优先带符号/货币符号；没有则退回两位小数裸金额
-        val amountNodes = nodes.filter { isAmountText(it.text) }
+        // 金额锚点：只认真实账单右侧主金额列，排除优惠 / 红包 / 时间误识别等杂金额；
+        // 同一行出现两个金额（主金额 + 小字优惠）时只保留字号更大、更靠上的主金额
+        val allAmountLike = nodes.filter { isAmountText(it.text) }.toSet()
+        val rawAmountNodes = nodes.filter { it in allAmountLike }
             .filter { a -> summaryYs.none { sy -> kotlin.math.abs(sy - a.centerY) <= 80 } }
-            .sortedBy { it.centerY }
+        val amountNodes = selectPrimaryAmountNodes(rawAmountNodes, screenW, screenH)
         if (amountNodes.isEmpty()) {
             return ScreenBillPage(emptyList(), headers.lastOrNull()?.second ?: fallbackDate, headers.size)
         }
 
-        val amountSet = amountNodes.toSet()
+        val amountSet = allAmountLike
         val headerSet = nodes.filter { DATE_HEADER.matches(it.text) }.toSet()
         val bandHalf = (screenH * 0.045f).toInt().coerceIn(84, 150)
         // v1.36：支付宝列表的日期时间（12-19 21:37）在商户 / 金额下方约 140~160px，比原来的 bandHalf 更远；
@@ -222,6 +227,76 @@ object ScreenBillExtractor {
         val right = n.right.coerceIn(left + 1, screenW)
         if (right - left < 2) return null
         return ScreenTextNode(t, left, top, right, bottom)
+    }
+
+    /** v1.47：把 OCR 合并成一行的「商户 / 优惠 + 末尾金额」拆回两个节点，金额贴右对齐便于当锚点 */
+    private val TRAILING_AMOUNT_WS = Regex(
+        "^(.+?)\\s+([+\\-−＋－–—﹣]?\\s*[¥￥]?\\s*(?:\\d{1,3}(?:,\\d{3})*|\\d+)\\.\\d{2})$"
+    )
+    private val TRAILING_AMOUNT_SYMBOL = Regex(
+        "^(.+?[^\\d.,])\\s*([+\\-−＋－–—﹣]?\\s*[¥￥]\\s*(?:\\d{1,3}(?:,\\d{3})*|\\d+)\\.\\d{2})$"
+    )
+
+    private fun splitInlineTrailingAmount(nodes: List<ScreenTextNode>): List<ScreenTextNode> {
+        if (nodes.isEmpty()) return nodes
+        val out = ArrayList<ScreenTextNode>(nodes.size)
+        for (n in nodes) {
+            if (isAmountText(n.text)) {
+                out.add(n)
+                continue
+            }
+            val m = TRAILING_AMOUNT_WS.matchEntire(n.text) ?: TRAILING_AMOUNT_SYMBOL.matchEntire(n.text)
+            if (m == null) {
+                out.add(n)
+                continue
+            }
+            val prefix = m.groupValues[1].trim()
+            val amount = m.groupValues[2].replace(Regex("\\s+"), "")
+            if (prefix.isEmpty() || BillScreenParser.parseAmountText(amount) == null) {
+                out.add(n)
+                continue
+            }
+            // 按字符占宽估算拆分位置：金额部分贴原节点右边，前缀保持左边
+            val totalChars = (prefix.length + amount.length).coerceAtLeast(1)
+            val amountLeft = (n.right - (n.width * (amount.length.toFloat() / totalChars)).toInt())
+                .coerceIn(n.left + 1, n.right - 1)
+            out.add(ScreenTextNode(prefix, n.left, n.top, (amountLeft - 2).coerceAtLeast(n.left + 1), n.bottom))
+            out.add(ScreenTextNode(amount, amountLeft, n.top, n.right, n.bottom))
+        }
+        return out
+    }
+
+    /**
+     * v1.47：真实流水金额都在屏幕右侧；优惠 / 红包 / 日期误识别的数字可能在左边或同行的较小字号里。
+     * 1) 先只保留右列金额候选（centerX >= 0.52W）；
+     * 2) 同一行纵向相邻（±150px 内）有多个金额候选时，只保留字号最高（height 最大）的主金额，字号相同取更靠上、更靠右的。
+     */
+    private fun selectPrimaryAmountNodes(
+        candidates: List<ScreenTextNode>,
+        screenW: Int,
+        screenH: Int,
+    ): List<ScreenTextNode> {
+        if (candidates.isEmpty()) return emptyList()
+        val rightMin = screenW * 0.52f
+        val right = candidates.filter { it.centerX >= rightMin }
+        if (right.isEmpty()) return emptyList()
+        val sorted = right.sortedWith(compareBy<ScreenTextNode> { it.centerY }.thenBy { it.top })
+        val clusterGap = (screenH * 0.055f).toInt().coerceIn(90, 150)
+        val out = ArrayList<ScreenTextNode>()
+        var i = 0
+        while (i < sorted.size) {
+            var j = i + 1
+            val anchorY = sorted[i].centerY
+            while (j < sorted.size && sorted[j].centerY - anchorY <= clusterGap) j++
+            val cluster = sorted.subList(i, j)
+            out.add(
+                cluster.maxWith(
+                    compareBy<ScreenTextNode>({ it.height }, { -it.top }, { it.right })
+                )
+            )
+            i = j
+        }
+        return out.sortedBy { it.centerY }
     }
 
     /** OCR 有时把「-¥」与「9.00」切成两个相邻节点：合并成金额文本 */

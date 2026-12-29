@@ -605,17 +605,11 @@ class AutoBillAccessibilityService : AccessibilityService() {
             appContextRef = app
             val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
             if (!isServiceEnabled(app)) return false
-            if (!prefs.getBoolean("pay_watch_enabled", true)) return false
-            val wanted = sources.filter { s ->
-                when (s) {
-                    "wechat" -> prefs.getBoolean("pay_watch_wechat", true)
-                    "alipay" -> prefs.getBoolean("pay_watch_alipay", true)
-                    else -> false
-                }
-            }.filter { s ->
-                val pkg = if (s == "wechat") WECHAT_TARGET.pkg else ALIPAY_TARGET.pkg
-                runCatching { app.packageManager.getLaunchIntentForPackage(pkg) != null }.getOrDefault(false)
-            }
+            // v1.47：手动补漏必须同时检查微信 + 支付宝（已安装的都要查），不再受 pay_watch_wechat / pay_watch_alipay
+            // 或通知总开关影响——补漏只读账单列表，和支付通知监听是两回事，避免静默跳过微信只查支付宝。
+            val wechatInstalled = runCatching { app.packageManager.getLaunchIntentForPackage(WECHAT_TARGET.pkg) != null }.getOrDefault(false)
+            val alipayInstalled = runCatching { app.packageManager.getLaunchIntentForPackage(ALIPAY_TARGET.pkg) != null }.getOrDefault(false)
+            val wanted = CatchupPolicy.manualCatchupSources(sources, wechatInstalled, alipayInstalled)
             if (wanted.isEmpty()) return false
             // 用户主动点「一键补漏」：清除之前的手动停止标记，立即开始
             prefs.edit().remove("catchup_manual_stop_at").apply()
@@ -1840,6 +1834,8 @@ class AutoBillAccessibilityService : AccessibilityService() {
         var totalDuplicate = 0
         var totalMerchantChecked = 0
         var totalMerchantCorrected = 0
+        var totalAmountCorrected = 0
+        var totalCleanedDuplicates = 0
         for (source in sources) {
             if (stopRequested) break
             val target = if (source == "wechat") WECHAT_TARGET else ALIPAY_TARGET
@@ -1937,28 +1933,48 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 )
                 // v1.40：先应用「核对商户名」对已有流水的修正，再写入新补记的流水
                 val fixedCount = if (plan.merchantFixes.isNotEmpty()) repo.applyMerchantFixes(plan.merchantFixes) else 0
+                // v1.47：先删掉本次核对出的错金额 / 重复屏幕副本，再写入新补记流水
+                val removedWrong = if (plan.removeDuplicateIds.isNotEmpty()) repo.deleteRecordsByIds(plan.removeDuplicateIds) else 0
                 val added = if (plan.newRecords.isNotEmpty()) repo.addRecordsBulk(plan.newRecords) else (0 to 0)
-                Triple(plan, added.first, added.second) to fixedCount
+                // v1.47：补漏的同时检查并清理重复账单（同日重复 / 屏幕补漏跨天复制等），返回实际删除条数
+                val cleaned = repo.cleanupDuplicatesNow()
+                Triple(plan, added.first, added.second) to Triple(fixedCount, removedWrong + cleaned, cleaned)
             }
             val plan = applied.first.first
             val inserted = applied.first.second
             val moreSkipped = applied.first.third
-            val fixedExisting = applied.second
+            val fixedExisting = applied.second.first
+            val removedDuplicates = applied.second.second
             totalParsed += plan.parsedCount
             totalDuplicate += plan.duplicateCount + moreSkipped
             totalInserted += inserted
             totalMerchantChecked += plan.merchantChecked
+            totalAmountCorrected += plan.amountCorrected
+            totalCleanedDuplicates += removedDuplicates
             // 旧流水实际修正数 + 新补记里被修正的商户数（merchantCorrected 含旧流水计划修正数，用实际更新数校正）
-            totalMerchantCorrected += (plan.merchantCorrected - plan.merchantFixes.size + fixedExisting).coerceAtLeast(0)
-            addAction("$label 补漏结果：补记 $inserted 笔，跳过已有 ${plan.duplicateCount + moreSkipped} 笔；核对商户名 ${plan.merchantChecked} 笔，修正 ${plan.merchantCorrected - plan.merchantFixes.size + fixedExisting} 笔")
-            parts.add("$label：补记 $inserted 笔，跳过已有 ${plan.duplicateCount + moreSkipped} 笔，核对商户名 ${plan.merchantChecked} 笔、修正 ${plan.merchantCorrected - plan.merchantFixes.size + fixedExisting} 笔")
+            val merchantFixedHere = (plan.merchantCorrected - plan.merchantFixes.size + fixedExisting).coerceAtLeast(0)
+            totalMerchantCorrected += merchantFixedHere
+            val extraBits = buildString {
+                if (plan.amountCorrected > 0) append("，修正金额 ${plan.amountCorrected} 笔")
+                if (removedDuplicates > 0) append("，清理重复账单 ${removedDuplicates} 笔")
+            }
+            addAction("$label 补漏结果：补记 $inserted 笔，跳过已有 ${plan.duplicateCount + moreSkipped} 笔；核对商户名 ${plan.merchantChecked} 笔，修正 $merchantFixedHere 笔$extraBits")
+            parts.add("$label：补记 $inserted 笔，跳过已有 ${plan.duplicateCount + moreSkipped} 笔，核对商户名 ${plan.merchantChecked} 笔、修正 $merchantFixedHere 笔$extraBits")
         }
         activeNavPkg = ""
         if (stopRequested) {
-            val extra = if (totalMerchantChecked > 0) "，核对商户名 $totalMerchantChecked 笔、修正 $totalMerchantCorrected 笔" else ""
+            val extra = buildString {
+                if (totalMerchantChecked > 0) append("，核对商户名 $totalMerchantChecked 笔、修正 $totalMerchantCorrected 笔")
+                if (totalAmountCorrected > 0) append("，修正金额 $totalAmountCorrected 笔")
+                if (totalCleanedDuplicates > 0) append("，清理重复账单 $totalCleanedDuplicates 笔")
+            }
             return "已手动停止补漏（本次已补记 $totalInserted 笔$extra）"
         }
-        val merchantTail = if (totalMerchantChecked > 0) "，核对商户名 $totalMerchantChecked 笔、修正 $totalMerchantCorrected 笔" else ""
+        val merchantTail = buildString {
+            if (totalMerchantChecked > 0) append("，核对商户名 $totalMerchantChecked 笔、修正 $totalMerchantCorrected 笔")
+            if (totalAmountCorrected > 0) append("，修正金额 $totalAmountCorrected 笔")
+            if (totalCleanedDuplicates > 0) append("，清理重复账单 $totalCleanedDuplicates 笔")
+        }
         val head = if (totalInserted > 0) {
             "无障碍补漏完成：共补记 $totalInserted 笔，跳过已有 $totalDuplicate 笔$merchantTail。"
         } else {

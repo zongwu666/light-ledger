@@ -159,7 +159,7 @@ object RecordDedupe {
         return x == y || x.contains(y) || y.contains(x)
     }
 
-    private fun notesCompatibleOrBlank(a: TxRecord, b: TxRecord): Boolean {
+    fun notesCompatibleOrBlank(a: TxRecord, b: TxRecord): Boolean {
         val x = normalizeText(a.note)
         val y = normalizeText(b.note)
         return x.isBlank() || y.isBlank() || x == y || x.contains(y) || y.contains(x)
