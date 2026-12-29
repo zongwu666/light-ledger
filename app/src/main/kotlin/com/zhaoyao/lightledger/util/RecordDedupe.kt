@@ -345,6 +345,54 @@ object RecordDedupe {
     }
 
     /**
+     * v1.46：候选流水（屏幕补漏）是否和前一天的已有流水「同金额、同收支、同商户、同 HH:mm」——
+     * 用于拦截把昨天账单误标成今天后再次写入（例如「今天」分组标题残留 / 粘性标题场景）。
+     */
+    fun hasPreviousDayExactTimeTwin(
+        candidate: TxRecord,
+        existing: List<TxRecord>,
+        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    ): Boolean {
+        val zc = java.time.Instant.ofEpochMilli(candidate.timeMillis).atZone(zone)
+        val prevDay = zc.toLocalDate().minusDays(1)
+        return existing.any { o ->
+            if (o.amountCents != candidate.amountCents || o.type != candidate.type) return@any false
+            if (!merchantCompatible(candidate.merchant, o.merchant)) return@any false
+            if (!notesCompatibleOrBlank(candidate, o)) return@any false
+            val zo = java.time.Instant.ofEpochMilli(o.timeMillis).atZone(zone)
+            zo.toLocalDate() == prevDay && zo.hour == zc.hour && zo.minute == zc.minute
+        }
+    }
+
+/**
+     * v1.46：清理屏幕补漏跨天误复制——
+     * 支付宝 / 微信补漏曾因缺少日期上下文把昨天的裸时间 HH:mm 当成今天，
+     * 产生「今天一条、昨天一条，金额 / 收支 / 商户 / 时分完全相同」的复制流水。
+     * 只删除屏幕补漏来源、且前一天存在同金额同商户同 HH:mm 的较新那条；手动记录永不删除。
+     */
+    fun findCrossDayScreenCopies(
+        records: List<TxRecord>,
+        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    ): List<Long> {
+        val out = LinkedHashSet<Long>()
+        for (r in records) {
+            if (r.id <= 0L || screenCatchupPlatform(r.source) == null) continue
+            val zr = java.time.Instant.ofEpochMilli(r.timeMillis).atZone(zone)
+            val prevDay = zr.toLocalDate().minusDays(1)
+            val hasTwin = records.any { o ->
+                if (o.id <= 0L || o.id == r.id || o.timeMillis >= r.timeMillis) return@any false
+                if (o.amountCents != r.amountCents || o.type != r.type) return@any false
+                if (!merchantCompatible(r.merchant, o.merchant)) return@any false
+                if (!notesCompatibleOrBlank(r, o)) return@any false
+                val zo = java.time.Instant.ofEpochMilli(o.timeMillis).atZone(zone)
+                zo.toLocalDate() == prevDay && zo.hour == zr.hour && zo.minute == zr.minute
+            }
+            if (hasTwin) out.add(r.id)
+        }
+        return out.toList()
+    }
+
+    /**
      * 可增量维护的去重器：先加载已有流水，之后每导入一条先问 [isDuplicate]，不重复再 [add]。
      * 复杂度近似 O(n)；同一金额+类型的少量候选才做模糊比较。
      */

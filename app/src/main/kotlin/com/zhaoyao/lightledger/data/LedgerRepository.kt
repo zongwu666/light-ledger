@@ -680,7 +680,9 @@ class LedgerRepository(context: Context) {
     }
 
     private fun cleanupDuplicatesInternal(): Int {
-        val removeIds = RecordDedupe.findDuplicatesToRemove(_records.value)
+        // v1.46：除了同日重复，也清理屏幕补漏跨天误复制的「今天复制昨天」流水
+        val removeIds = (RecordDedupe.findDuplicatesToRemove(_records.value) +
+            RecordDedupe.findCrossDayScreenCopies(_records.value)).distinct()
         if (removeIds.isEmpty()) return 0
         val d = db.writableDatabase
         var removed = 0

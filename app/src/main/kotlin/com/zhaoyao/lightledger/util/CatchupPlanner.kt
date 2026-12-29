@@ -132,6 +132,14 @@ object CatchupPlanner {
                 duplicate++
                 continue
             }
+            // v1.46：屏幕行只有裸时分（无日期上下文）且与前一天已有流水同金额同商户同 HH:mm 时，
+            // 多半是把昨天的账误标成今天（例如粘性「今天」标题），按重复跳过，绝不复制到今天。
+            val hasDateInLabel = Regex("(今天|昨天|\\d{1,2}月\\d{1,2}日|\\d{4}年|\\d{1,2}[-/.]\\d{1,2})")
+                .containsMatchIn(b.timeLabel)
+            if (!hasDateInLabel && RecordDedupe.hasPreviousDayExactTimeTwin(rec, existing)) {
+                duplicate++
+                continue
+            }
             deduper.add(rec)
             out.add(rec)
             if (verified.changed) merchantCorrected++

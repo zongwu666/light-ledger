@@ -2,6 +2,7 @@ package com.zhaoyao.lightledger.util
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -49,6 +50,19 @@ class ListenerRebindPolicyTest {
         assertEquals(now, ListenerRebindPolicy.eventTimeOrNow(now - 121_000L, now))
         assertEquals(now, ListenerRebindPolicy.eventTimeOrNow(now + 61_000L, now))
         assertEquals(now, ListenerRebindPolicy.eventTimeOrNow(0L, now))
+    }
+
+    @Test
+    fun notificationRecordTimeNeverMovesOldNotificationToNow() {
+        val now = 100_000_000_000L
+        val yesterday = now - 20 * 3600_000L
+        // v1.46：昨天的通知被系统重发时必须保留昨天时间，绝不能退回 now 记成今天
+        assertEquals(yesterday, ListenerRebindPolicy.notificationRecordTime(yesterday, now))
+        assertEquals(now - 5_000L, ListenerRebindPolicy.notificationRecordTime(now - 5_000L, now))
+        // 超过 24 小时 / 未来异常通知直接丢弃
+        assertNull(ListenerRebindPolicy.notificationRecordTime(now - 25 * 3600_000L, now))
+        assertNull(ListenerRebindPolicy.notificationRecordTime(now + 61_000L, now))
+        assertEquals(now, ListenerRebindPolicy.notificationRecordTime(0L, now))
     }
 
     @Test

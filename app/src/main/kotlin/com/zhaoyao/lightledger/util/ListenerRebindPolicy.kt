@@ -45,6 +45,24 @@ object ListenerRebindPolicy {
     fun isUsableEventTime(postTimeMs: Long, nowMs: Long, windowMs: Long = ACTIVE_RECONCILE_WINDOW_MS): Boolean =
         postTimeMs > 0L && postTimeMs >= nowMs - windowMs && postTimeMs <= nowMs + 60_000L
 
+    /** 最多接受 24 小时内的延迟支付通知；超过就必须丢弃，不能按今天入账 */
+    const val NOTIFICATION_RECORD_MAX_AGE_MS = 24 * 60 * 60 * 1000L
+
+    /**
+     * v1.46：通知自动记账专用时间——
+     *  - 不能再用「旧通知的 postTime 超过 2 分钟就退回当前时间」的规则：系统重发 / 监听重连补送
+     *    昨天的支付宝通知时会被改成今天的时间，导致「今天复制了昨天的账单」；
+     *  - 24 小时内的延迟通知一律保留真实 postTime（这样去重能对上昨天的原账单）；
+     *  - 超过 24 小时或来自未来的异常通知直接返回 null，丢弃不记。
+     */
+    fun notificationRecordTime(postTimeMs: Long, nowMs: Long): Long? = when {
+        postTimeMs <= 0L -> nowMs
+        postTimeMs > nowMs + 60_000L -> null
+        nowMs - postTimeMs > NOTIFICATION_RECORD_MAX_AGE_MS -> null
+        else -> postTimeMs
+    }
+
+    @Deprecated("通知记账改用 notificationRecordTime，避免旧通知被按当前时间重复记账")
     fun eventTimeOrNow(postTimeMs: Long, nowMs: Long): Long =
         if (isUsableEventTime(postTimeMs, nowMs)) postTimeMs else nowMs
 }
