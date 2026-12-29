@@ -6,18 +6,18 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * v1.44：把一份奶蛙月度总结渲染成完全离线的单文件 HTML（CSS/JS/原版透明图片/720p 3D 原片/原声全部内联，无外部请求）。
+ * v1.45：把一份奶蛙月度总结渲染成完全离线的单文件 HTML（CSS/JS/原版透明图片/720p 3D 原片/原声/奶家人专属音效全部内联，无外部请求）。
  *
- * 与 v1.43 的区别：
- * - 删掉 180×180 的低清 GIF，改用 milkyfrog.com 官网 720×900 的 3D 原片（同一份原片含 5 段热门形态）：
- *   仰头捧腹大笑、弯腰捂肚狂笑、抱头大笑、后仰大笑、笑到躺地蹬腿。
- * - 点击奶蛙或下方 5 个形态按钮，`<video>` 精确跳到对应时间段播放；循环段在 4.4s 狂笑原声内自动重播，
- *   躺地段播完后定格在最后一笑，再回到静止立绘。白底用 `mix-blend-mode:multiply` 融进奶油色小舞台。
- * - 连点 5 下保留奶豆彩蛋；所有用户数据（商户 / 分类名等）仍做 HTML 转义。
+ * v1.45 在 v1.44 基础上的变化：
+ * - 8 位奶家人（奶蛋、奶鼠、奶豆、奶狗、奶粉、奶鸡、豆奶、小奶蛙）不再只是静态卡片：
+ *   每张卡都有官网原版立绘的专属待机微动效，点一下播放该角色专属的 2.8 秒角色化动画（弹跳/窜动/转圈/叉腰/啄米/摇摆等）、
+ *   音符与气泡，同时播放该角色专属的音效/音乐（`fam_*.mp3`，8 首各不相同，全部本地合成）。
+ * - 点奶蛙或 5 个狂笑形态按钮时自动停掉奶家人的动画和声音；离开页面也会全部停止。
+ * - 主奶蛙 720p 3D 原片 5 段热门狂笑形态与原声继续保留；所有用户数据（商户 / 分类名等）仍做 HTML 转义。
  */
 object MonthlyReportHtml {
 
-    const val VERSION_MARKER = "lightledger-monthly-report:1.44"
+    const val VERSION_MARKER = "lightledger-monthly-report:1.45"
 
     private data class FamCard(
         val id: String,
@@ -25,6 +25,13 @@ object MonthlyReportHtml {
         val tag: String,
         val stat: String,
         val line: String,
+    )
+
+    /** v1.45：每位奶家人的专属音效/音乐文件与卡面标签（动画 keyframes 按 id 一一对应） */
+    private data class FamSound(
+        val file: String,
+        val title: String,
+        val sfx: String,
     )
 
     private val FAMILY_FILES = mapOf(
@@ -36,6 +43,17 @@ object MonthlyReportHtml {
         "chicken" to "chicken.webp",
         "dounai" to "dounai.webp",
         "xiaowa" to "xiaowa.webp",
+    )
+
+    private val FAMILY_SOUNDS = mapOf(
+        "egg" to FamSound("fam_egg.mp3", "碎壳波尔卡", "咔哒！"),
+        "mouse" to FamSound("fam_mouse.mp3", "偷吃小夜曲", "吱吱！"),
+        "bean" to FamSound("fam_bean.mp3", "蹦豆木琴", "啵嘤！"),
+        "dog" to FamSound("fam_dog.mp3", "汪汪摇铃曲", "汪汪！"),
+        "fen" to FamSound("fam_fen.mp3", "叉腰号角", "哼！"),
+        "chicken" to FamSound("fam_chicken.mp3", "咯咯哒圆舞曲", "咯咯哒！"),
+        "dounai" to FamSound("fam_dounai.mp3", "豆奶气泡爵士", "咕嘟～"),
+        "xiaowa" to FamSound("fam_xiaowa.mp3", "八音盒摇篮曲", "呱～"),
     )
 
     private fun esc(raw: String): String = raw
@@ -290,18 +308,29 @@ object MonthlyReportHtml {
 
         val familyHtml = familyCards(d).joinToString("\n") { card ->
             val file = FAMILY_FILES[card.id] ?: error("未知的奶家人：${card.id}")
+            val sound = FAMILY_SOUNDS[card.id] ?: error("缺少奶家人专属音效：${card.id}")
             val imgSrc = uri(file)
+            val soundSrc = uri(sound.file)
             val tag = esc(card.tag)
             val name = esc(card.name)
             val stat = card.stat // 已对动态字段 esc；符号与数字安全
             val line = card.line // 内部固定文案，动态部分已 esc
+            val soundTitle = esc(sound.title)
+            val sfx = esc(sound.sfx)
             """
-            <div class="fam-card">
-              <div class="fam-art"><img class="fam-img" src="$imgSrc" alt="$name" draggable="false" loading="eager"></div>
+            <div class="fam-card" role="button" tabindex="0" data-fam="${card.id}" data-sfx="$sfx" aria-label="点一下${name}，播放专属动画和专属音效：${soundTitle}">
+              <div class="fam-art">
+                <img class="fam-img" src="$imgSrc" alt="$name" draggable="false" loading="eager">
+                <span class="fam-notes" aria-hidden="true"><i>♪</i><i>♫</i><i>♪</i></span>
+                <span class="fam-badge" aria-hidden="true">♪</span>
+                <span class="fam-bubble" aria-hidden="true">$sfx</span>
+              </div>
               <div class="fam-tag">$tag</div>
               <div class="fam-name">$name</div>
               <div class="fam-stat">$stat</div>
               <div class="fam-line">$line</div>
+              <div class="fam-snd">♪ $soundTitle</div>
+              <audio class="fam-audio" preload="auto" src="$soundSrc"></audio>
             </div>
             """.trimIndent()
         }
@@ -325,7 +354,7 @@ object MonthlyReportHtml {
         sb.append("    <div class=\"hero-title\">\n")
         sb.append("      <div class=\"kicker\">🐸 轻记 · 奶蛙月度营业报告</div>\n")
         sb.append("      <h1>${d.year}年${d.month}月<br><span>奶蛙月度营业报告</span></h1>\n")
-        sb.append("      <p class=\"sub\">原版奶蛙 · 720p 3D · 5 种热门狂笑形态 · 有声音</p>\n")
+        sb.append("      <p class=\"sub\">原版奶蛙 · 720p 3D · 5 种热门狂笑形态 · 奶家人专属动画和音效</p>\n")
         sb.append("    </div>\n")
         sb.append("    <div class=\"grade-stamp gc-$gradeClass\"><span>奶蛙学评级</span><b>${esc(d.grade)}</b><em>${esc(d.gradeTitle)}</em></div>\n")
         sb.append("  </div>\n")
@@ -377,9 +406,10 @@ object MonthlyReportHtml {
         sb.append("  </div>\n")
         sb.append("</section>\n")
 
-        // 奶家人图鉴
+        // 奶家人图鉴（v1.45：每位都有专属点击动画 + 专属音效/音乐）
         sb.append("<section class=\"card family\">\n")
-        sb.append("  <div class=\"sec-head\"><h2>奶家人月度图鉴</h2><span>全网呼叫奶家人</span></div>\n")
+        sb.append("  <div class=\"sec-head\"><h2>奶家人月度图鉴</h2><span>点我有专属音效</span></div>\n")
+        sb.append("  <div class=\"fam-tip\">👆 点每位奶家人：专属动画 + 专属音效/音乐（8 位各不相同）</div>\n")
         sb.append("  <div class=\"fam-grid\">\n").append(familyHtml).append("\n  </div>\n")
         sb.append("</section>\n")
 
@@ -396,7 +426,7 @@ object MonthlyReportHtml {
         sb.append("  <div class=\"cuddle\">如果全世界都欺负你，那奶蛙抱抱你。<br>下月继续吃好喝好身体好！</div>\n")
         sb.append("</section>\n")
 
-        sb.append("<footer>奶蛙形象、720p 3D 动画与原声：milkyfrog.com 官网（原片裁剪）<br>轻记 × 奶蛙 · 本地生成 · 不联网不上传<br>生成于 $generatedText · 仅供个人娱乐的粉丝二创，非官方产品</footer>\n")
+        sb.append("<footer>奶蛙形象、720p 3D 动画与原声：milkyfrog.com 官网（原片裁剪）<br>奶家人原画：官网奶氏家族 · 专属动画与专属音效/音乐：轻记本地原创合成<br>轻记 × 奶蛙 · 本地生成 · 不联网不上传<br>生成于 $generatedText · 仅供个人娱乐的粉丝二创，非官方产品</footer>\n")
         sb.append("</main>\n")
         sb.append("<script>\n").append(JS).append("\n</script>\n")
         sb.append("</body>\n</html>\n")
@@ -486,15 +516,67 @@ body{min-height:100vh;overflow-x:hidden;background-image:radial-gradient(rgba(30
 .hl-body small{font-size:10px;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .hl-amt{flex:none;font-size:15px;font-weight:900;white-space:nowrap}
 
+.fam-tip{font-size:10px;font-weight:800;color:var(--olive);background:var(--cream);border:2px dashed rgba(30,27,18,.35);border-radius:12px;padding:6px 8px;margin:-2px 0 10px;line-height:1.45}
 .fam-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.fam-card{background:var(--cream);border:2.5px solid var(--ink);border-radius:18px;padding:8px 9px 11px;display:flex;flex-direction:column;align-items:flex-start;min-width:0;position:relative;overflow:hidden}
+.fam-card{background:var(--cream);border:2.5px solid var(--ink);border-radius:18px;padding:8px 9px 10px;display:flex;flex-direction:column;align-items:flex-start;min-width:0;position:relative;overflow:visible;cursor:pointer;outline:none;transition:transform .12s ease,box-shadow .16s ease;user-select:none;-webkit-user-select:none;-webkit-tap-highlight-color:transparent}
 .fam-card:nth-child(4n+1){background:#FFF2C2} .fam-card:nth-child(4n+2){background:#E8F6E1} .fam-card:nth-child(4n+3){background:#FFE8EE} .fam-card:nth-child(4n){background:#FFFDF4}
-.fam-art{width:98px;height:98px;align-self:center;margin:0 0 2px;display:flex;align-items:center;justify-content:center}
-.fam-img{width:100%;height:100%;object-fit:contain;display:block;filter:drop-shadow(0 4px 0 rgba(30,27,18,.10))}
+.fam-card:active{transform:translate(1px,1px)}
+.fam-card:focus-visible{outline:3px dashed var(--ink);outline-offset:3px}
+.fam-card.is-playing{transform:translateY(-2px);box-shadow:0 0 0 3px var(--butter-deep),4px 4px 0 var(--ink);z-index:30}
+.fam-art{width:98px;height:98px;align-self:center;margin:8px 0 2px;display:flex;align-items:center;justify-content:center;position:relative}
+.fam-img{width:100%;height:100%;object-fit:contain;display:block;filter:drop-shadow(0 4px 0 rgba(30,27,18,.10));transform-origin:50% 88%;will-change:transform}
+.fam-card[data-fam="egg"] .fam-img{animation:famEggIdle 3.4s ease-in-out infinite}
+.fam-card[data-fam="mouse"] .fam-img{animation:famMouseIdle 2.8s ease-in-out infinite}
+.fam-card[data-fam="bean"] .fam-img{animation:famBeanIdle 2.2s ease-in-out infinite}
+.fam-card[data-fam="dog"] .fam-img{animation:famDogIdle 2.6s ease-in-out infinite}
+.fam-card[data-fam="fen"] .fam-img{animation:famFenIdle 2.4s ease-in-out infinite}
+.fam-card[data-fam="chicken"] .fam-img{animation:famChickenIdle 2.7s ease-in-out infinite}
+.fam-card[data-fam="dounai"] .fam-img{animation:famDounaiIdle 3.1s ease-in-out infinite}
+.fam-card[data-fam="xiaowa"] .fam-img{animation:famXiaowaIdle 2.9s ease-in-out infinite}
+.fam-card.is-playing .fam-img{animation-duration:2.8s;animation-timing-function:ease-in-out;animation-iteration-count:1;animation-fill-mode:both}
+.fam-card.is-playing[data-fam="egg"] .fam-img{animation-name:famEggPlay}
+.fam-card.is-playing[data-fam="mouse"] .fam-img{animation-name:famMousePlay}
+.fam-card.is-playing[data-fam="bean"] .fam-img{animation-name:famBeanPlay}
+.fam-card.is-playing[data-fam="dog"] .fam-img{animation-name:famDogPlay}
+.fam-card.is-playing[data-fam="fen"] .fam-img{animation-name:famFenPlay}
+.fam-card.is-playing[data-fam="chicken"] .fam-img{animation-name:famChickenPlay}
+.fam-card.is-playing[data-fam="dounai"] .fam-img{animation-name:famDounaiPlay}
+.fam-card.is-playing[data-fam="xiaowa"] .fam-img{animation-name:famXiaowaPlay}
+.fam-badge{position:absolute;right:-3px;top:2px;width:23px;height:23px;border-radius:50%;background:var(--ink);color:var(--butter);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:900;line-height:1;box-shadow:2px 2px 0 rgba(30,27,18,.18);transform:rotate(8deg);pointer-events:none;transition:background .15s,color .15s}
+.fam-card.is-playing .fam-badge{background:var(--butter);color:var(--ink);animation:famBadgePop .55s cubic-bezier(.2,1.5,.4,1) both}
+.fam-bubble{position:absolute;left:50%;top:-36px;transform:translate(-50%,8px) scale(.7);background:var(--white);border:2.5px solid var(--ink);border-radius:999px;padding:2px 8px;font-size:10px;font-weight:900;white-space:nowrap;opacity:0;z-index:5;pointer-events:none;transition:opacity .14s ease,transform .18s cubic-bezier(.2,1.5,.4,1)}
+.fam-card.is-playing .fam-bubble{opacity:1;transform:translate(-50%,0) scale(1)}
+.fam-notes{position:absolute;inset:0;pointer-events:none;z-index:4;overflow:visible}
+.fam-notes i{position:absolute;left:44%;bottom:16%;font-style:normal;font-weight:900;font-size:17px;line-height:1;color:var(--olive);text-shadow:0 1px 0 var(--white);opacity:0}
+.fam-card.is-playing .fam-notes i{animation:famNote 1.25s ease-out both}
+.fam-notes i:nth-child(1){--nx:-17px;animation-delay:.02s}
+.fam-notes i:nth-child(2){--nx:1px;animation-delay:.22s;color:#C2607A;font-size:18px}
+.fam-notes i:nth-child(3){--nx:18px;animation-delay:.42s}
 .fam-tag{font-size:9px;font-weight:800;color:var(--olive);background:var(--white);border:2px solid var(--ink);border-radius:999px;padding:2px 7px;margin-top:0;position:relative}
 .fam-name{font-size:16px;font-weight:900;margin-top:5px}
 .fam-stat{font-size:10px;font-weight:800;line-height:1.35;margin-top:2px;word-break:break-all}
 .fam-line{font-size:10px;font-weight:600;color:var(--muted);line-height:1.45;margin-top:4px}
+.fam-snd{margin-top:5px;font-size:9px;font-weight:800;line-height:1.25;color:var(--olive);background:rgba(255,253,244,.72);border:1.5px dashed rgba(30,27,18,.35);border-radius:999px;padding:2px 7px;transition:background .15s,color .15s,border-color .15s}
+.fam-card.is-playing .fam-snd{background:var(--butter);color:var(--ink);border-style:solid;border-color:var(--ink)}
+.fam-audio{display:none}
+@keyframes famEggIdle{0%,100%{transform:rotate(-2.5deg)}50%{transform:rotate(2.5deg) translateY(-2px)}}
+@keyframes famEggPlay{0%{transform:rotate(0) translateY(0) scale(1)}14%{transform:rotate(-16deg) translateY(-12px) scale(1.07,.93)}28%{transform:rotate(14deg) translateY(0) scale(.93,1.07)}42%{transform:rotate(-12deg) translateY(-8px) scale(1.05,.95)}56%{transform:rotate(12deg) translateY(0) scale(.95,1.05)}70%{transform:rotate(-10deg) translateY(-10px) scale(1.06,.94)}84%{transform:rotate(7deg) translateY(0) scale(.97,1.03)}100%{transform:rotate(0) translateY(0) scale(1)}}
+@keyframes famMouseIdle{0%,72%,100%{transform:translateX(0)}78%{transform:translateX(-3px)}84%{transform:translateX(3px)}90%{transform:translateX(-2px)}}
+@keyframes famMousePlay{0%{transform:translateX(0) scale(1)}10%{transform:translateX(-16px) rotate(-5deg) scale(1.03,.97)}20%{transform:translateX(16px) rotate(5deg) scale(.97,1.03)}30%{transform:translateX(-18px) rotate(-4deg)}40%{transform:translateX(18px) rotate(4deg)}50%{transform:translateX(0) scale(1.08,.92)}58%{transform:translateX(0) scale(.93,1.07)}66%{transform:translateX(0) scale(1.07,.93)}74%{transform:translateX(0) scale(.95,1.05)}82%{transform:translateX(-10px) rotate(-3deg)}90%{transform:translateX(10px) rotate(3deg)}100%{transform:translateX(0) scale(1)}}
+@keyframes famBeanIdle{0%,100%{transform:translateY(0) scale(1,1)}50%{transform:translateY(-3px) scale(1.03,.97)}}
+@keyframes famBeanPlay{0%{transform:translateY(0) scale(1.16,.84)}12%{transform:translateY(-16px) rotate(-8deg) scale(.9,1.1)}24%{transform:translateY(0) rotate(0) scale(1.16,.84)}34%{transform:translateY(-3px) scale(1,.98)}46%{transform:translateY(-18px) rotate(10deg) scale(.88,1.12)}60%{transform:translateY(0) rotate(0) scale(1.18,.82)}72%{transform:translateY(-8px) rotate(-4deg) scale(.96,1.04)}84%{transform:translateY(0) scale(1.08,.92)}100%{transform:translateY(0) scale(1)}}
+@keyframes famDogIdle{0%,100%{transform:rotate(-3.5deg)}50%{transform:rotate(3.5deg) translateY(-2px)}}
+@keyframes famDogPlay{0%{transform:translateY(0) rotate(0) scale(1)}10%{transform:translateY(-5px) scale(1.08,.92) rotate(-6deg)}25%{transform:translateY(-15px) rotate(180deg) scale(.96,1.04)}40%{transform:translateY(0) rotate(360deg) scale(1.12,.88)}46%{transform:translateY(0) rotate(360deg) scale(.94,1.06)}62%{transform:translateY(-14px) rotate(540deg) scale(1.02,.98)}78%{transform:translateY(0) rotate(720deg) scale(1.12,.88)}86%{transform:translateY(-4px) rotate(720deg) scale(1.04,.96)}100%{transform:translateY(0) rotate(720deg) scale(1)}}
+@keyframes famFenIdle{0%,100%{transform:translateX(0)}25%{transform:translateX(-2px)}75%{transform:translateX(2px)}}
+@keyframes famFenPlay{0%{transform:rotate(0) translateY(0) scale(1)}10%{transform:rotate(-7deg) translateY(-7px) scale(1.05,.95)}20%{transform:rotate(7deg) translateY(0) scale(.96,1.04)}30%{transform:rotate(-6deg) translateY(-5px)}40%{transform:rotate(6deg) translateY(0)}50%{transform:rotate(0) translateY(-10px) scale(1.1,.9)}60%{transform:rotate(0) translateY(0) scale(.92,1.08)}68%{transform:rotate(-4deg) translateY(-6px) scale(1.04,.96)}76%{transform:rotate(4deg) translateY(0) scale(.97,1.03)}86%{transform:rotate(-3deg) translateY(-4px)}100%{transform:rotate(0) translateY(0) scale(1)}}
+@keyframes famChickenIdle{0%,100%{transform:translateY(0) rotate(0)}45%{transform:translateY(-2px) rotate(-2deg)}55%{transform:translateY(1px) rotate(3deg)}}
+@keyframes famChickenPlay{0%{transform:translateY(0) rotate(0) scale(1)}10%{transform:translateY(-16px) rotate(-6deg) scale(1.05,.95)}20%{transform:translateY(0) rotate(8deg) scale(.95,1.05)}30%{transform:translateY(-14px) rotate(5deg)}40%{transform:translateY(1px) rotate(11deg) scale(1.03,.97)}48%{transform:translateY(-7px) rotate(-2deg)}58%{transform:translateY(0) rotate(-5deg)}68%{transform:translateY(-12px) rotate(2deg) scale(.98,1.02)}78%{transform:translateY(1px) rotate(8deg) scale(1.04,.96)}88%{transform:translateY(-5px) rotate(0)}100%{transform:translateY(0) rotate(0) scale(1)}}
+@keyframes famDounaiIdle{0%,100%{transform:rotate(-3deg) translateY(0)}50%{transform:rotate(3deg) translateY(-2px)}}
+@keyframes famDounaiPlay{0%{transform:rotate(0) translateX(0) scale(1)}12%{transform:rotate(-11deg) translateX(-5px) translateY(-6px) scale(1.03,.97)}24%{transform:rotate(11deg) translateX(5px) translateY(0) scale(.97,1.03)}36%{transform:rotate(-9deg) translateX(-4px) translateY(-6px)}48%{transform:rotate(9deg) translateX(4px) translateY(0)}60%{transform:rotate(-6deg) translateX(-2px) translateY(-8px) scale(1.05,.95)}72%{transform:rotate(6deg) translateX(2px) translateY(0) scale(.97,1.03)}84%{transform:rotate(-4deg) translateY(-4px)}100%{transform:rotate(0) translateY(0) scale(1)}}
+@keyframes famXiaowaIdle{0%,100%{transform:scale(1)}50%{transform:scale(1.035,.965)}}
+@keyframes famXiaowaPlay{0%{transform:translateY(0) scale(1.12,.88)}14%{transform:translateY(-16px) rotate(-4deg) scale(.9,1.1)}28%{transform:translateY(0) rotate(0) scale(1.14,.86)}40%{transform:translateY(-3px) scale(1,.98)}52%{transform:translateY(-10px) rotate(4deg) scale(.94,1.06)}64%{transform:translateY(0) rotate(0) scale(1.12,.88)}76%{transform:translateY(-5px) rotate(-2deg) scale(1.02,.98)}88%{transform:translateY(0) scale(1.04,.96)}100%{transform:translateY(0) scale(1)}}
+@keyframes famNote{0%{opacity:0;transform:translate(0,0) rotate(-14deg) scale(.55)}18%{opacity:1}62%{opacity:1}100%{opacity:0;transform:translate(var(--nx,12px),-48px) rotate(18deg) scale(1.15)}}
+@keyframes famBadgePop{0%{transform:scale(.55) rotate(-28deg)}55%{transform:scale(1.3) rotate(10deg)}100%{transform:scale(1.08) rotate(0)}}
 
 .grade-card{background:var(--butter)}
 .grade-card.gc-ap{background:linear-gradient(160deg,#FFE8A3,#FFD25A)}
@@ -514,10 +596,12 @@ footer{text-align:center;font-size:10px;font-weight:600;color:var(--muted);line-
 @media (max-width:360px){
   .hero-title h1{font-size:25px}.grade-stamp{min-width:78px}.stat b{font-size:17px}
   .fam-grid{gap:8px}.fam-card{padding:8px}.fam-name{font-size:15px}.fam-art{width:86px;height:86px}
+  .fam-snd{font-size:8px;padding:2px 6px}.fam-tip{font-size:9px}
   .frog-btn{width:min(56vw,204px)}.actions{gap:6px}.chip{font-size:10px;padding:5px 8px}
 }
 @media (prefers-reduced-motion:reduce){
-  .ticker-track,.frog-idle,.hint{animation:none!important}
+  .ticker-track,.frog-idle,.hint,.fam-img,.fam-card.is-playing .fam-badge{animation:none!important}
+  .fam-notes i{display:none}
 }
 """.trimIndent()
 
@@ -531,6 +615,10 @@ footer{text-align:center;font-size:10px;font-weight:600;color:var(--muted);line-
   var beans = document.getElementById('beans');
   var audio = document.getElementById('laughAudio');
   var chips = Array.prototype.slice.call(document.querySelectorAll('.chip'));
+  var famCards = Array.prototype.slice.call(document.querySelectorAll('.fam-card'));
+  var famAudios = Array.prototype.slice.call(document.querySelectorAll('.fam-audio'));
+  var FAMILY_MS = 3000;
+  var famTimer = null;
   // v1.44：milkyfrog.com 官网 720p 原片的 5 段热门形态（单位：秒，时间轴与原片一致）
   var ACTIONS = [
     { name: '仰头捧腹', start: 1.50, end: 3.62, loop: true, bubble: '哈哈哈哈！' },
@@ -672,7 +760,40 @@ footer{text-align:center;font-size:10px;font-weight:600;color:var(--muted);line-
     }
   });
 
+  // v1.45：奶家人专属动画与专属音效/音乐。点一位奶家人时先停掉主奶蛙和其他奶家人，保证同时只响一首
+  function stopFamily() {
+    if (famTimer) { clearTimeout(famTimer); famTimer = null; }
+    for (var i = 0; i < famCards.length; i++) famCards[i].classList.remove('is-playing');
+    for (var j = 0; j < famAudios.length; j++) {
+      try { famAudios[j].pause(); famAudios[j].currentTime = 0; } catch (e) {}
+    }
+  }
+
+  function playFamily(card) {
+    var famAudio = card.querySelector('.fam-audio');
+    if (playing) stopLaughing();
+    if (audio) { try { audio.pause(); audio.currentTime = 0; } catch (e) {} }
+    stopFamily();
+    // 连点同一位奶家人也要从第一帧重新播放专属动画
+    card.classList.remove('is-playing');
+    void card.offsetWidth;
+    card.classList.add('is-playing');
+    if (famAudio) {
+      try {
+        famAudio.currentTime = 0;
+        var p = famAudio.play();
+        if (p && p.catch) p.catch(function () {});
+      } catch (e) {}
+    }
+    famTimer = setTimeout(function () {
+      card.classList.remove('is-playing');
+      if (famAudio) { try { famAudio.pause(); famAudio.currentTime = 0; } catch (e) {} }
+      famTimer = null;
+    }, FAMILY_MS);
+  }
+
   function onFrogClick() {
+    stopFamily();
     var now = Date.now();
     clicks = clicks.filter(function (t) { return now - t < 4500; });
     clicks.push(now);
@@ -695,6 +816,7 @@ footer{text-align:center;font-size:10px;font-weight:600;color:var(--muted);line-
   for (var i = 0; i < chips.length; i++) {
     (function (chip) {
       chip.addEventListener('click', function () {
+        stopFamily();
         var idx = parseInt(chip.getAttribute('data-act'), 10) || 0;
         nextAction = (idx + 1) % ACTIONS.length;
         runAction(idx);
@@ -702,9 +824,27 @@ footer{text-align:center;font-size:10px;font-weight:600;color:var(--muted);line-
       });
     })(chips[i]);
   }
+
+  function onFamilyKey(e) {
+    var k = e.key || '';
+    if (k === 'Enter' || k === ' ' || k === 'Spacebar' || e.keyCode === 13 || e.keyCode === 32) {
+      if (e.preventDefault) e.preventDefault();
+      playFamily(this);
+    }
+  }
+  for (var f = 0; f < famCards.length; f++) {
+    (function (card) {
+      card.addEventListener('click', function () { playFamily(card); });
+      card.addEventListener('keydown', onFamilyKey);
+    })(famCards[f]);
+  }
+
   // 离开/回到后台时停止视频与声音，避免后台继续播放
   document.addEventListener('visibilitychange', function () {
-    if (document.hidden && playing) stopLaughing();
+    if (document.hidden) {
+      if (playing) stopLaughing();
+      stopFamily();
+    }
   });
 })();
 """.trimIndent()
