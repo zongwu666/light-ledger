@@ -117,16 +117,15 @@ class V147CatchupFixTest {
     }
 
     @Test
-    fun manualCatchupAlwaysChecksBothInstalledPlatformsIgnoringNoticeSwitches() {
-        assertEquals(listOf("wechat", "alipay"), CatchupPolicy.manualCatchupSources(emptyList(), true, true))
+    fun manualCatchupAlwaysChecksBothPlatformsWithoutPackageFiltering() {
+        // v1.48：手动补漏不再按 PackageManager 探测结果过滤平台，默认两个都查
+        assertEquals(listOf("wechat", "alipay"), CatchupPolicy.manualCatchupSources(emptyList()))
         assertEquals(
             listOf("wechat", "alipay"),
-            CatchupPolicy.manualCatchupSources(listOf("wechat", "alipay"), true, true),
+            CatchupPolicy.manualCatchupSources(listOf("wechat", "alipay")),
         )
-        assertEquals(listOf("alipay"), CatchupPolicy.manualCatchupSources(emptyList(), false, true))
-        assertEquals(listOf("wechat"), CatchupPolicy.manualCatchupSources(emptyList(), true, false))
-        assertTrue(CatchupPolicy.manualCatchupSources(emptyList(), false, false).isEmpty())
+        assertEquals(listOf("alipay"), CatchupPolicy.manualCatchupSources(listOf("alipay")))
         // 去重、过滤未知平台
-        assertEquals(listOf("wechat"), CatchupPolicy.manualCatchupSources(listOf("wechat", "wechat", "jd"), true, true))
+        assertEquals(listOf("wechat"), CatchupPolicy.manualCatchupSources(listOf("wechat", "wechat", "jd")))
     }
 }
