@@ -21,6 +21,19 @@ data class ChangelogEntry(
 object Changelog {
     val entries: List<ChangelogEntry> = listOf(
         ChangelogEntry(
+            versionCode = 45,
+            versionName = "1.44",
+            date = "2026-12-29",
+            title = "奶蛙月报画质大升级：180p 低清 GIF 换成官网 720p 3D 原片，5 种热门狂笑形态随便换",
+            points = listOf(
+                "画质升级：删掉原来 180×180 的捧腹大笑 GIF，改用 milkyfrog.com 官网 720p（720×900）3D 原片；正片叠底把白底融进奶油舞台，角色边缘干净、立体质感拉满，单份月报仍完全离线",
+                "动画类型从 1 种变 5 种热门形态：点奶蛙会轮换播放「仰头捧腹」「弯腰狂笑」「抱头大笑」「后仰大笑」「笑到躺地蹬腿」，下方 5 个按钮也可以直接点选；每段都配官网 4.3 秒狂笑原声，连点 5 下仍触发奶豆彩蛋",
+                "动作衔接与 WebView 兼容：循环段在原声 4.4 秒内自动接续播放，躺地段播完会定格在最后一笑等声音收尾，再回到静止立绘；切到后台自动停止视频和声音，不偷跑流量也不后台响。视频改用 H.264 Baseline 编码——实测 High profile 在 Android WebView 上会解码失败导致整页白屏",
+                "旧月报自动升级：v1.42 手绘 SVG 和 v1.43 低清 GIF 月报打开查看时都会自动按 v1.44 重新生成；素材仍全部打包在 APK 内并内联为 data URI，同时移除了不再使用的 laugh.gif",
+                "验证：删除过时的 V143 GIF 测试，新增 V144Monthly3DTest（720p MP4 容器/H.264 Baseline 校验、5 段动作时间轴、只内联一次视频与音频、无 GIF 残留、体积区间），全量单元测试与 Edge Chromium、Android 模拟器真实 WebView 实测",
+            ),
+        ),
+        ChangelogEntry(
             versionCode = 44,
             versionName = "1.43",
             date = "2026-12-28",

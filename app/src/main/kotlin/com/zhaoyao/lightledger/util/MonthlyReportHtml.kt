@@ -6,18 +6,18 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * v1.43：把一份奶蛙月度总结渲染成完全离线的单文件 HTML（CSS/JS/原版透明图片/原版 GIF/原声全部内联，无外部请求）。
+ * v1.44：把一份奶蛙月度总结渲染成完全离线的单文件 HTML（CSS/JS/原版透明图片/720p 3D 原片/原声全部内联，无外部请求）。
  *
- * 与 v1.42 的区别：
- * - 不再使用任何手绘 SVG 奶蛙 / 奶家人，改用 milkyfrog.com 官网「奶氏家族」的透明底单人原图（内联 base64）。
- * - 点一下主奶蛙：播放 naiwa.meme 的「奶蛙捧腹大笑」透明循环 GIF（每次点击从头播放，约两轮）+
- *   milkyfrog.com 官网交互演示里的 4.3s 狂笑原声。
- * - 连点 5 下保留奶豆彩蛋（奶豆从奶蛙身边飞出来），但不再伪造 CSS 捧腹动画。
- * 所有用户数据（商户 / 分类名等）都做 HTML 转义，防止备注里的尖括号破坏页面。
+ * 与 v1.43 的区别：
+ * - 删掉 180×180 的低清 GIF，改用 milkyfrog.com 官网 720×900 的 3D 原片（同一份原片含 5 段热门形态）：
+ *   仰头捧腹大笑、弯腰捂肚狂笑、抱头大笑、后仰大笑、笑到躺地蹬腿。
+ * - 点击奶蛙或下方 5 个形态按钮，`<video>` 精确跳到对应时间段播放；循环段在 4.4s 狂笑原声内自动重播，
+ *   躺地段播完后定格在最后一笑，再回到静止立绘。白底用 `mix-blend-mode:multiply` 融进奶油色小舞台。
+ * - 连点 5 下保留奶豆彩蛋；所有用户数据（商户 / 分类名等）仍做 HTML 转义。
  */
 object MonthlyReportHtml {
 
-    const val VERSION_MARKER = "lightledger-monthly-report:1.43"
+    const val VERSION_MARKER = "lightledger-monthly-report:1.44"
 
     private data class FamCard(
         val id: String,
@@ -66,6 +66,7 @@ object MonthlyReportHtml {
 
     private fun mimeOf(name: String): String = when {
         name.endsWith(".webp") -> "image/webp"
+        name.endsWith(".mp4") -> "video/mp4"
         name.endsWith(".gif") -> "image/gif"
         name.endsWith(".mp3") -> "audio/mpeg"
         else -> "application/octet-stream"
@@ -280,11 +281,11 @@ object MonthlyReportHtml {
         } else "暂无"
         val verdictEsc = esc(d.verdict)
 
-        // v1.43：原版透明立绘 / 捧腹大笑 GIF / 狂笑原声一次性转成 data URI 内联，离线可用
+        // v1.44：原版透明立绘 / 官网 720p 3D 狂笑原片 / 狂笑原声一次性转成 data URI 内联，离线可用
         val uris = HashMap<String, String>(16)
         fun uri(name: String): String = uris.getOrPut(name) { dataUri(name, assets) }
         val idleUri = uri("idle.webp")
-        val laughGifUri = uri("laugh.gif")
+        val streamUri = uri("laugh_stream.mp4")
         val audioUri = uri("laugh.mp3")
 
         val familyHtml = familyCards(d).joinToString("\n") { card ->
@@ -318,25 +319,32 @@ object MonthlyReportHtml {
         <div class="ticker"><div class="ticker-track">全网呼叫奶家人 ✦ 一奶同心 ✦ 奶蛙月度营业报告 ✦ 吃好喝好身体好 ✦ 奶蛙抱抱你 ✦ 触之即笑 ✦ 全网呼叫奶家人 ✦ 一奶同心 ✦ 奶蛙月度营业报告 ✦ 吃好喝好身体好 ✦ 奶蛙抱抱你 ✦ 触之即笑 ✦&nbsp;</div></div>
         """.trimIndent()).append('\n')
 
-        // 头图卡片：标题 + 评级贴纸 + 可点击的原版奶蛙（静止立绘 / 捧腹大笑 GIF + 原声）
+        // 头图卡片：标题 + 评级贴纸 + 可点击的 720p 原版 3D 奶蛙（5 段热门狂笑形态 + 原声）
         sb.append("<header class=\"hero-card\">\n")
         sb.append("  <div class=\"hero-top\">\n")
         sb.append("    <div class=\"hero-title\">\n")
         sb.append("      <div class=\"kicker\">🐸 轻记 · 奶蛙月度营业报告</div>\n")
         sb.append("      <h1>${d.year}年${d.month}月<br><span>奶蛙月度营业报告</span></h1>\n")
-        sb.append("      <p class=\"sub\">原版奶蛙 · 触之即笑 · 有声音</p>\n")
+        sb.append("      <p class=\"sub\">原版奶蛙 · 720p 3D · 5 种热门狂笑形态 · 有声音</p>\n")
         sb.append("    </div>\n")
         sb.append("    <div class=\"grade-stamp gc-$gradeClass\"><span>奶蛙学评级</span><b>${esc(d.grade)}</b><em>${esc(d.gradeTitle)}</em></div>\n")
         sb.append("  </div>\n")
         sb.append("  <div class=\"frog-stage\" id=\"stage\">\n")
         sb.append("    <div class=\"bubble show\" id=\"bubble\">点我！点我！</div>\n")
         sb.append("    <div class=\"beans\" id=\"beans\"></div>\n")
-        sb.append("    <button class=\"frog-btn\" id=\"frog\" type=\"button\" aria-label=\"点一下奶蛙，播放原版捧腹大笑和狂笑原声\">\n")
+        sb.append("    <button class=\"frog-btn\" id=\"frog\" type=\"button\" aria-label=\"点一下奶蛙，播放 720p 原版 3D 狂笑，每点一下换一种热门形态\">\n")
         sb.append("      <img class=\"frog-img frog-idle\" id=\"frogIdle\" src=\"$idleUri\" alt=\"奶蛙\" draggable=\"false\">\n")
-        sb.append("      <img class=\"frog-img frog-laugh\" id=\"frogLaugh\" src=\"$laughGifUri\" alt=\"奶蛙捧腹大笑\" draggable=\"false\">\n")
+        sb.append("      <span class=\"frog-screen\" id=\"frogScreen\" aria-hidden=\"true\"><video id=\"frogVideo\" muted playsinline webkit-playsinline preload=\"auto\" src=\"$streamUri\"></video></span>\n")
         sb.append("    </button>\n")
         sb.append("    <audio id=\"laughAudio\" preload=\"auto\" src=\"$audioUri\"></audio>\n")
-        sb.append("    <div class=\"hint\" id=\"hint\">👆 点一下奶蛙，原版捧腹大笑 + 狂笑原声 <span>· 连点 5 下有惊喜</span></div>\n")
+        sb.append("    <div class=\"actions\" id=\"actions\" role=\"group\" aria-label=\"热门奶蛙 3D 形态\">\n")
+        sb.append("      <button class=\"chip is-on\" type=\"button\" data-act=\"0\" aria-pressed=\"true\">😂 仰头捧腹</button>\n")
+        sb.append("      <button class=\"chip\" type=\"button\" data-act=\"1\" aria-pressed=\"false\">🤣 弯腰狂笑</button>\n")
+        sb.append("      <button class=\"chip\" type=\"button\" data-act=\"2\" aria-pressed=\"false\">🤯 抱头大笑</button>\n")
+        sb.append("      <button class=\"chip\" type=\"button\" data-act=\"3\" aria-pressed=\"false\">😆 后仰大笑</button>\n")
+        sb.append("      <button class=\"chip\" type=\"button\" data-act=\"4\" aria-pressed=\"false\">🤣 躺地蹬腿</button>\n")
+        sb.append("    </div>\n")
+        sb.append("    <div class=\"hint\" id=\"hint\">👆 点奶蛙换形态，或点上面 5 个按钮 <span>· 连点 5 下有惊喜</span></div>\n")
         sb.append("  </div>\n")
         sb.append("  <div class=\"quote\">《山海经·奶蛙志》：其鸣如人捧腹，见则天下大笑。<small>（网友二创 · 虚构演绎）</small></div>\n")
         sb.append("</header>\n")
@@ -388,7 +396,7 @@ object MonthlyReportHtml {
         sb.append("  <div class=\"cuddle\">如果全世界都欺负你，那奶蛙抱抱你。<br>下月继续吃好喝好身体好！</div>\n")
         sb.append("</section>\n")
 
-        sb.append("<footer>奶蛙形象与原声：milkyfrog.com 官网 · 捧腹大笑动图：naiwa.meme<br>轻记 × 奶蛙 · 本地生成 · 不联网不上传<br>生成于 $generatedText · 仅供个人娱乐的粉丝二创，非官方产品</footer>\n")
+        sb.append("<footer>奶蛙形象、720p 3D 动画与原声：milkyfrog.com 官网（原片裁剪）<br>轻记 × 奶蛙 · 本地生成 · 不联网不上传<br>生成于 $generatedText · 仅供个人娱乐的粉丝二创，非官方产品</footer>\n")
         sb.append("</main>\n")
         sb.append("<script>\n").append(JS).append("\n</script>\n")
         sb.append("</body>\n</html>\n")
@@ -426,25 +434,31 @@ body{min-height:100vh;overflow-x:hidden;background-image:radial-gradient(rgba(30
 .grade-stamp em{display:block;font-size:9px;font-style:normal;font-weight:700;margin-top:2px}
 .grade-stamp.gc-ap{background:#E7543D;color:#FFFDF4} .grade-stamp.gc-a{background:#83CC73;color:#1E1B12} .grade-stamp.gc-c{background:#F4A7B9;color:#1E1B12} .grade-stamp.gc-x{background:var(--ink);color:var(--butter)}
 
-.frog-stage{position:relative;padding:36px 0 0;text-align:center;user-select:none;-webkit-user-select:none}
-.frog-btn{position:relative;display:inline-block;width:min(64vw,252px);aspect-ratio:1/1;border:0;background:transparent;padding:0;margin:0;cursor:pointer;line-height:0;outline:none}
-.frog-btn:focus-visible{outline:3px dashed var(--ink);outline-offset:4px}
-.frog-img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;transition:opacity .07s linear;filter:drop-shadow(0 8px 0 rgba(30,27,18,.10))}
+.frog-stage{position:relative;padding:40px 0 0;text-align:center;user-select:none;-webkit-user-select:none}
+.frog-btn{position:relative;display:inline-block;width:min(60vw,240px);aspect-ratio:4/5;border:0;background:transparent;padding:0;margin:0;cursor:pointer;line-height:0;outline:none}
+.frog-btn:focus-visible{outline:3px dashed var(--ink);outline-offset:6px;border-radius:18px}
+.frog-img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;pointer-events:none;transition:opacity .08s linear;filter:drop-shadow(0 8px 0 rgba(30,27,18,.10))}
 .frog-idle{opacity:1;transform-origin:50% 92%;animation:breathe 2.8s ease-in-out infinite}
-.frog-laugh{opacity:0;transform:scale(1.24) translateY(-2%)}
 .frog-btn.is-laughing .frog-idle{opacity:0;animation:none}
-.frog-btn.is-laughing .frog-laugh{opacity:1}
+.frog-screen{position:absolute;inset:-5% -6%;z-index:3;border-radius:26px;background:#FFFDF4;overflow:hidden;opacity:0;transform:scale(.94);pointer-events:none;box-shadow:inset 0 0 0 3px rgba(30,27,18,.08),0 8px 0 rgba(30,27,18,.08);transition:opacity .10s linear,transform .18s cubic-bezier(.2,.9,.3,1.25)}
+.frog-btn.is-laughing .frog-screen{opacity:1;transform:scale(1)}
+.frog-screen video{display:block;width:100%;height:100%;object-fit:cover;background:#FFFDF4;mix-blend-mode:multiply;pointer-events:none}
 @keyframes breathe{0%,100%{transform:translateY(0) scale(1)}50%{transform:translateY(-4px) scale(1.015)}}
 
-.bubble{position:absolute;left:50%;top:0;transform:translate(-50%,6px) scale(.8);background:var(--white);border:3px solid var(--ink);border-radius:18px;padding:7px 12px;font-size:14px;font-weight:900;box-shadow:3px 3px 0 var(--ink);opacity:0;pointer-events:none;transition:opacity .16s,transform .18s cubic-bezier(.2,1.4,.4,1);z-index:5;white-space:nowrap;max-width:92%}
+.bubble{position:absolute;left:50%;top:0;transform:translate(-50%,6px) scale(.8);background:var(--white);border:3px solid var(--ink);border-radius:18px;padding:7px 12px;font-size:14px;font-weight:900;box-shadow:3px 3px 0 var(--ink);opacity:0;pointer-events:none;transition:opacity .16s,transform .18s cubic-bezier(.2,1.4,.4,1);z-index:7;white-space:nowrap;max-width:92%}
 .bubble::after{content:"";position:absolute;left:50%;bottom:-10px;width:14px;height:14px;background:var(--white);border-right:3px solid var(--ink);border-bottom:3px solid var(--ink);transform:translateX(-50%) rotate(45deg)}
 .bubble.show{opacity:1;transform:translate(-50%,0) scale(1)}
-.beans{position:absolute;inset:0;pointer-events:none;overflow:visible;z-index:4}
+.beans{position:absolute;inset:0;pointer-events:none;overflow:visible;z-index:6}
 .bean{position:absolute;width:13px;height:17px;border-radius:50% 50% 46% 46%;border:2.5px solid var(--ink);animation:beanFly .9s ease-out forwards}
 .bean::before,.bean::after{content:"";position:absolute;top:6px;width:2.5px;height:2.5px;border-radius:50%;background:var(--ink)}
 .bean::before{left:2px}.bean::after{right:2px}
 @keyframes beanFly{0%{transform:translate(-50%,-50%) scale(.4) rotate(0);opacity:1}70%{opacity:1}100%{transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1) rotate(220deg);opacity:0}}
-.hint{margin-top:2px;font-size:12px;font-weight:800;color:var(--olive);animation:hintPulse 1.8s ease-in-out infinite}
+.actions{display:flex;flex-wrap:wrap;justify-content:center;gap:7px;margin:17px auto 0;max-width:330px;position:relative;z-index:5}
+.chip{appearance:none;border:2.5px solid var(--ink);border-radius:999px;background:var(--white);color:var(--ink);padding:5px 9px 5px 8px;font-family:inherit;font-size:11px;line-height:1.2;font-weight:900;cursor:pointer;box-shadow:2px 2px 0 var(--ink);white-space:nowrap;transition:transform .06s,box-shadow .06s,background .12s,color .12s;-webkit-tap-highlight-color:transparent}
+.chip:active{transform:translate(1px,1px);box-shadow:1px 1px 0 var(--ink)}
+.chip.is-on{background:var(--ink);color:var(--butter)}
+.chip:focus-visible{outline:2px dashed var(--ink);outline-offset:2px}
+.hint{margin-top:9px;font-size:11px;line-height:1.5;font-weight:800;color:var(--olive);animation:hintPulse 1.8s ease-in-out infinite}
 .hint span{font-weight:600;opacity:.75}
 @keyframes hintPulse{0%,100%{opacity:1}50%{opacity:.55}}
 .quote{margin-top:10px;border-top:2px dashed rgba(30,27,18,.25);padding-top:9px;text-align:center;font-size:11px;font-weight:700;color:var(--muted)}
@@ -500,6 +514,7 @@ footer{text-align:center;font-size:10px;font-weight:600;color:var(--muted);line-
 @media (max-width:360px){
   .hero-title h1{font-size:25px}.grade-stamp{min-width:78px}.stat b{font-size:17px}
   .fam-grid{gap:8px}.fam-card{padding:8px}.fam-name{font-size:15px}.fam-art{width:86px;height:86px}
+  .frog-btn{width:min(56vw,204px)}.actions{gap:6px}.chip{font-size:10px;padding:5px 8px}
 }
 @media (prefers-reduced-motion:reduce){
   .ticker-track,.frog-idle,.hint{animation:none!important}
@@ -509,19 +524,34 @@ footer{text-align:center;font-size:10px;font-weight:600;color:var(--muted);line-
     private val JS = """
 (function () {
   var frog = document.getElementById('frog');
+  var stage = document.getElementById('stage');
+  var video = document.getElementById('frogVideo');
   var bubble = document.getElementById('bubble');
   var hint = document.getElementById('hint');
   var beans = document.getElementById('beans');
   var audio = document.getElementById('laughAudio');
-  var gif = document.getElementById('frogLaugh');
-  var gifSrc = gif ? gif.getAttribute('src') : '';
+  var chips = Array.prototype.slice.call(document.querySelectorAll('.chip'));
+  // v1.44：milkyfrog.com 官网 720p 原片的 5 段热门形态（单位：秒，时间轴与原片一致）
+  var ACTIONS = [
+    { name: '仰头捧腹', start: 1.50, end: 3.62, loop: true, bubble: '哈哈哈哈！' },
+    { name: '弯腰狂笑', start: 3.55, end: 5.25, loop: true, bubble: '笑到直不起腰！' },
+    { name: '抱头大笑', start: 6.30, end: 8.62, loop: true, bubble: '头都要笑掉了！' },
+    { name: '后仰大笑', start: 10.30, end: 12.15, loop: true, bubble: '仰天大笑！' },
+    { name: '躺地蹬腿', start: 13.20, end: 17.42, loop: false, bubble: '笑到起不来！' }
+  ];
   var LAUGH_MS = 4400;
   var phrases = ['哈哈哈哈哈！', '安迪！', '哟齁齁齁！', '奶鼠奶鼠！', '卡脚先！', '已老实', '一奶同心！', '吃好喝好身体好', '触之即笑！'];
   var bubbleTimer = null;
-  var laughTimer = null;
+  var endTimer = null;
   var hintTimer = null;
+  var rafId = 0;
   var clicks = [];
-  var defaultHint = '👆 点一下奶蛙，原版捧腹大笑 + 狂笑原声 <span>· 连点 5 下有惊喜</span>';
+  var current = 0;
+  var nextAction = 0;
+  var playing = false;
+  var pendingAction = -1;
+  var loopGuardAt = 0;
+  var defaultHint = '👆 点奶蛙换形态，或点上面 5 个按钮 <span>· 连点 5 下有惊喜</span>';
 
   function say(text) {
     bubble.textContent = text;
@@ -551,21 +581,22 @@ footer{text-align:center;font-size:10px;font-weight:600;color:var(--muted);line-
     }
   }
 
-  // 原版捧腹大笑 GIF：每次点击都换一个新 img 节点加载同一份内联 GIF，保证从第 0 帧重新播放
-  function playOriginalGif() {
-    if (!gif || !gifSrc) return;
-    var fresh = gif.cloneNode(false);
-    fresh.removeAttribute('src');
-    fresh.id = 'frogLaugh';
-    fresh.className = 'frog-img frog-laugh';
-    fresh.alt = '奶蛙捧腹大笑';
-    fresh.draggable = false;
-    gif.parentNode.replaceChild(fresh, gif);
-    gif = fresh;
-    gif.src = gifSrc;
-    frog.classList.add('is-laughing');
-    if (laughTimer) clearTimeout(laughTimer);
-    laughTimer = setTimeout(function () { frog.classList.remove('is-laughing'); }, LAUGH_MS);
+  function syncChips() {
+    for (var i = 0; i < chips.length; i++) {
+      var on = i === current;
+      chips[i].classList.toggle('is-on', on);
+      chips[i].setAttribute('aria-pressed', on ? 'true' : 'false');
+    }
+  }
+
+  // 官网 720p 原片：从指定时间点开始播放，每次点击都重新定位
+  function startVideoAt(act) {
+    try { video.pause(); } catch (e) {}
+    try { video.currentTime = act.start; } catch (e) {}
+    try {
+      var p = video.play();
+      if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
   }
 
   // 官网原声：每次点击都从头播放
@@ -579,12 +610,75 @@ footer{text-align:center;font-size:10px;font-weight:600;color:var(--muted);line-
     } catch (e) {}
   }
 
-  function tap() {
+  function stopLaughing() {
+    playing = false;
+    stage.classList.remove('is-laughing');
+    frog.classList.remove('is-laughing');
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    try { video.pause(); } catch (e) {}
+  }
+
+  // 循环段到结尾后回到本段起点；躺地段播完就定格在最后一笑，等 4.4s 原声收尾
+  function guard() {
+    if (!playing) return;
+    var act = ACTIONS[current];
+    if (!act) return;
+    if (video.currentTime >= act.end - 0.03) {
+      if (act.loop) {
+        var now = Date.now();
+        if (now - loopGuardAt > 180) {
+          loopGuardAt = now;
+          try { video.currentTime = act.start; } catch (e) {}
+          try {
+            var p = video.play();
+            if (p && p.catch) p.catch(function () {});
+          } catch (e) {}
+        }
+      } else {
+        try { video.pause(); } catch (e) {}
+        return;
+      }
+    }
+    rafId = requestAnimationFrame(guard);
+  }
+
+  function runAction(index) {
+    var act = ACTIONS[index];
+    if (!act) return;
+    current = index;
+    playing = true;
+    pendingAction = -1;
+    syncChips();
+    stage.classList.add('is-laughing');
+    frog.classList.add('is-laughing');
+    if (video.readyState >= 1) {
+      startVideoAt(act);
+    } else {
+      pendingAction = index;
+      try { video.load(); } catch (e) {}
+    }
+    playOriginalSound();
+    if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+    rafId = requestAnimationFrame(guard);
+    if (endTimer) clearTimeout(endTimer);
+    endTimer = setTimeout(stopLaughing, LAUGH_MS);
+  }
+
+  video.addEventListener('loadedmetadata', function () {
+    if (pendingAction >= 0 && playing && pendingAction === current) {
+      var idx = pendingAction;
+      pendingAction = -1;
+      startVideoAt(ACTIONS[idx]);
+    }
+  });
+
+  function onFrogClick() {
     var now = Date.now();
     clicks = clicks.filter(function (t) { return now - t < 4500; });
     clicks.push(now);
-    playOriginalGif();
-    playOriginalSound();
+    var idx = nextAction;
+    nextAction = (nextAction + 1) % ACTIONS.length;
+    runAction(idx);
     if (clicks.length >= 5) {
       clicks = [];
       say('一奶同心！奶家人集合！');
@@ -593,19 +687,25 @@ footer{text-align:center;font-size:10px;font-weight:600;color:var(--muted);line-
       if (hintTimer) clearTimeout(hintTimer);
       hintTimer = setTimeout(function () { hint.innerHTML = defaultHint; }, 3800);
     } else {
-      say(clicks.length >= 2 ? phrases[Math.floor(Math.random() * phrases.length)] : '哈哈哈哈！');
+      say(clicks.length >= 2 ? phrases[Math.floor(Math.random() * phrases.length)] : ACTIONS[idx].bubble);
     }
   }
 
-  frog.addEventListener('click', tap);
-  frog.addEventListener('keydown', function (e) {
-    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
-      e.preventDefault();
-      tap();
-    }
+  frog.addEventListener('click', onFrogClick);
+  for (var i = 0; i < chips.length; i++) {
+    (function (chip) {
+      chip.addEventListener('click', function () {
+        var idx = parseInt(chip.getAttribute('data-act'), 10) || 0;
+        nextAction = (idx + 1) % ACTIONS.length;
+        runAction(idx);
+        say(ACTIONS[idx].bubble);
+      });
+    })(chips[i]);
+  }
+  // 离开/回到后台时停止视频与声音，避免后台继续播放
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden && playing) stopLaughing();
   });
-
-  // 点完 4.4 秒后由 laughTimer 把 is-laughing 移除，GIF 回到静止的原版立绘
 })();
 """.trimIndent()
 }
