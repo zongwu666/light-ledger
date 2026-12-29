@@ -1,6 +1,29 @@
 {
   "releases": [
     {
+      "versionCode": 48,
+      "versionName": "1.47",
+      "date": "2026-12-29",
+      "title": "轻记 v1.47 — 修复补漏金额、重复检查与双平台补漏",
+      "points": [
+        "修复补漏金额识别错误：账单列表只认屏幕右侧主金额列，自动排除左侧被 OCR 误认成小数的时间 / 日期；同行同时出现主金额和优惠 / 红包 / 抵扣小字时只保留字号更大、更靠上的主金额，不再把优惠金额记错；OCR 把「商户 + 金额」合并成一行（如「示例大学 -12.50」）自动拆开",
+        "补漏同步检查并清理重复账单：每查完一个平台先删除本次核对出的同商户同时间不同金额的屏幕补漏错金额副本，再执行账本查重清理（同日重复 + 屏幕补漏跨天复制），结果会显示「修正金额 X 笔、清理重复账单 X 笔」",
+        "修复补漏跳过微信只查支付宝：手动一键补漏不再受微信 / 支付宝支付通知开关影响，只要安装了微信和支付宝就两个平台都检查，不会静默跳过某个平台",
+        "旧屏幕补漏错金额修正：同一平台同商户 2 分钟内已有屏幕补漏记录但金额不同时，再次补漏读到主金额会自动修正旧记录金额；官方账单与手动记账金额更可信，绝不改动",
+        "验证：新增 V147CatchupFixTest（6 项），全量 261 项单元测试 0 失败 0 跳过；assembleDebug 构建成功"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.47/light-ledger-v1.47.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.47/light-ledger-v1.47.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.47/light-ledger-v1.47.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.47/light-ledger-v1.47.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.47/light-ledger-v1.47.apk"
+      ],
+      "apkSize": 37288864,
+      "sha256": "c01a8c6c79306b7615bc2e2653990ef4508951678932973b5dfc6d60dc43c4e6",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.47"
+    },
+    {
       "versionCode": 47,
       "versionName": "1.46",
       "date": "2026-12-29",
