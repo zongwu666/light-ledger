@@ -1,23 +1,23 @@
 {
-  "versionCode": 47,
-  "versionName": "1.46",
+  "versionCode": 48,
+  "versionName": "1.47",
   "date": "2026-12-29",
-  "title": "修复支付宝账单今天复制昨天（跨天防复制 + 自动清理）",
+  "title": "修复补漏金额错误 + 补漏同步查重清重 + 微信支付宝双平台补漏",
   "points": [
-    "修复「今天复制了昨天的账单」根因一（通知）：旧通知超过 2 分钟不再退回当前时间；系统重发 / 监听重连补送昨天的支付宝支付通知时保留真实发布时间（24 小时内去重能对上昨天原账单），超过 24 小时或来自未来的异常通知直接丢弃，绝不按今天入账",
-    "修复根因二（屏幕补漏日期）：账单行日期节点被漏读、只剩裸时分（如 12:30）且没有日期标题 / 上一页日期兜底时直接跳过，不再猜今天；「12-28」与「21:37」被拆成两个节点时自动合成 12-28 21:37，不再按 12:00 错记",
-    "粘性「今天」标题防复制：补漏遇到只有裸时分、无完整日期、且与前一天已有流水同金额同商户同 HH:mm 的候选行直接按重复跳过；带完整日期「12-29 12:30」的真实当天消费照常保留",
-    "自动清理已复制流水：启动时在原有重复清理之外，额外删除屏幕补漏来源、且前一天有同金额同商户同 HH:mm 的「今天」复制流水（手动记账永不删除，时分不同的正常连续消费不误删）",
-    "验证：新增 V146CrossDayCopyTest / ListenerRebindPolicyTest，全量 255 项单元测试通过；Android 模拟器安装 v1.46 实测注入跨天复制测试流水，重启后自动清理 1 条复制记录且保留手动记录"
+    "修复补漏金额识别错误：账单列表只认屏幕右侧主金额列，自动排除左侧被 OCR 误认成小数的时间 / 日期；同行同时出现主金额和优惠 / 红包 / 抵扣小字时只保留字号更大、更靠上的主金额，不再把优惠金额记错；OCR 把「商户 + 金额」合并成一行（如「示例大学 -12.50」）自动拆开",
+    "补漏同步检查并清理重复账单：每查完一个平台先删除本次核对出的同商户同时间不同金额的屏幕补漏错金额副本，再执行账本查重清理（同日重复 + 屏幕补漏跨天复制），结果会显示「修正金额 X 笔、清理重复账单 X 笔」",
+    "修复补漏跳过微信只查支付宝：手动一键补漏不再受微信 / 支付宝支付通知开关影响，只要安装了微信和支付宝就两个平台都检查，不会静默跳过某个平台",
+    "旧屏幕补漏错金额修正：同一平台同商户 2 分钟内已有屏幕补漏记录但金额不同时，再次补漏读到主金额会自动修正旧记录金额；官方账单与手动记账金额更可信，绝不改动",
+    "验证：新增 V147CatchupFixTest（6 项），全量 261 项单元测试 0 失败 0 跳过；assembleDebug 构建成功"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.46/light-ledger-v1.46.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.47/light-ledger-v1.47.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.46/light-ledger-v1.46.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.46/light-ledger-v1.46.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.46/light-ledger-v1.46.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.46/light-ledger-v1.46.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.47/light-ledger-v1.47.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.47/light-ledger-v1.47.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.47/light-ledger-v1.47.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.47/light-ledger-v1.47.apk"
   ],
-  "apkSize": 37272480,
-  "sha256": "d84edbfdd29b046cf300bcdc8aeaf077d24f9b6b2fbfd31f08a8be5386c8e20a",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.46"
+  "apkSize": 37288864,
+  "sha256": "c01a8c6c79306b7615bc2e2653990ef4508951678932973b5dfc6d60dc43c4e6",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.47"
 }
