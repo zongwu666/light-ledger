@@ -1,23 +1,23 @@
 {
-  "versionCode": 46,
-  "versionName": "1.45",
+  "versionCode": 47,
+  "versionName": "1.46",
   "date": "2026-12-29",
-  "title": "奶家人全员动画 + 8 首专属音效/音乐",
+  "title": "修复支付宝账单今天复制昨天（跨天防复制 + 自动清理）",
   "points": [
-    "8 位奶家人全员有动画：奶蛋、奶鼠、奶豆、奶狗、奶粉、奶鸡、豆奶、小奶蛙平时各有待机微动作，点一下播放该角色专属的 2.8 秒动画（碎壳摇摆、左右窜动、弹跳、转圈圈、叉腰顿挫、扑翅啄米、悠闲摇摆、软萌蹦跳），并冒出音符和「咔哒！/吱吱！/啵嘤！/汪汪！/哼！/咯咯哒！/咕嘟～/呱～」气泡",
-    "一人一首专属音效/音乐，声音真的会响：碎壳波尔卡、偷吃小夜曲、蹦豆木琴、汪汪摇铃曲、叉腰号角、咯咯哒圆舞曲、豆奶气泡爵士、八音盒摇篮曲——8 首 2.4~2.85 秒本地原创合成 MP3，音色/调式/节奏各不相同，内联进离线月报，与主奶蛙官网原声互不重复",
-    "同时只响一首：点任意奶家人会停掉主奶蛙和其他奶家人；点主奶蛙、5 个狂笑形态或切后台也会停掉奶家人；卡片支持键盘 Enter/空格和读屏标签",
-    "原版视觉与显示修复：8 位奶家人继续用 milkyfrog.com 官网 512×512 透明原画，没有重绘或手绘 SVG；主奶蛙官网 720p 3D 原片 5 段狂笑形态与官网原声保留；卡片不裁切溢出，跳起时头部与气泡完整显示、不再遮脸",
-    "验证：新增 V145MonthlyFamilyTest，全量 246 项单元测试通过；Edge Chromium 与 Android 模拟器真实 WebView 双端实测动画与音频播放"
+    "修复「今天复制了昨天的账单」根因一（通知）：旧通知超过 2 分钟不再退回当前时间；系统重发 / 监听重连补送昨天的支付宝支付通知时保留真实发布时间（24 小时内去重能对上昨天原账单），超过 24 小时或来自未来的异常通知直接丢弃，绝不按今天入账",
+    "修复根因二（屏幕补漏日期）：账单行日期节点被漏读、只剩裸时分（如 12:30）且没有日期标题 / 上一页日期兜底时直接跳过，不再猜今天；「12-28」与「21:37」被拆成两个节点时自动合成 12-28 21:37，不再按 12:00 错记",
+    "粘性「今天」标题防复制：补漏遇到只有裸时分、无完整日期、且与前一天已有流水同金额同商户同 HH:mm 的候选行直接按重复跳过；带完整日期「12-29 12:30」的真实当天消费照常保留",
+    "自动清理已复制流水：启动时在原有重复清理之外，额外删除屏幕补漏来源、且前一天有同金额同商户同 HH:mm 的「今天」复制流水（手动记账永不删除，时分不同的正常连续消费不误删）",
+    "验证：新增 V146CrossDayCopyTest / ListenerRebindPolicyTest，全量 255 项单元测试通过；Android 模拟器安装 v1.46 实测注入跨天复制测试流水，重启后自动清理 1 条复制记录且保留手动记录"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.45/light-ledger-v1.45.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.46/light-ledger-v1.46.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.45/light-ledger-v1.45.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.45/light-ledger-v1.45.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.45/light-ledger-v1.45.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.45/light-ledger-v1.45.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.46/light-ledger-v1.46.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.46/light-ledger-v1.46.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.46/light-ledger-v1.46.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.46/light-ledger-v1.46.apk"
   ],
-  "apkSize": 37544637,
-  "sha256": "7cb5dbc10cb8b38e74d68d03455f0923f581e9cebb7f390f9b8ae7495d1cbed3",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.45"
+  "apkSize": 37272480,
+  "sha256": "d84edbfdd29b046cf300bcdc8aeaf077d24f9b6b2fbfd31f08a8be5386c8e20a",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.46"
 }
