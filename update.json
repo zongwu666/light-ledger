@@ -1,23 +1,23 @@
 {
-  "versionCode": 44,
-  "versionName": "1.43",
-  "date": "2026-12-28",
-  "title": "奶蛙月报原版立绘 + 捧腹大笑 GIF + 狂笑原声",
+  "versionCode": 45,
+  "versionName": "1.44",
+  "date": "2026-12-29",
+  "title": "奶蛙月报 720p 3D 原片 + 5 种热门狂笑形态",
   "points": [
-    "原版奶蛙，不再手绘：删掉 v1.42 的手绘 SVG。主奶蛙与奶蛋、奶鼠、奶豆、奶狗、奶粉、奶鸡、豆奶、小奶蛙，全部换成 milkyfrog.com 官网「奶氏家族」的原版 512×512 透明底单人立绘（打包在 APK assets 内，内联进离线 HTML，不联网加载）",
-    "点一下就有原版捧腹大笑 + 原声：点击奶蛙立即播放 naiwa.meme 的「奶蛙捧腹大笑」透明循环 GIF（180×180、25 帧，每次点击从头播放约两轮）和 milkyfrog.com 官网交互演示的 4.3 秒狂笑原声；连点 5 下保留「一奶同心！奶家人集合！」奶豆彩蛋",
-    "旧月报自动升级：v1.42 生成的手绘 SVG / 无声旧月报，打开查看时会自动按 v1.43 原版素材重新生成，不再显示旧图",
-    "离线自包含：9 张透明 WEBP + 1 个 GIF + 1 段 MP3 内联为 data URI，单份月报约 515KB，不请求任何网络；查看器仍禁用 WebView 文件/内容访问与网络加载，并允许本地页面播放原声",
-    "验证：新增 V143MonthlyAssetsTest（透明 WEBP 格式、GIF 帧数/循环/透明角、MP3 有效性与内联次数），全量 241 项单元测试通过；单文件样例用 Edge 无头模式实测点击后 GIF 显示、音频 readyState=4 / duration=4.322s / paused=false"
+    "画质升级：删掉原来 180×180 的低清捧腹大笑 GIF，改用 milkyfrog.com 官网 720×900（720p、4:5、24fps）3D 原片重编码；正片叠底把白底融进奶油舞台，角色边缘干净、立体质感拉满，单份月报仍完全离线",
+    "动画类型从 1 种变 5 种热门形态：点奶蛙轮换播放「仰头捧腹」「弯腰狂笑」「抱头大笑」「后仰大笑」「笑到躺地蹬腿」，下方 5 个按钮也可以直接点选；每段都配官网 4.3 秒狂笑原声，连点 5 下仍触发奶豆彩蛋",
+    "动作衔接与 WebView 兼容：循环段在原声 4.4 秒内自动接续播放，躺地段播完定格最后一帧等声音收尾，再回到静止立绘；切到后台自动停止视频和声音。视频采用 H.264 Baseline 编码——实测 High profile 在 Android WebView 会解码失败导致整页白屏",
+    "全身待机立绘无缝衔接 + 旧月报自动升级：idle.webp 换成官网原片首帧抠出的 480×600 透明全身 3D 立绘，与 5 段动画同机位同比例；v1.42 手绘 SVG 和 v1.43 低清 GIF 旧月报打开时自动按 v1.44 重新生成，laugh.gif 已从 APK 移除",
+    "验证：新增 V144Monthly3DTest（11 个官网素材、无 GIF/SVG 残留、H.264 Baseline profile、5 段精确时间轴、视频/音频只内联一次），全量 241 项单元测试通过；Edge Chromium 与 Android 模拟器真实 WebView 双端实测"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.43/light-ledger-v1.43.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.44/light-ledger-v1.44.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.43/light-ledger-v1.43.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.43/light-ledger-v1.43.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.43/light-ledger-v1.43.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.43/light-ledger-v1.43.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.44/light-ledger-v1.44.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.44/light-ledger-v1.44.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.44/light-ledger-v1.44.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.44/light-ledger-v1.44.apk"
   ],
-  "apkSize": 36380052,
-  "sha256": "e53dab9f87ccd9681932865c24bcbd3c6f69ed83529a453a3edb5d0ec306d4ff",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.43"
+  "apkSize": 37663372,
+  "sha256": "1000d5dbe22d8d4ce2cb1f5efdbad008cfb4e99b516bf8e37680439c81871342",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.44"
 }
