@@ -35,6 +35,31 @@ object CatchupPolicy {
         return hintAt > lastAutoAt && now >= hintAt && (now - hintAt) >= HINT_INTERVAL_MS
     }
 
+    /**
+     * v1.47：用户手动点「一键补漏」时，微信和支付宝两个平台都要查。
+     * 以前 requestCatchup 复用了通知监听的 pay_watch_wechat / pay_watch_alipay 开关，
+     * 只要微信通知开关被关掉，补漏就会静默跳过微信只查支付宝；补漏是只读账单列表，不应受通知开关影响。
+     */
+    fun manualCatchupSources(
+        requested: List<String>,
+        wechatInstalled: Boolean,
+        alipayInstalled: Boolean,
+    ): List<String> {
+        val wanted = if (requested.isEmpty()) listOf("wechat", "alipay") else requested
+        val out = ArrayList<String>()
+        for (raw in wanted) {
+            val s = raw.trim().lowercase()
+            if (s in out) continue
+            val ok = when (s) {
+                "wechat" -> wechatInstalled
+                "alipay" -> alipayInstalled
+                else -> false
+            }
+            if (ok) out.add(s)
+        }
+        return out
+    }
+
     fun shouldRetryPayOcr(attempt: Int, container: Boolean, textCount: Int, sawPayHint: Boolean): Boolean {
         if (attempt >= 4) return false
         if (sawPayHint) return true

@@ -673,10 +673,33 @@ class LedgerRepository(context: Context) {
      * 规则本身保持保守：真实不同交易单号的消费、手动记账、同一订单不同商品行都不会被误删。
      */
     private fun cleanupDuplicatesOnStartup() {
-        val removed = cleanupDuplicatesInternal()
+        val removed = cleanupDuplicatesNow()
         if (removed > 0) {
             Log.i("LedgerRepository", "启动时已清理重复流水：$removed 条")
         }
+    }
+
+    /** v1.47：一键补漏完成后主动检查并清理重复流水（同日重复 + 屏幕补漏跨天复制 + 错金额副本） */
+    @Synchronized
+    fun cleanupDuplicatesNow(): Int = cleanupDuplicatesInternal()
+
+    /** v1.47：按 id 删除补漏核对出的重复 / 错金额副本，返回实际删除条数 */
+    @Synchronized
+    fun deleteRecordsByIds(ids: List<Long>): Int {
+        awaitReady()
+        val valid = ids.filter { it > 0L }.distinct()
+        if (valid.isEmpty()) return 0
+        val d = db.writableDatabase
+        var removed = 0
+        d.beginTransaction()
+        try {
+            for (id in valid) removed += d.delete("transactions", "id=?", arrayOf(id.toString()))
+            d.setTransactionSuccessful()
+        } finally {
+            d.endTransaction()
+        }
+        if (removed > 0) reloadInternal()
+        return removed
     }
 
     private fun cleanupDuplicatesInternal(): Int {
@@ -887,11 +910,15 @@ class LedgerRepository(context: Context) {
             for (f in fixes) {
                 if (f.id <= 0L) continue
                 val merchant = f.merchant.trim().take(40)
-                if (merchant.isEmpty()) continue
+                if (merchant.isEmpty() && f.note == null && f.categoryId == null && f.amountCents == null && f.type == null) continue
                 val cv = ContentValues()
-                cv.put("merchant", CryptoBox.encrypt(merchant))
+                if (merchant.isNotEmpty()) cv.put("merchant", CryptoBox.encrypt(merchant))
                 f.note?.trim()?.take(80)?.let { cv.put("note", CryptoBox.encrypt(it)) }
                 f.categoryId?.takeIf { it > 0L }?.let { cv.put("category_id", it) }
+                // v1.47：屏幕补漏旧记录金额记错（记成优惠 / 杂金额）时修正回主金额
+                f.amountCents?.takeIf { it > 0L }?.let { cv.put("amount_cents", it) }
+                f.type?.takeIf { it == 0 || it == 1 }?.let { cv.put("type", it) }
+                if (cv.size() == 0) continue
                 updated += d.update("transactions", cv, "id=?", arrayOf(f.id.toString()))
             }
             d.setTransactionSuccessful()
