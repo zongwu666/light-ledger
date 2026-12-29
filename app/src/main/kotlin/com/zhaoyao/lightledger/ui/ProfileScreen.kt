@@ -1216,7 +1216,7 @@ fun ProfileScreen(
                         showA11yGuide = true
                     } else {
                         val started = AutoBillAccessibilityService.requestCatchup(context, automatic = false)
-                        resultMsg = if (started) tr("正在打开微信 / 支付宝账单列表补漏最近账单，请稍候…") else tr("补漏没有开始：请确认已开启无障碍、付款自动识别总开关，并且至少选择了微信或支付宝。")
+                        resultMsg = if (started) tr("正在依次打开微信、支付宝账单列表补漏最近账单，请稍候…") else tr("补漏没有开始：请确认已开启无障碍服务，并且当前没有正在进行的补漏 / 扫描。")
                     }
                 },
                 enabled = !scanState.running,

@@ -36,28 +36,44 @@ object CatchupPolicy {
     }
 
     /**
-     * v1.47：用户手动点「一键补漏」时，微信和支付宝两个平台都要查。
-     * 以前 requestCatchup 复用了通知监听的 pay_watch_wechat / pay_watch_alipay 开关，
-     * 只要微信通知开关被关掉，补漏就会静默跳过微信只查支付宝；补漏是只读账单列表，不应受通知开关影响。
+     * v1.48：用户手动点「一键补漏」时，只要请求里包含微信 / 支付宝就两个平台都查。
+     * 绝不再用 PackageManager.getLaunchIntentForPackage 之类的探测结果过滤平台——
+     * 部分机型 / 双开 / 桌面隐藏图标时该探测会返回 null，导致微信被静默跳过、只打开支付宝；
+     * 真打不开时由补漏流程在结果里明确写「微信：无法打开 App」。
      */
-    fun manualCatchupSources(
-        requested: List<String>,
-        wechatInstalled: Boolean,
-        alipayInstalled: Boolean,
-    ): List<String> {
+    fun manualCatchupSources(requested: List<String>): List<String> {
         val wanted = if (requested.isEmpty()) listOf("wechat", "alipay") else requested
         val out = ArrayList<String>()
         for (raw in wanted) {
             val s = raw.trim().lowercase()
+            if (s != "wechat" && s != "alipay") continue
             if (s in out) continue
-            val ok = when (s) {
-                "wechat" -> wechatInstalled
-                "alipay" -> alipayInstalled
-                else -> false
-            }
-            if (ok) out.add(s)
+            out.add(s)
         }
         return out
+    }
+
+    /**
+     * v1.48：识别微信首页会话列表里的官方「微信支付」标题。
+     * OCR 常把右侧时间 / 未读数并进同一行：如「微信支付 09:12」「微信支付昨天 21:37」「微信支付3」；
+     * 以前只认完全等于「微信支付」，这类行会被漏掉，补漏就找不到微信支付会话而跳过微信。
+     */
+    fun isWechatPayChatTitle(raw: String): Boolean {
+        val t = raw.replace(Regex("\\s+"), "").trim { !it.isLetterOrDigit() }
+        if (t == "微信支付") return true
+        if (t == "微信支付凭证" || t == "微信支付微信支付凭证") return true
+        if (Regex("^微信支付[（(]?\\d{1,2}[)）]?$").matches(t)) return true
+        if (Regex("^微信支付(?:昨天|前天|星期[一二三四五六日天]|周[一二三四五六日天])?\\d{0,2}[:：]?\\d{0,2}$").matches(t)) return true
+        if (Regex("^微信支付\\d{1,2}[-/月]\\d{1,2}日?$").matches(t)) return true
+        return false
+    }
+
+    /** v1.48：微信底部四个 Tab（微信 / 通讯录 / 发现 / 我）被 OCR 合并成一整行时也能识别首页 */
+    fun isWechatBottomBarText(raw: String): Boolean {
+        val t = raw.replace(Regex("\\s+"), "")
+        if (t.length < 4 || t.length > 28) return false
+        if (!t.contains("我")) return false
+        return listOf("微信", "通讯录", "发现").count { t.contains(it) } >= 2
     }
 
     fun shouldRetryPayOcr(attempt: Int, container: Boolean, textCount: Int, sawPayHint: Boolean): Boolean {

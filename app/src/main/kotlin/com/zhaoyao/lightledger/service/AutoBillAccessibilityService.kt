@@ -605,12 +605,12 @@ class AutoBillAccessibilityService : AccessibilityService() {
             appContextRef = app
             val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
             if (!isServiceEnabled(app)) return false
-            // v1.47：手动补漏必须同时检查微信 + 支付宝（已安装的都要查），不再受 pay_watch_wechat / pay_watch_alipay
-            // 或通知总开关影响——补漏只读账单列表，和支付通知监听是两回事，避免静默跳过微信只查支付宝。
-            val wechatInstalled = runCatching { app.packageManager.getLaunchIntentForPackage(WECHAT_TARGET.pkg) != null }.getOrDefault(false)
-            val alipayInstalled = runCatching { app.packageManager.getLaunchIntentForPackage(ALIPAY_TARGET.pkg) != null }.getOrDefault(false)
-            val wanted = CatchupPolicy.manualCatchupSources(sources, wechatInstalled, alipayInstalled)
+            // v1.48：不再用 getLaunchIntentForPackage 预判「是否安装」来过滤平台——
+            // HyperOS / 双开 / 隐藏桌面图标等情况下该探测可能返回 null，会把微信静默过滤掉、只打开支付宝。
+            // 手动补漏默认微信在前、支付宝在后，两个都必须尝试；真的打不开会在补漏结果里明确提示。
+            val wanted = CatchupPolicy.manualCatchupSources(sources)
             if (wanted.isEmpty()) return false
+            Log.i("LightLedgerCatchup", "requestCatchup sources=$sources -> wanted=$wanted")
             // 用户主动点「一键补漏」：清除之前的手动停止标记，立即开始
             prefs.edit().remove("catchup_manual_stop_at").apply()
             val svc = instance
@@ -1838,6 +1838,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
         var totalCleanedDuplicates = 0
         for (source in sources) {
             if (stopRequested) break
+            Log.i("LightLedgerCatchup", "source=$source begin")
             val target = if (source == "wechat") WECHAT_TARGET else ALIPAY_TARGET
             val label = target.label
             val openStage = "正在打开${label}账单列表…"
@@ -1848,6 +1849,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
             navRefusedForSafety = false
             navSafetyReason = ""
             if (!bringPkgToFront(target.pkg, false)) {
+                Log.w("LightLedgerCatchup", "source=$source cannot bring to front pkg=${target.pkg}")
                 parts.add("$label：无法打开 App")
                 continue
             }
@@ -1861,8 +1863,9 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 // 如果误入身份验证页，先只按系统返回键退出来，绝不把用户留在密码 / 指纹页
                 exitCredentialPageIfNeeded(target.pkg)
                 val why = notes.firstOrNull() ?: "没有进入账单列表"
+                Log.w("LightLedgerCatchup", "source=$source open bill list failed: $why | notes=$notes")
                 addAction("$label 补漏：$why")
-                parts.add("$label：${why.take(36)}")
+                parts.add("$label：${why.take(80)}")
                 continue
             }
             addAction("$label：已进入账单列表，只读识别屏幕流水（不点任何账单详情 / 支付按钮）")
@@ -1917,6 +1920,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 awaitUiSettled(target.pkg, 200, 900)
             }
             if (parsedAll.isEmpty()) {
+                Log.w("LightLedgerCatchup", "source=$source parsedAll empty")
                 parts.add("$label：没有读到可用流水")
                 continue
             }
@@ -2076,31 +2080,39 @@ class AutoBillAccessibilityService : AccessibilityService() {
             postScanNotification(s)
         }
         // 0) 已经停在微信账单明细页（例如刚才补漏翻到了下面，或用户自己点开的）→ 先滑回列表顶部再只读识别
-        if (visualWaitAnchors(pkg, WECHAT_PAY_BILL_ANCHORS, 900, 1)) {
+        if (waitWechatBillListLoaded(pkg, 900)) {
             scrollWechatBillToTop(pkg)
             addAction("OCR 识别到当前已在微信账单明细页 → 已回到顶部并只读识别")
             return true
         }
-        if (!ensureWechatHomeVisual(pkg, notes)) {
-            notes.add("微信没有回到首页，已停止（没有点聊天内容）")
-            return false
-        }
-        stage("OCR：正在找「微信支付」会话…")
-        val payChat = findWechatPayChatRow(pkg)
-        if (payChat == null) {
-            notes.add("没在微信会话列表找到「微信支付」（可在微信首页搜索「微信支付」进入一次后重试）")
-            return false
-        }
-        val cx = payChat.rect.exactCenterX()
-        val cy = payChat.rect.exactCenterY()
-        if (!tapAndWait(cx, cy)) {
-            notes.add("没点动「微信支付」会话")
-            return false
-        }
-        addAction("OCR 点击「微信支付」会话（文字位置 ${cx.toInt()},${cy.toInt()}）")
-        if (!visualWaitAnchors(pkg, listOf("我的账单", "支付服务"), 4600, 1)) {
-            notes.add("没能打开「微信支付」会话")
-            return false
+        // v1.48：已经停在「微信支付」会话页（例如上次点开了我的账单但没继续）→ 不再退回首页重找会话，直接点「我的账单」
+        var inPayChat = visualWaitAnchors(pkg, listOf("我的账单", "支付服务"), 700, 1)
+        if (!inPayChat) {
+            if (!ensureWechatHomeVisual(pkg, notes)) {
+                notes.add("微信没有回到首页，已停止（没有点聊天内容）")
+                return false
+            }
+            stage("OCR：正在找「微信支付」会话…")
+            val payChat = findWechatPayChatRow(pkg)
+            if (payChat == null) {
+                notes.add("没在微信会话列表找到「微信支付」（可在微信首页搜索「微信支付」进入一次后重试）")
+                return false
+            }
+            val cx = payChat.rect.exactCenterX()
+            val cy = payChat.rect.exactCenterY()
+            addAction("OCR 匹配到「微信支付」会话行：${payChat.text.take(24)}（位置 ${cx.toInt()},${cy.toInt()}）")
+            if (!tapAndWait(cx, cy)) {
+                notes.add("没点动「微信支付」会话")
+                return false
+            }
+            addAction("OCR 点击「微信支付」会话（文字位置 ${cx.toInt()},${cy.toInt()}）")
+            inPayChat = visualWaitAnchors(pkg, listOf("我的账单", "支付服务"), 4600, 1)
+            if (!inPayChat) {
+                notes.add("没能打开「微信支付」会话")
+                return false
+            }
+        } else {
+            addAction("OCR 识别到当前已在微信支付会话页 → 直接点「我的账单」")
         }
         stage("OCR：正在点「我的账单」…")
         if (!tapWechatMyBills(pkg)) {
@@ -2111,23 +2123,44 @@ class AutoBillAccessibilityService : AccessibilityService() {
         if (!visualTapLabel(
                 pkg, "账单明细",
                 expectAnchors = WECHAT_PAY_BILL_ANCHORS, waitMs = 6500,
-                requireAnchors = listOf("账单明细"), attempts = 3,
+                requireAnchors = listOf("账单明细"), attempts = 4,
                 // 列表项左侧图标常被 OCR 读成「目 / 口 / 田」等汉字，允许标签前带 1~2 个字符
                 longLabel = true,
-                region = { r, _, h -> r.centerY() >= h * 0.06f && r.centerY() <= h * 0.55f },
+                region = { r, _, h -> r.centerY() >= h * 0.05f && r.centerY() <= h * 0.68f },
                 minAnchorMatches = 1,
             )
         ) {
             notes.add("OCR 没点动「账单明细」")
             return false
         }
-        if (!visualWaitAnchors(pkg, WECHAT_PAY_BILL_ANCHORS, 5200, 1)) {
+        if (!waitWechatBillListLoaded(pkg, 5200)) {
             notes.add("微信账单明细加载超时")
             return false
         }
         delay(650)
         scrollWechatBillToTop(pkg)
         return true
+    }
+
+    /** v1.48：微信账单明细 WebView 是否已经加载出来（锚点文字，或标题含账单且屏幕已有多行金额） */
+    private suspend fun waitWechatBillListLoaded(pkg: String, timeoutMs: Long): Boolean {
+        val end = SystemClock.uptimeMillis() + timeoutMs
+        while (SystemClock.uptimeMillis() < end) {
+            if (stopRequested || !currentCoroutineContext().isActive) return false
+            val lines = visualSnapshot(pkg)
+            if (lines != null && looksLikeWechatBillList(lines)) return true
+            delay(260)
+        }
+        return false
+    }
+
+    private fun looksLikeWechatBillList(lines: List<ScreenOcr.Line>): Boolean {
+        val norms = lines.map { normOcr(it.text) }
+        if (WECHAT_PAY_BILL_ANCHORS.any { a -> norms.any { it.contains(normOcr(a)) } }) return true
+        val hasBillTitle = norms.any { it.contains("账单") || it.contains("交易记录") }
+        val amountRe = Regex("[+\\-−]\\s*[¥￥]?\\s*\\d{1,3}(?:,\\d{3})*\\d*(?:\\.\\d{2})?|^[¥￥]\\s*\\d+\\.\\d{2}$")
+        val amountRows = lines.count { amountRe.containsMatchIn(it.text.trim()) }
+        return hasBillTitle && amountRows >= 2
     }
 
     /**
@@ -2148,14 +2181,14 @@ class AutoBillAccessibilityService : AccessibilityService() {
             }
             val line = lines.filter { l ->
                 val t = ocrToken(l.text)
-                (t == "我的账单" || t.contains("我的账单")) && l.rect.centerY() >= H * 0.84f
+                (t == "我的账单" || t.contains("我的账单") || t.contains("我的帐单")) && l.rect.centerY() >= H * 0.78f
             }.minByOrNull { it.rect.width().toLong() * it.rect.height().toLong() }
             if (line == null) {
                 delay(360)
                 continue
             }
             val token = ocrToken(line.text)
-            val x = if (token == "我的账单") line.rect.exactCenterX() else W * 0.265f
+            val x = if (token == "我的账单" || token == "我的帐单") line.rect.exactCenterX() else W * 0.265f
             val y = line.rect.exactCenterY()
             if (!tapAndWait(x, y)) {
                 delay(320)
@@ -2163,7 +2196,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
             }
             addAction("OCR 点击「我的账单」（位置 ${x.toInt()},${y.toInt()}）")
             delay(300)
-            if (visualWaitAnchors(pkg, listOf("账单明细", "记账统计"), 5200, 1)) return true
+            if (visualWaitAnchors(pkg, listOf("账单明细", "记账统计", "筛选交易", "查找交易", "收支统计"), 5200, 1)) return true
         }
         return false
     }
@@ -2185,7 +2218,8 @@ class AutoBillAccessibilityService : AccessibilityService() {
     }
 
     /**
-     * 在微信首页会话列表里找官方「微信支付」会话标题（只认整行文字恰为「微信支付」、位于左侧标题列的行）。
+     * 在微信首页会话列表里找官方「微信支付」会话标题（只认标题列里以「微信支付」开头的行，
+     * 允许 OCR 把右侧时间 / 未读数并进同一行；不认聊天消息预览里的「微信支付…」整句）。
      * 先看当前屏；不在则先回到列表顶部，再逐屏向下滚动最多 10 屏。
      */
     private suspend fun findWechatPayChatRow(pkg: String): ScreenOcr.Line? {
@@ -2195,10 +2229,9 @@ class AutoBillAccessibilityService : AccessibilityService() {
         fun pick(lines: List<ScreenOcr.Line>): ScreenOcr.Line? =
             lines.filter { l ->
                 val cy = l.rect.centerY()
-                val cx = l.rect.centerX()
-                ocrToken(l.text) == "微信支付" &&
-                    // 底栏从 ~0.915H 开始；从支付会话返回后该行可能靠近列表底部（约 0.84~0.89H），放宽到 0.90H
-                    cy >= h * 0.13f && cy <= h * 0.90f && cx <= w * 0.55f
+                // v1.48：标题列左边距约束 + 前缀匹配；合并时间后 rect.centerX 可能偏右，不能用中心 x 限制
+                CatchupPolicy.isWechatPayChatTitle(l.text) &&
+                    cy >= h * 0.13f && cy <= h * 0.90f && l.rect.left <= w * 0.35f
             }.minByOrNull { it.rect.centerY() }
         fun sig(lines: List<ScreenOcr.Line>?): String =
             lines?.map { it.text }?.joinToString("|")?.take(1200) ?: ""
@@ -2402,13 +2435,35 @@ class AutoBillAccessibilityService : AccessibilityService() {
 
     private fun isWechatHomeLines(lines: List<ScreenOcr.Line>): Boolean {
         val h = screenBounds().height()
-        val bottomTexts = lines.filter { it.rect.centerY() >= h * 0.84f }.map { ocrToken(it.text) }
-        val hasMe = bottomTexts.any { it == "我" || (it.startsWith("我") && it.length <= 3) }
+        val bottom = lines.filter { it.rect.centerY() >= h * 0.84f }
+        val bottomTexts = bottom.map { ocrToken(it.text) }
+        // v1.48：OCR 可能把底部四个 Tab 合并成一行（微信 通讯录 发现 我），也要识别成首页
+        val mergedTabs = bottom.any { CatchupPolicy.isWechatBottomBarText(it.text) }
+        val hasMe = mergedTabs || bottomTexts.any { it == "我" || (it.startsWith("我") && it.length <= 3) }
         val hints = listOf("微信", "通讯录", "发现").count { hint -> bottomTexts.any { it == hint } }
         // 「我 / 通讯录 / 发现」页也有底部标签栏，必须同时看到顶部标题「微信」才算微信首页；
         // v1.36：有未读消息时顶部显示「微信(1)」，不能再要求完全等于「微信」
         val topWechat = lines.any { it.rect.centerY() < h * 0.13f && CatchupPolicy.isWechatHomeTitle(it.text) }
-        return hasMe && hints >= 2 && topWechat
+        return topWechat && (mergedTabs || (hasMe && hints >= 2))
+    }
+
+    /** v1.48：底部 Tab 点击位置：四个 Tab 被 OCR 合并成一行时按微信 4 等分栏位估算坐标 */
+    private fun bottomTabPoint(lines: List<ScreenOcr.Line>, label: String): Pair<Float, Float>? {
+        val sb = screenBounds()
+        val h = sb.height()
+        val bottom = lines.filter { it.rect.centerY() >= h * 0.84f }
+        bottom.filter { ocrToken(it.text) == label }
+            .minByOrNull { it.rect.width().toLong() * it.rect.height().toLong() }
+            ?.let { return it.rect.exactCenterX() to it.rect.exactCenterY() }
+        val merged = bottom.firstOrNull { CatchupPolicy.isWechatBottomBarText(it.text) } ?: return null
+        val frac = when (label) {
+            "微信" -> 0.125f
+            "通讯录" -> 0.375f
+            "发现" -> 0.625f
+            "我" -> 0.875f
+            else -> return null
+        }
+        return sb.width() * frac to merged.rect.exactCenterY()
     }
 
     /** v1.36：微信会话列表顶部继续往下拉会进入「最近的小程序 / 搜索小程序」下拉页，识别后按返回键退回 */
@@ -2445,10 +2500,10 @@ class AutoBillAccessibilityService : AccessibilityService() {
                     return true
                 }
                 // 「我 / 通讯录 / 发现」页也有底部标签栏：直接点底部白名单「微信」标签回首页（不碰聊天列表）
-                val wxTab = bottomTabLine(lines, "微信")
+                val wxTab = bottomTabPoint(lines, "微信")
                 if (wxTab != null) {
-                    val cx = wxTab.rect.exactCenterX()
-                    val cy = wxTab.rect.exactCenterY()
+                    val cx = wxTab.first
+                    val cy = wxTab.second
                     if (tapAndWait(cx, cy)) {
                         addAction("OCR 识别到底部「微信」标签 → 点击回到微信首页（不使用返回键退出微信）")
                         delay(650)
