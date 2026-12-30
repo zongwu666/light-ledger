@@ -53,6 +53,7 @@ object CatchupPlanner {
         if (parsed.isEmpty()) return CatchupPlan(emptyList(), 0, 0, 0)
         val deduper = RecordDedupe.Deduper(existing)
         val known = CatchupMerchantVerifier.knownFrom(existing)
+        val batchRedPacketSenders = parsed.mapNotNull { CatchupMerchantVerifier.fullRedPacketSender(it.title) }.distinct()
         val out = ArrayList<TxRecord>()
         val fixMap = LinkedHashMap<Long, CatchupMerchantFix>()
         var duplicate = 0
@@ -78,7 +79,9 @@ object CatchupPlanner {
                 invalid++
                 continue
             }
-            val verified = CatchupMerchantVerifier.verify(b.title, b.note, fallbackMerchant, known)
+            val verified = CatchupMerchantVerifier.verify(
+                b.title, b.note, fallbackMerchant, known, batchNames = batchRedPacketSenders,
+            )
             merchantChecked++
             val merchant = verified.merchant.trim().ifBlank { fallbackMerchant }.take(40)
             val note = verified.note.trim().take(80)
@@ -101,7 +104,10 @@ object CatchupPlanner {
             if (existingMatch != null) {
                 duplicate++
                 if (existingMatch.id > 0L) {
-                    val better = CatchupMerchantVerifier.betterMerchantForExisting(existingMatch.merchant, merchant, known)
+                    val better = CatchupMerchantVerifier.betterMerchantForExisting(
+                        existingMatch.merchant, merchant, known,
+                        preferParsedForAuto = RecordDedupe.isAutoLike(existingMatch),
+                    )
                     if (better != null && better != existingMatch.merchant.trim()) {
                         val newNote = if (existingMatch.note.isBlank() && note.isNotBlank() && note != better) note else existingMatch.note
                         var newCat: Long? = null
@@ -162,6 +168,11 @@ object CatchupPlanner {
                 } else {
                     collectWrongAmountScreenSiblings(looseTwin.id, rec.amountCents, rec, existing, sourceKey, removeIds)
                 }
+                continue
+            }
+            // v1.50：OCR 把 11:51 认成 01:51 时，同商户同金额同分钟会变成假的新流水；命中已有 OCR 小时孪生记录就跳过
+            if (RecordDedupe.hasOcrHourTwin(rec, existing)) {
+                duplicate++
                 continue
             }
             if (deduper.isDuplicate(rec)) {

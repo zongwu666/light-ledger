@@ -74,8 +74,14 @@ class LedgerRepository(context: Context) {
                 runCatching { repairTextV139() }
                     .onFailure { Log.w("LedgerRepository", "v1.39 文字修复迁移失败：${it.javaClass.simpleName}") }
                 // v1.41：全账本一次性商户名体检（剥字段标签、救回被伪商户顶替的旧记录、规范屏幕补漏错字）
-                runCatching { repairMerchantsV141() }
+                runCatching { repairMerchantsV141("merchant_repair_v141_done") }
                     .onFailure { Log.w("LedgerRepository", "v1.41 商户名修复迁移失败：${it.javaClass.simpleName}") }
+                // v1.49：再次体检——修正 OCR 把「转账-转给XX」认成「转账-转绘XX」等旧商户名错字，并保留转账备注
+                runCatching { repairMerchantsV141("merchant_repair_v149_done") }
+                    .onFailure { Log.w("LedgerRepository", "v1.49 商户名修复迁移失败：${it.javaClass.simpleName}") }
+                // v1.50：自动记账/支付页/屏幕补漏里的 OCR 错字（如「某高校」）按正式账单里的商户名纠正
+                runCatching { repairMerchantsV141("merchant_repair_v150b_done") }
+                    .onFailure { Log.w("LedgerRepository", "v1.50 商户名修复迁移失败：${it.javaClass.simpleName}") }
                 reloadInternal()
                 runCatching { cleanupDuplicatesOnStartup() }
                     .onFailure { Log.w("LedgerRepository", "历史重复流水清理失败：${it.javaClass.simpleName}") }
@@ -416,8 +422,8 @@ class LedgerRepository(context: Context) {
      *  - 屏幕补漏来源的旧记录若商户与权威商户一字之差 → 规范写法；
      *  - 仅在分类看起来是自动猜的情况下按新商户重算分类，保留用户手动改过的分类。
      */
-    private fun repairMerchantsV141() {
-        if (settingsPrefs.getBoolean("merchant_repair_v141_done", false)) return
+    private fun repairMerchantsV141(doneKey: String = "merchant_repair_v141_done") {
+        if (settingsPrefs.getBoolean(doneKey, false)) return
         val d = db.writableDatabase
         val catName = HashMap<Long, String>()
         val catType = HashMap<Long, Int>()
@@ -464,8 +470,9 @@ class LedgerRepository(context: Context) {
         val known = CatchupMerchantVerifier.knownFrom(knownRecords)
         data class PlanRow(val id: Long, val cv: ContentValues)
         val plan = ArrayList<PlanRow>()
-        for (r in rows) {
+        for ((idx, r) in rows.withIndex()) {
             val screenSource = RecordDedupe.screenCatchupPlatform(r.source) != null
+            val autoOcrSource = RecordDedupe.isAutoLike(knownRecords[idx])
             val fallback = when {
                 r.source.contains("alipay") -> "支付宝"
                 r.source.contains("wechat") -> "微信支付"
@@ -476,7 +483,7 @@ class LedgerRepository(context: Context) {
                 rawNote = r.note,
                 fallbackMerchant = fallback,
                 known = known,
-                screenSource = screenSource,
+                screenSource = screenSource || autoOcrSource,
             ) ?: continue
             val newMerchant = repair.merchant
             val newNote = repair.note ?: r.note
@@ -508,7 +515,7 @@ class LedgerRepository(context: Context) {
                 d.endTransaction()
             }
         }
-        settingsPrefs.edit().putBoolean("merchant_repair_v141_done", true).apply()
+        settingsPrefs.edit().putBoolean(doneKey, true).apply()
     }
 
     /**
@@ -705,7 +712,8 @@ class LedgerRepository(context: Context) {
     private fun cleanupDuplicatesInternal(): Int {
         // v1.46：除了同日重复，也清理屏幕补漏跨天误复制的「今天复制昨天」流水
         val removeIds = (RecordDedupe.findDuplicatesToRemove(_records.value) +
-            RecordDedupe.findCrossDayScreenCopies(_records.value)).distinct()
+            RecordDedupe.findCrossDayScreenCopies(_records.value) +
+            RecordDedupe.findOcrHourTwinDuplicatesToRemove(_records.value)).distinct()
         if (removeIds.isEmpty()) return 0
         val d = db.writableDatabase
         var removed = 0

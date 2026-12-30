@@ -7,6 +7,8 @@ import android.accessibilityservice.GestureDescription
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -611,6 +613,17 @@ class AutoBillAccessibilityService : AccessibilityService() {
             val wanted = CatchupPolicy.manualCatchupSources(sources)
             if (wanted.isEmpty()) return false
             Log.i("LightLedgerCatchup", "requestCatchup sources=$sources -> wanted=$wanted")
+            // v1.49：微信「微信支付」会话可能被用户设为「不显示该聊天」，会话列表里找不到；
+            // 补漏改走微信首页搜索「微信支付」进入。此刻轻记在前台，先把关键词写入剪贴板，
+            // 之后到微信搜索页用无障碍「粘贴」动作填入（无需切换输入法、不代输密码）。
+            if (wanted.contains("wechat")) {
+                runCatching {
+                    val cm = app.getSystemService(ClipboardManager::class.java)
+                    cm.setPrimaryClip(ClipData.newPlainText("微信支付", "微信支付"))
+                }.onFailure {
+                    Log.w("LightLedgerCatchup", "clipboard set failed: ${it.javaClass.simpleName}")
+                }
+            }
             // 用户主动点「一键补漏」：清除之前的手动停止标记，立即开始
             prefs.edit().remove("catchup_manual_stop_at").apply()
             val svc = instance
@@ -790,6 +803,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
 
     private fun addAction(action: String) {
         val cur = _state.value
+        if (cur.operation == "catchup") Log.i("LightLedgerCatchup", "action: $action")
         _state.value = cur.copy(actions = (cur.actions + action).takeLast(40))
     }
 
@@ -1884,9 +1898,12 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 val today = LocalDate.now()
                 var parsed: List<ParsedBill> = emptyList()
                 var pageSig = ""
+                val pageStartedAt = SystemClock.uptimeMillis()
                 for (attempt in 0..1) {
                     if (stopRequested) break
-                    val nodes = captureBillScreenNodes(target.pkg, forceOcr = source == "wechat" || attempt == 1)
+                    // v1.49：微信 / 支付宝账单列表统一走离线 OCR 截屏识别。
+                    // 支付宝账单页 H5 无障碍树节点多、遍历慢且常常只给汇总行不给明细，改用 OCR 更快更稳。
+                    val nodes = captureBillScreenNodes(target.pkg, forceOcr = true)
                     if (nodes.isNullOrEmpty()) {
                         delay(500)
                         continue
@@ -1904,6 +1921,10 @@ class AutoBillAccessibilityService : AccessibilityService() {
                     if (parsed.isNotEmpty()) break
                     delay(450)
                 }
+                Log.i(
+                    "LightLedgerCatchup",
+                    "source=$source page=${page + 1} parsed=${parsed.size} costMs=${SystemClock.uptimeMillis() - pageStartedAt}",
+                )
                 if (page > 0 && pageSig.isNotEmpty() && pageSig == prevSig) {
                     addAction("$label：页面已到底（内容没有变化）")
                     break
@@ -1912,7 +1933,7 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 parsedAll.addAll(parsed)
                 addAction("$label 第 ${page + 1} 页：识别到 ${parsed.size} 笔候选流水")
                 if (page >= maxPages - 1) break
-                if (!scrollBillListOnce(target.pkg, source == "wechat")) {
+                if (!scrollBillListOnce(target.pkg, preferOcr = true)) {
                     addAction("$label：无法继续向下滚动，结束本页")
                     break
                 }
@@ -2092,24 +2113,44 @@ class AutoBillAccessibilityService : AccessibilityService() {
                 notes.add("微信没有回到首页，已停止（没有点聊天内容）")
                 return false
             }
-            stage("OCR：正在找「微信支付」会话…")
-            val payChat = findWechatPayChatRow(pkg)
-            if (payChat == null) {
-                notes.add("没在微信会话列表找到「微信支付」（可在微信首页搜索「微信支付」进入一次后重试）")
-                return false
-            }
-            val cx = payChat.rect.exactCenterX()
-            val cy = payChat.rect.exactCenterY()
-            addAction("OCR 匹配到「微信支付」会话行：${payChat.text.take(24)}（位置 ${cx.toInt()},${cy.toInt()}）")
-            if (!tapAndWait(cx, cy)) {
-                notes.add("没点动「微信支付」会话")
-                return false
-            }
-            addAction("OCR 点击「微信支付」会话（文字位置 ${cx.toInt()},${cy.toInt()}）")
-            inPayChat = visualWaitAnchors(pkg, listOf("我的账单", "支付服务"), 4600, 1)
-            if (!inPayChat) {
-                notes.add("没能打开「微信支付」会话")
-                return false
+            // v1.49：真机发现「微信支付」常被设为不显示该聊天，会话列表里根本没有这一行，
+            // 旧逻辑翻列表会误点别的会话（例如相似的 OCR 行）后报「没能打开微信支付会话」。
+            // 先走微信首页搜索「微信支付」（轻记在点补漏按钮时已把关键词放进剪贴板），失败再退回列表查找。
+            stage("OCR：正在搜索「微信支付」入口…")
+            if (openWechatPayChatViaSearch(pkg, notes)) {
+                inPayChat = true
+            } else {
+                addAction("微信搜索入口没打开「微信支付」会话 → 退回会话列表查找")
+                // 搜索页可能还开着：最多按 3 次返回键回到微信首页（不退出微信，不点聊天内容）
+                for (i in 0..2) {
+                    val curLines = visualSnapshot(pkg)
+                    if (curLines != null && isWechatHomeLines(curLines)) break
+                    performGlobalAction(GLOBAL_ACTION_BACK)
+                    delay(520)
+                }
+                if (!ensureWechatHomeVisual(pkg, notes)) {
+                    notes.add("微信没有回到首页，已停止（没有点聊天内容）")
+                    return false
+                }
+                stage("OCR：正在找「微信支付」会话…")
+                val payChat = findWechatPayChatRow(pkg)
+                if (payChat == null) {
+                    notes.add("没找到「微信支付」入口（会话列表已隐藏，搜索也没打开）")
+                    return false
+                }
+                val cx = payChat.rect.exactCenterX()
+                val cy = payChat.rect.exactCenterY()
+                addAction("OCR 匹配到「微信支付」会话行：${payChat.text.take(24)}（位置 ${cx.toInt()},${cy.toInt()}）")
+                if (!tapAndWait(cx, cy)) {
+                    notes.add("没点动「微信支付」会话")
+                    return false
+                }
+                addAction("OCR 点击「微信支付」会话（文字位置 ${cx.toInt()},${cy.toInt()}）")
+                inPayChat = visualWaitAnchors(pkg, listOf("我的账单", "支付服务"), 4600, 1)
+                if (!inPayChat) {
+                    notes.add("没能打开「微信支付」会话")
+                    return false
+                }
             }
         } else {
             addAction("OCR 识别到当前已在微信支付会话页 → 直接点「我的账单」")
@@ -2133,12 +2174,146 @@ class AutoBillAccessibilityService : AccessibilityService() {
             notes.add("OCR 没点动「账单明细」")
             return false
         }
-        if (!waitWechatBillListLoaded(pkg, 5200)) {
+        if (!waitWechatBillListLoaded(pkg, 9000)) {
             notes.add("微信账单明细加载超时")
             return false
         }
         delay(650)
         scrollWechatBillToTop(pkg)
+        return true
+    }
+
+    /**
+     * v1.49：通过微信首页右上角搜索框进入「微信支付」会话（微信支付会话被设为「不显示该聊天」时列表里没有入口）。
+     * 只点 OCR 白名单：搜索图标坐标按顶部「微信」标题行推算 → 粘贴剪贴板里的「微信支付」→ 点搜索结果的「微信支付」功能入口；
+     * 全程不输入密码 / 不点聊天消息 / 不点支付按钮。
+     */
+    private suspend fun openWechatPayChatViaSearch(pkg: String, notes: ArrayList<String>): Boolean {
+        val sb = screenBounds()
+        val w = sb.width()
+        val h = sb.height()
+        val home = visualSnapshotWait(pkg, 1600) ?: return false
+        val title = home.filter {
+            it.rect.centerY() < h * 0.13f && CatchupPolicy.isWechatHomeTitle(it.text)
+        }.minByOrNull { it.rect.centerY() } ?: return false
+        // 微信首页顶部：标题「微信」居中，放大镜搜索图标在其右侧约 0.815W 处（高度与标题行相同）
+        val sx = w * 0.815f
+        val sy = title.rect.exactCenterY()
+        if (!tapAndWait(sx, sy)) {
+            Log.w("LightLedgerCatchup", "wechat search icon tap failed at $sx,$sy")
+            return false
+        }
+        addAction("OCR 点击微信首页右上角搜索图标（${sx.toInt()},${sy.toInt()}）")
+        delay(520)
+        if (!visualWaitAnchors(
+                pkg,
+                listOf("搜索本地或网络结果", "最近在搜", "搜索指定内容", "搜索网络结果"),
+                2600, 1,
+            )
+        ) {
+            addAction("OCR 没进入微信搜索页")
+            return false
+        }
+        // 搜索框为空、已聚焦并弹出键盘：长按搜索框弹出「粘贴」工具条，再用 OCR 点「粘贴」填入剪贴板里的「微信支付」。
+        // 不依赖输入法 / 不发送按键，遇到任何没有「粘贴」的情况就直接失败退回会话列表查找，不会乱点其他页面。
+        val searchLines = visualSnapshot(pkg)
+        val placeholder = searchLines?.firstOrNull {
+            val cy = it.rect.centerY()
+            cy >= h * 0.04f && cy <= h * 0.14f &&
+                (it.text.contains("搜索本地或网络") || it.text.contains("搜索指定内容"))
+        }
+        val lx = placeholder?.rect?.exactCenterX() ?: (w * 0.50f)
+        val ly = placeholder?.rect?.exactCenterY() ?: (h * 0.083f)
+        if (!longPressAndWait(lx, ly, 700)) {
+            addAction("微信搜索框长按失败")
+            return false
+        }
+        addAction("OCR 长按微信搜索框（${lx.toInt()},${ly.toInt()}）呼出粘贴菜单")
+        delay(450)
+        var pastePoint: Pair<Float, Float>? = null
+        var pasteLabel = ""
+        val pasteEnd = SystemClock.uptimeMillis() + 2000
+        while (SystemClock.uptimeMillis() < pasteEnd) {
+            if (stopRequested || !currentCoroutineContext().isActive) return false
+            val lines = visualSnapshot(pkg)
+            if (lines != null) {
+                // OCR 常把输入法工具条读成整行「AI写作 粘贴 常用语」，不能要求 token 恰好等于「粘贴」；
+                // 用 ML Kit 行内元素坐标定位真正的「粘贴」按钮，行内没拆开时再按文字位置比例兜底。
+                val hit = lines.filter { l ->
+                    val cy = l.rect.centerY()
+                    val norm = normOcr(l.text)
+                    norm.contains("粘贴") && norm.length <= 16 &&
+                        cy >= h * 0.10f && cy <= h * 0.36f
+                }.minByOrNull { it.rect.width().toLong() * it.rect.height().toLong() }
+                if (hit != null) {
+                    val word = hit.elements.firstOrNull { normOcr(it.text).contains("粘贴") }
+                    val px: Float
+                    val py: Float
+                    if (word != null) {
+                        px = word.rect.exactCenterX()
+                        py = word.rect.exactCenterY()
+                    } else {
+                        val norm = normOcr(hit.text)
+                        val idx = norm.indexOf("粘贴").coerceAtLeast(0)
+                        val ratio = ((idx + 1f) / norm.length.coerceAtLeast(1)).coerceIn(0.18f, 0.82f)
+                        px = hit.rect.left + hit.rect.width() * ratio
+                        py = hit.rect.exactCenterY()
+                    }
+                    pastePoint = px to py
+                    pasteLabel = "${hit.text.trim().take(20)}@${hit.rect.toShortString()}"
+                    break
+                }
+            }
+            delay(220)
+        }
+        val pp = pastePoint
+        if (pp == null) {
+            val diag = visualSnapshot(pkg)?.map { it.text.trim().take(12) }?.take(16)?.joinToString("|")
+            Log.w("LightLedgerCatchup", "wechat paste menu not found: $diag")
+            addAction("微信搜索框长按后没识别到「粘贴」按钮")
+            return false
+        }
+        if (!tapAndWait(pp.first, pp.second)) {
+            addAction("微信搜索页「粘贴」没点动")
+            return false
+        }
+        addAction("OCR 点击「粘贴」填入搜索关键词「微信支付」（命中 $pasteLabel，点击 ${pp.first.toInt()},${pp.second.toInt()}）")
+        delay(700)
+        var match: ScreenOcr.Line? = null
+        val end = SystemClock.uptimeMillis() + 3800
+        while (SystemClock.uptimeMillis() < end) {
+            if (stopRequested || !currentCoroutineContext().isActive) return false
+            val lines = visualSnapshot(pkg)
+            if (lines != null) {
+                val hit = lines.filter { l ->
+                    val t = ocrToken(l.text)
+                    val cy = l.rect.centerY()
+                    // 排除顶部搜索输入框里的「微信支付」和底部「搜索网络结果」，只认 0.145~0.60H 的搜索结果行
+                    (t == "微信支付" || t == "微信支付功能") &&
+                        cy >= h * 0.145f && cy <= h * 0.60f && l.rect.left <= w * 0.52f
+                }.minByOrNull { it.rect.centerY() }
+                if (hit != null) {
+                    match = hit
+                    break
+                }
+            }
+            delay(260)
+        }
+        if (match == null) {
+            val diag = visualSnapshot(pkg)?.map { it.text.trim().take(16) }?.take(16)?.joinToString("|")
+            Log.w("LightLedgerCatchup", "wechat search no result: $diag")
+            addAction("微信搜索页未识别到「微信支付」结果")
+            return false
+        }
+        val cx = match.rect.exactCenterX()
+        val cy = match.rect.exactCenterY()
+        addAction("OCR 搜索命中「微信支付」入口：${match.text.trim().take(20)}（${cx.toInt()},${cy.toInt()}）")
+        if (!tapAndWait(cx, cy)) return false
+        if (!visualWaitAnchors(pkg, listOf("我的账单", "支付服务"), 4800, 1)) {
+            addAction("OCR 点击搜索结果后未出现「我的账单 / 支付服务」")
+            return false
+        }
+        addAction("OCR 已通过搜索打开「微信支付」会话")
         return true
     }
 
@@ -4248,6 +4423,24 @@ class AutoBillAccessibilityService : AccessibilityService() {
             }, null)
             if (!dispatched) return false
             withTimeoutOrNull(1200L) { done.await() } ?: false
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    /** v1.49：长按（用于微信搜索框呼出「粘贴」菜单），不走按键注入 */
+    private suspend fun longPressAndWait(x: Float, y: Float, durationMs: Long = 650L): Boolean {
+        return try {
+            val path = Path().apply { moveTo(x, y) }
+            val stroke = GestureDescription.StrokeDescription(path, 0, durationMs)
+            val gesture = GestureDescription.Builder().addStroke(stroke).build()
+            val done = CompletableDeferred<Boolean>()
+            val dispatched = dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) { done.complete(true) }
+                override fun onCancelled(gestureDescription: GestureDescription?) { done.complete(false) }
+            }, null)
+            if (!dispatched) return false
+            withTimeoutOrNull(1800L) { done.await() } ?: false
         } catch (_: Throwable) {
             false
         }

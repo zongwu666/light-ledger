@@ -109,6 +109,10 @@ object CatchupMerchantVerifier {
         ' ', '\u3000', '·', '•', '|', '｜', '-', '—', '–', '_', ';', '；', ',', '，', '。', '.', '、', ':', '：',
     )
 
+    /** OCR 常在名字末尾带出只有标点 / 省略号的括号噪声，如「某用户 (.)」「某用户（。。）」 */
+    private val TRAILING_PUNCT_PAREN = Regex("\\s*[（(][^\\p{L}\\p{N}]*[）)]\\s*$")
+    private val TRAILING_PAREN = Regex("\\s*[（(][^）)]*[）)]\\s*$")
+
     /**
      * v1.41：把单个候选串清洗成「可以拿去比较的商户名」：
      *  - 去除首尾分隔符 / 图标字符；
@@ -120,6 +124,21 @@ object CatchupMerchantVerifier {
     fun sanitizeCandidate(raw: String): String {
         var s = TextSanitizer.cleanField(raw).trim().trim(*EDGE_JUNK)
         if (s.isEmpty()) return ""
+        // v1.50：去掉 OCR 尾巴上的标点括号噪声，避免把「某用户 (.)」当成完整名字
+        while (true) {
+            val stripped = TRAILING_PUNCT_PAREN.replace(s, "").trim().trim(*EDGE_JUNK)
+            if (stripped == s || stripped.isEmpty()) break
+            s = stripped
+        }
+        // v1.49：OCR 常把「转账-转给张三」里的「给」认成「绘」，先修正这个固定搭配，
+        // 否则后续 TRANSFER_PREFIX 剥不掉「转绘」，会把「转绘某用户」当成商户名。
+        if (s.startsWith("转帐")) s = "转账" + s.removePrefix("转帐")
+        val ocrTransfer = Regex("^(转账\\s*[-—–_:：·]?\\s*)转绘").find(s)
+        if (ocrTransfer != null) {
+            s = ocrTransfer.groupValues[1] + "转给" + s.substring(ocrTransfer.range.last + 1)
+        } else if (s.startsWith("转绘") && s.length >= 3) {
+            s = "转给" + s.removePrefix("转绘")
+        }
         var guard = 0
         while (guard++ < 4) {
             val m = LABEL_PREFIX.find(s)
@@ -173,10 +192,44 @@ object CatchupMerchantVerifier {
         private val authDisplay: Map<String, String>,
         private val authFreq: Map<String, Int>,
         private val screenKnown: Set<String>,
+        private val allNames: List<String> = emptyList(),
+        private val transferNames: List<String> = emptyList(),
     ) {
         fun isAuthoritative(raw: String): Boolean = authDisplay.containsKey(normKey(raw))
 
         fun isKnownScreen(raw: String): Boolean = screenKnown.contains(normKey(raw))
+
+        /**
+         * v1.50：账单列表会把长名字截断（如「微信红包-来自某好友」），
+         * 若前缀在账本里只对应同一个人名（或「某用户」这种短名是其它昵称的前缀），补全成完整名字；
+         * 优先从转账记录里出现过的人名匹配，避免被「杨国福」这类店名干扰；对不上或有歧义时返回 null。
+         */
+        fun expandNameByPrefix(prefixRaw: String, batchNames: List<String> = emptyList()): String? {
+            val p = normalizeNameForPrefix(prefixRaw)
+            if (p.isEmpty()) return null
+            // 优先用本次账单列表里本来就完整显示的红包发送人姓名（最直接的证据；
+            // 例如同一批里完整出现过「微信红包-来自某用户」，就能消歧三个某姓氏联系人）
+            if (hasPrefixMatch(batchNames, p)) return matchPrefix(batchNames, p)
+            // 转账记录里的人名池出现多个候选时是真正有歧义，不能退回只保留短名的子集去瞎选
+            if (hasPrefixMatch(transferNames, p)) return matchPrefix(transferNames, p)
+            if (hasPrefixMatch(allNames, p)) return matchPrefix(allNames, p)
+            return null
+        }
+
+        private fun hasPrefixMatch(pool: List<String>, p: String): Boolean =
+            pool.any { it.length > p.length && normalizeNameForPrefix(it).startsWith(p) }
+
+        private fun matchPrefix(pool: List<String>, p: String): String? {
+            val matches = pool.filter { it.length > p.length && normalizeNameForPrefix(it).startsWith(p) }.distinct()
+            if (matches.isEmpty()) return null
+            if (matches.size == 1) return matches[0]
+            val shortest = matches.minByOrNull { it.length } ?: return null
+            val np = normalizeNameForPrefix(shortest)
+            return if (matches.all { normalizeNameForPrefix(it).startsWith(np) }) shortest else null
+        }
+
+        private fun normalizeNameForPrefix(raw: String): String =
+            raw.trim().trim('…', '.', ' ', '\u3000').lowercase(Locale.ROOT)
 
         /**
          * 按账本权威商户名规范化：先精确匹配；再对长度 ≥ 3 且只差一个字的候选做 OCR 错字纠正
@@ -192,8 +245,8 @@ object CatchupMerchantVerifier {
                 var bestFreq = -1
                 var bestSameLen = false
                 for ((kn, display) in authDisplay) {
-                    if (abs(kn.length - n.length) > 1) continue
-                    if (!isOneEditApart(n, kn)) continue
+                    if (abs(kn.length - n.length) > 1 && !canAllowTwoEdits(n, kn)) continue
+                    if (!isOneEditApart(n, kn) && !isOcrTwoEditApart(n, kn)) continue
                     val f = authFreq[kn] ?: 0
                     val sameLen = kn.length == n.length
                     if (f > bestFreq || (f == bestFreq && sameLen && !bestSameLen)) {
@@ -212,20 +265,30 @@ object CatchupMerchantVerifier {
         val authFreq = LinkedHashMap<String, Int>()
         val authDisplay = LinkedHashMap<String, String>()
         val screen = HashSet<String>()
+        val names = LinkedHashSet<String>()
+        val transferNames = LinkedHashSet<String>()
         for (r in records) {
             val m = sanitizeCandidate(r.merchant)
             if (!isUsableMerchant(m)) continue
             val n = normKey(m)
             if (n.length < 2) continue
-            if (RecordDedupe.screenCatchupPlatform(r.source) != null) {
-                screen.add(n)
+            names.add(m)
+            // v1.50：转账 / 红包记录里的收款人名字，用来优先补全「微信红包-来自X」这类被账单列表截断的姓名
+            if (r.note.contains("转账") || r.merchant.contains("转账") || r.note.contains("微信转账")) {
+                val base = sanitizeCandidate(TRAILING_PAREN.replace(m, ""))
+                if (isUsableMerchant(base)) transferNames.add(base)
+            }
+            // v1.50：屏幕补漏 / 支付页自动识别 / 通知自动记账都可能带 OCR 错字（如「某高校」），
+            // 这些自动来源只作为候选名字，不再当权威参照；只有正式导入账单和手工记录才是权威商户名。
+            if (RecordDedupe.isAutoLike(r)) {
+                if (RecordDedupe.screenCatchupPlatform(r.source) != null) screen.add(n)
                 continue
             }
             authFreq[n] = (authFreq[n] ?: 0) + 1
             val old = authDisplay[n]
             if (old == null || m.length > old.length) authDisplay[n] = m
         }
-        return KnownMerchants(authDisplay, authFreq, screen)
+        return KnownMerchants(authDisplay, authFreq, screen, names.toList(), transferNames.toList())
     }
 
     fun isPlatformFallback(raw: String): Boolean = PLATFORM_FALLBACK.contains(TextSanitizer.cleanField(raw).trim())
@@ -310,6 +373,48 @@ object CatchupMerchantVerifier {
         return out.toList()
     }
 
+    private val RED_PACKET_FROM = Regex("^微信红包\\s*[-—–_:：]?\\s*来自\\s*(.+)$")
+    private val TRANSFER_TO_TITLE = Regex("^((?:微信|支付宝|银行|云闪付)?转账\\s*[-—–_:：]?\\s*转给|转账给|转给)\\s*(.+)$")
+
+    /**
+     * v1.50：从一条账单列表标题里取出「本来就完整显示」的微信红包发送人姓名；
+     * 被列表截断（末尾带 … / ..）或不是红包标题时返回 null。
+     */
+    internal fun fullRedPacketSender(rawTitle: String): String? {
+        val raw = TextSanitizer.cleanField(rawTitle).trim()
+        if (raw.endsWith("…") || raw.endsWith(".") || raw.endsWith("。")) return null
+        val sender = RED_PACKET_FROM.matchEntire(raw)?.groupValues?.get(1)
+            ?.trim()?.trim(*EDGE_JUNK) ?: return null
+        if (sender.length !in 2..4) return null
+        if (!sender.all { it.code in 0x4E00..0x9FFF }) return null
+        return sender.takeIf { isUsableMerchant("微信红包-来自$it") }
+    }
+
+    /**
+     * v1.50：微信 / 支付宝账单列表会把个人名截断（如「微信红包-来自某好友」「转账-转给某好友」）。
+     * 当截断前缀在账本里能唯一补全成一个人名时，补全成完整名字，避免把半截名字写进账本。
+     */
+    private fun completeTruncatedTitle(
+        rawTitle: String,
+        known: KnownMerchants,
+        batchNames: List<String> = emptyList(),
+    ): String {
+        val raw = TextSanitizer.cleanField(rawTitle).trim()
+        RED_PACKET_FROM.matchEntire(raw)?.let { m ->
+            val sender = m.groupValues[1].trim().trim(*EDGE_JUNK).trimEnd('…', '.')
+            if (sender.length in 1..4) {
+                known.expandNameByPrefix(sender, batchNames)?.let { return "微信红包-来自$it" }
+            }
+        }
+        TRANSFER_TO_TITLE.matchEntire(raw)?.let { m ->
+            val person = m.groupValues[2].trim().trim(*EDGE_JUNK).trimEnd('…', '.')
+            if (person.length in 1..4) {
+                known.expandNameByPrefix(person, batchNames)?.let { return m.groupValues[1] + it }
+            }
+        }
+        return rawTitle
+    }
+
     /**
      * 核对一条补漏记录的商户名：
      *  - 在标题与备注的各个片段里，挑最像真实商户名的一个（跳过「商户消费 / 一卡通 / 转账 / 餐饮美食」等）；
@@ -317,8 +422,15 @@ object CatchupMerchantVerifier {
      *  - 能匹配到账本里的权威商户名时规范过去（含一字之差的 OCR 错字）。
      * 找不到可用商户时退回平台名（微信支付 / 支付宝），不编造店名。
      */
-    fun verify(rawTitle: String, rawNote: String, fallbackMerchant: String, known: KnownMerchants): VerifiedMerchant {
-        val titleClean = sanitizeCandidate(rawTitle)
+    fun verify(
+        rawTitle: String,
+        rawNote: String,
+        fallbackMerchant: String,
+        known: KnownMerchants,
+        batchNames: List<String> = emptyList(),
+    ): VerifiedMerchant {
+        val completedTitle = completeTruncatedTitle(rawTitle, known, batchNames)
+        val titleClean = sanitizeCandidate(completedTitle)
         val noteParts = splitNote(rawNote)
         val noteClean = noteParts.joinToString(" · ").ifBlank { TextSanitizer.cleanField(rawNote).trim() }
         val rawTrim = rawTitle.trim()
@@ -394,6 +506,11 @@ object CatchupMerchantVerifier {
                 if (p != chosen && !isHardNoise(p)) remaining.add(p)
             }
         }
+        // v1.49：从「转账-转给张三 / 收到张三转账」里剥出商户名后，把「转账」留在备注里，
+        // 既保留这笔钱的转账语境，也避免自动分类丢掉「人情」等关键词提示。
+        if (pickedFromTitle && remaining.none { it.contains("转账") }) {
+            transferNoteHint(rawTitle)?.let { remaining.add(0, it) }
+        }
         val note = remaining.distinct().filter { it.isNotBlank() && it != chosen }.joinToString(" · ").take(80)
         val finalMerchant = chosen.trim().take(40)
         return VerifiedMerchant(
@@ -403,6 +520,15 @@ object CatchupMerchantVerifier {
         )
     }
 
+    /** 标题里被 TRANSFER_PREFIX 剥掉的转账类前缀 → 备注保留词「转账」；不是转账标题返回 null */
+    private fun transferNoteHint(raw: String): String? {
+        val s = TextSanitizer.cleanField(raw).trim()
+        return if (s.startsWith("转账") || s.startsWith("转给") || s.startsWith("转自") ||
+            s.startsWith("微信转账") || s.startsWith("支付宝转账") ||
+            s.startsWith("银行转账") || s.startsWith("云闪付转账") || s.startsWith("收到")
+        ) "转账" else null
+    }
+
     /**
      * 账本里已有一笔同一交易（补漏判重命中）时核对它的商户名，返回应该改成的商户名；无需修改返回 null。
      *  - 旧商户是空白 / 泛化平台名 / 商户消费 / 一卡通 / 分类标签 / 乱码 → 用补漏核对后的商户名替换；
@@ -410,7 +536,12 @@ object CatchupMerchantVerifier {
      *  - 旧商户本身是某权威商户的一字错字 → 纠正为权威商户；
      *  - 其余情况保持旧商户不动，避免来回改。
      */
-    fun betterMerchantForExisting(curRaw: String, parsedRaw: String, known: KnownMerchants): String? {
+    fun betterMerchantForExisting(
+        curRaw: String,
+        parsedRaw: String,
+        known: KnownMerchants,
+        preferParsedForAuto: Boolean = false,
+    ): String? {
         val rawTrim = TextSanitizer.cleanField(curRaw).trim()
         val cur = sanitizeCandidate(curRaw)
         val parsed = sanitizeCandidate(parsedRaw)
@@ -422,6 +553,13 @@ object CatchupMerchantVerifier {
         val curAuth = known.isAuthoritative(cur)
         if (parsedAuth && !curAuth) return parsedCanon
         if (curCanon != cur && curCanon != parsedCanon) return curCanon
+        // v1.50：旧记录是支付页/通知/屏幕自动识别的，这次从官方账单列表读到了更完整的名字
+        // （如截断的「微信红包-来自某好友」补全为「微信红包-来自某用户」，或单字 OCR 错字），以新读到的为准。
+        if (preferParsedForAuto && parsedCanon != cur && parsedCanon != curCanon &&
+            (isOneEditApart(cur, parsedCanon) || parsedCanon.startsWith(cur) || cur.startsWith(parsedCanon))
+        ) {
+            return parsedCanon
+        }
         if (cur != rawTrim) return cur
         return null
     }
@@ -447,7 +585,13 @@ object CatchupMerchantVerifier {
         // 1) 标签前缀 / 可剥前后缀：直接清洗成干净商户名
         if (isUsableMerchant(cleanM)) {
             if (cleanM != rawM) {
-                return ExistingMerchantRepair(merchant = cleanM.take(40))
+                val hint = transferNoteHint(rawM)?.takeIf { !rawN.contains(it) && !cleanM.contains(it) }
+                val newNote = when {
+                    hint == null -> null
+                    rawN.isBlank() -> hint
+                    else -> "$hint · $rawN".take(80)
+                }
+                return ExistingMerchantRepair(merchant = cleanM.take(40), note = newNote)
             }
             if (screenSource) {
                 val canon = known.canonical(cleanM)
@@ -501,5 +645,30 @@ object CatchupMerchantVerifier {
         }
         if (i < la || j < lb) diff++
         return diff <= 1
+    }
+
+    /** v1.50：长中文商户名偶发两处 OCR 错字（如「某高校」vs「某高校」）的保守容错 */
+    private fun canAllowTwoEdits(a: String, b: String): Boolean =
+        a.length >= 5 && b.length >= 5 && abs(a.length - b.length) <= 2 &&
+            a.all { it.code in 0x4E00..0x9FFF } && b.all { it.code in 0x4E00..0x9FFF }
+
+    private fun isOcrTwoEditApart(a: String, b: String): Boolean {
+        if (!canAllowTwoEdits(a, b)) return false
+        if (a.first() != b.first() || a.last() != b.last()) return false
+        if (abs(a.length - b.length) > 2) return false
+        val prev = IntArray(b.length + 1) { it }
+        val cur = IntArray(b.length + 1)
+        for (i in 1..a.length) {
+            cur[0] = i
+            var rowMin = cur[0]
+            for (j in 1..b.length) {
+                val cost = if (a[i - 1] == b[j - 1]) 0 else 1
+                cur[j] = minOf(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+                if (cur[j] < rowMin) rowMin = cur[j]
+            }
+            if (rowMin > 2) return false
+            for (j in 0..b.length) prev[j] = cur[j]
+        }
+        return prev[b.length] <= 2
     }
 }
