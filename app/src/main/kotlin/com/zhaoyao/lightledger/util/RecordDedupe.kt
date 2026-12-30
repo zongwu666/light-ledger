@@ -278,6 +278,45 @@ object RecordDedupe {
     }
 
     /**
+     * v1.50：OCR 把账单里的「11:51」误读成「01:51」（差 10 小时、分钟相同），会制造一条同商户同金额的假重复。
+     * 只用于屏幕补漏候选的去重，不误伤正常的跨时段消费。
+     */
+    fun isOcrHourTwin(a: TxRecord, b: TxRecord): Boolean {
+        if (a.amountCents != b.amountCents || a.type != b.type) return false
+        if (family(a.source) != family(b.source)) return false
+        if (!merchantCompatible(a, b)) return false
+        val dayA = beijingDayKey(a.timeMillis)
+        val dayB = beijingDayKey(b.timeMillis)
+        if (dayA != dayB) return false
+        val minA = beijingMinuteOfDay(a.timeMillis)
+        val minB = beijingMinuteOfDay(b.timeMillis)
+        if (minA % 60 != minB % 60) return false
+        val hA = minA / 60
+        val hB = minB / 60
+        if (abs(hA - hB) != 10) return false
+        return minOf(hA, hB) <= 9 && maxOf(hA, hB) >= 10
+    }
+
+    fun hasOcrHourTwin(candidate: TxRecord, existing: List<TxRecord>): Boolean =
+        existing.any { it.id != candidate.id && isOcrHourTwin(candidate, it) }
+
+    fun findOcrHourTwinDuplicatesToRemove(records: List<TxRecord>): List<Long> {
+        val autoScreen = records.filter { screenCatchupPlatform(it.source) != null }
+        if (autoScreen.isEmpty()) return emptyList()
+        val out = ArrayList<Long>()
+        for (b in autoScreen) {
+            val twin = records.firstOrNull { it.id != b.id && it.id < b.id && isOcrHourTwin(b, it) }
+            if (twin != null) out.add(b.id)
+        }
+        return out
+    }
+
+    private fun beijingDayKey(ms: Long): Long = (ms + 8 * 3600_000L) / 86_400_000L
+
+    private fun beijingMinuteOfDay(ms: Long): Int =
+        (((ms + 8 * 3600_000L) % 86_400_000L + 86_400_000L) % 86_400_000L / 60_000L).toInt()
+
+    /**
      * 清理已经写进数据库的历史重复时更保守：
      *  - 双方都是自动记账：时间差 ≤ 2 分钟且（15 秒内或商户匹配）；
      *  - 一方自动记账、一方正式账单：时间差 ≤ 2 分钟即视为同一笔（自动记的分钟时间 vs 账单秒级时间）；

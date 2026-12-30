@@ -12,7 +12,8 @@ import kotlin.coroutines.resumeWithException
 
 /** 本机离线 OCR：只用于识别当前屏幕上的导航文字（微信屏蔽无障碍树时的可视化兜底），图片不落盘、不上传 */
 object ScreenOcr {
-    data class Line(val text: String, val rect: Rect)
+    /** elements 是 ML Kit 行内各词的坐标（v1.49：用于从「AI写作 粘贴 常用语」这种合并行里精确点到「粘贴」） */
+    data class Line(val text: String, val rect: Rect, val elements: List<Line> = emptyList())
 
     private val recognizer: TextRecognizer by lazy {
         TextRecognition.getClient(ChineseTextRecognizerOptions.Builder().build())
@@ -27,7 +28,13 @@ object ScreenOcr {
                 for (block in result.textBlocks) {
                     for (line in block.lines) {
                         val r = line.boundingBox ?: continue
-                        lines.add(Line(line.text.trim(), Rect(r)))
+                        val parts = ArrayList<Line>()
+                        for (el in line.elements) {
+                            val er = el.boundingBox ?: continue
+                            val et = el.text.trim()
+                            if (et.isNotEmpty()) parts.add(Line(et, Rect(er)))
+                        }
+                        lines.add(Line(line.text.trim(), Rect(r), parts))
                     }
                 }
                 cont.resume(lines)
