@@ -1,23 +1,23 @@
 {
-  "versionCode": 49,
-  "versionName": "1.48",
-  "date": "2026-12-29",
-  "title": "修复补漏再次跳过微信支付：去掉安装探测过滤 + 微信支付会话 OCR 匹配加固",
+  "versionCode": 51,
+  "versionName": "1.50",
+  "date": "2026-12-30",
+  "title": "补漏真正进入微信账单并核对商户名与重复流水",
   "points": [
-    "修复补漏再次跳过微信支付（平台被静默过滤）：手动一键补漏不再用 getLaunchIntentForPackage 预判是否安装来过滤平台，HyperOS / 双开 / 隐藏桌面图标时该探测可能返回 null 导致微信被过滤只开支付宝；现在默认先微信后支付宝，两个都尝试，打不开也会明确提示",
-    "修复微信支付会话找不到：OCR 把右侧时间 / 未读数并进同一行（微信支付 09:12、微信支付昨天 21:37、微信支付3）时以前匹配不到而跳过微信；现在支持合并行匹配和标题列左边距判断，并排除聊天消息预览",
-    "微信首页 / 微信支付页识别加固：底部四个 Tab 被 OCR 合并成一行也能识别首页并点回微信标签；已停在微信支付会话页时直接点我的账单；账单明细页标题含账单且有多行金额也判定加载完成",
-    "补漏结果不再截断失败原因，并新增 logcat 诊断日志 LightLedgerCatchup",
-    "验证：新增 V148WechatCatchupTest，全量 265 项单元测试 0 失败 0 跳过；assembleDebug 构建成功"
+    "修复补漏跳过微信支付：真机定位到「微信支付」会话被设为不显示、会话列表没有这一行；补漏改走微信首页搜索「微信支付」功能入口 → 我的账单 → 账单明细，微信和支付宝两个平台都会实际检查",
+    "补漏核对商户名：修正「转账-转给XX」被 OCR 认成「转账-转绘XX」的错字；支付页 / 通知 / 屏幕自动识别不再当权威商户名，以正式导入账单和手工记录纠正旧自动记录里的 OCR 错字（如「某高校」「某高校」→「某高校」）",
+    "截断姓名补全：账单列表把「微信红包-来自某用户」截成「微信红包-来自某好友…」时，结合同一批列表里完整出现的红包姓名 / 转账联系人补全；多个同姓联系人无法确定时保持原样不乱猜；清理名字尾部 OCR 标点噪声（「某用户 (.)」→「某用户」）",
+    "修复 OCR 时间误读造成假重复：11:51 被误读成 01:51 时不再新增重复流水，启动时自动清理同商户同金额同分钟的 10 小时 OCR 孪生重复",
+    "验证：真机 覆盖安装 v1.50（保留旧数据）并跑通微信搜索进入 + 微信/支付宝补漏；最终复测补记 0 笔、跳过已有 81 笔、核对商户名 81 笔、修正 0 笔；全量 272 项单元测试 0 失败 0 跳过"
   ],
-  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.48/light-ledger-v1.48.apk",
+  "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.50/light-ledger-v1.50.apk",
   "apkMirrorUrls": [
-    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.48/light-ledger-v1.48.apk",
-    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.48/light-ledger-v1.48.apk",
-    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.48/light-ledger-v1.48.apk",
-    "https://github.com/zongwu666/light-ledger/releases/download/v1.48/light-ledger-v1.48.apk"
+    "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.50/light-ledger-v1.50.apk",
+    "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.50/light-ledger-v1.50.apk",
+    "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.50/light-ledger-v1.50.apk",
+    "https://github.com/zongwu666/light-ledger/releases/download/v1.50/light-ledger-v1.50.apk"
   ],
-  "apkSize": 37288864,
-  "sha256": "4de95743e1cbdec439fd392433e727db4fddd30e20b9d3aec1f35e945ba6fef3",
-  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.48"
+  "apkSize": 37646735,
+  "sha256": "0cfa28d173152da47594069f517f9bd3f175bbb2feefe26b8dd6f60916afb2cb",
+  "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.50"
 }
