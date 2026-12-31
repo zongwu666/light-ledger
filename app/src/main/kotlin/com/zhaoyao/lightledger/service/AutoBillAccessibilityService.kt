@@ -1870,9 +1870,21 @@ class AutoBillAccessibilityService : AccessibilityService() {
             awaitUiSettled(target.pkg, 320, 2200)
             delay(450)
             val notes = ArrayList<String>()
-            val opened = if (source == "wechat") openWechatBillListForCatchup(target.pkg, notes)
+            var opened = if (source == "wechat") openWechatBillListForCatchup(target.pkg, notes)
             else openAlipayBillListForCatchup(target.pkg, notes)
             if (stopRequested) break
+            // v1.51：微信入口偶尔会因为截图瞬时拿不到 / 输入法浮层没退而第一次没打开。
+            // 绝不因此跳过微信直接去查支付宝：退回首页后再完整重试一次微信。
+            if (!opened && source == "wechat" && !stopRequested) {
+                exitCredentialPageIfNeeded(target.pkg)
+                val firstWhy = notes.firstOrNull() ?: "搜索 / 列表入口没打开"
+                Log.w("LightLedgerCatchup", "source=wechat first open failed: $firstWhy | notes=$notes | retry once")
+                addAction("微信入口第一次没打开（${firstWhy.take(30)}）→ 返回首页再试一次，不跳过微信")
+                delay(500)
+                notes.clear()
+                opened = openWechatBillListForCatchup(target.pkg, notes)
+                if (stopRequested) break
+            }
             if (!opened) {
                 // 如果误入身份验证页，先只按系统返回键退出来，绝不把用户留在密码 / 指纹页
                 exitCredentialPageIfNeeded(target.pkg)
@@ -2224,63 +2236,86 @@ class AutoBillAccessibilityService : AccessibilityService() {
         }
         val lx = placeholder?.rect?.exactCenterX() ?: (w * 0.50f)
         val ly = placeholder?.rect?.exactCenterY() ?: (h * 0.083f)
-        if (!longPressAndWait(lx, ly, 700)) {
-            addAction("微信搜索框长按失败")
-            return false
+        // v1.51：优先点输入法顶部直接显示的剪贴板建议「微信支付」（刚复制关键词时搜狗等输入法会把它放在候选栏），
+        // 比长按搜索框点「粘贴」更稳，也不会因为 OCR 把「粘贴」词框认偏而点到「常用语 / 自动填充」。
+        var pastedViaChip = false
+        val clipboardChip = searchLines?.filter { l ->
+            val cy = l.rect.centerY()
+            ocrToken(l.text) == "微信支付" &&
+                cy >= h * 0.55f && cy <= h * 0.78f && l.rect.left <= w * 0.55f
+        }?.minByOrNull { it.rect.width().toLong() * it.rect.height().toLong() }
+        if (clipboardChip != null) {
+            val cx = clipboardChip.rect.exactCenterX()
+            val cy = clipboardChip.rect.exactCenterY()
+            if (tapAndWait(cx, cy)) {
+                pastedViaChip = true
+                addAction("OCR 点击输入法剪贴板建议「微信支付」（${cx.toInt()},${cy.toInt()}）")
+            }
         }
-        addAction("OCR 长按微信搜索框（${lx.toInt()},${ly.toInt()}）呼出粘贴菜单")
-        delay(450)
-        var pastePoint: Pair<Float, Float>? = null
-        var pasteLabel = ""
-        val pasteEnd = SystemClock.uptimeMillis() + 2000
-        while (SystemClock.uptimeMillis() < pasteEnd) {
-            if (stopRequested || !currentCoroutineContext().isActive) return false
-            val lines = visualSnapshot(pkg)
-            if (lines != null) {
-                // OCR 常把输入法工具条读成整行「AI写作 粘贴 常用语」，不能要求 token 恰好等于「粘贴」；
-                // 用 ML Kit 行内元素坐标定位真正的「粘贴」按钮，行内没拆开时再按文字位置比例兜底。
-                val hit = lines.filter { l ->
-                    val cy = l.rect.centerY()
-                    val norm = normOcr(l.text)
-                    norm.contains("粘贴") && norm.length <= 16 &&
-                        cy >= h * 0.10f && cy <= h * 0.36f
-                }.minByOrNull { it.rect.width().toLong() * it.rect.height().toLong() }
-                if (hit != null) {
-                    val word = hit.elements.firstOrNull { normOcr(it.text).contains("粘贴") }
-                    val px: Float
-                    val py: Float
-                    if (word != null) {
-                        px = word.rect.exactCenterX()
-                        py = word.rect.exactCenterY()
-                    } else {
+        if (!pastedViaChip) {
+            // 搜索框为空、已聚焦并弹出键盘：长按搜索框弹出「粘贴」工具条，再用 OCR 点「粘贴」填入剪贴板里的「微信支付」。
+            // 不依赖输入法 / 不发送按键，遇到任何没有「粘贴」的情况就直接失败退回会话列表查找，不会乱点其他页面。
+            if (!longPressAndWait(lx, ly, 700)) {
+                addAction("微信搜索框长按失败")
+                return false
+            }
+            addAction("OCR 长按微信搜索框（${lx.toInt()},${ly.toInt()}）呼出粘贴菜单")
+            delay(450)
+            var pastePoint: Pair<Float, Float>? = null
+            var pasteLabel = ""
+            val pasteEnd = SystemClock.uptimeMillis() + 2000
+            while (SystemClock.uptimeMillis() < pasteEnd) {
+                if (stopRequested || !currentCoroutineContext().isActive) return false
+                val lines = visualSnapshot(pkg)
+                if (lines != null) {
+                    // OCR 常把输入法工具条读成整行「AI写作 粘贴 常用语」，不能要求 token 恰好等于「粘贴」；
+                    // 用 ML Kit 行内元素坐标定位真正的「粘贴」按钮，行内没拆开时再按文字位置比例兜底。
+                    val hit = lines.filter { l ->
+                        val cy = l.rect.centerY()
+                        val norm = normOcr(l.text)
+                        norm.contains("粘贴") && norm.length <= 16 &&
+                            cy >= h * 0.10f && cy <= h * 0.36f
+                    }.minByOrNull { it.rect.width().toLong() * it.rect.height().toLong() }
+                    if (hit != null) {
                         val norm = normOcr(hit.text)
                         val idx = norm.indexOf("粘贴").coerceAtLeast(0)
                         val ratio = ((idx + 1f) / norm.length.coerceAtLeast(1)).coerceIn(0.18f, 0.82f)
-                        px = hit.rect.left + hit.rect.width() * ratio
-                        py = hit.rect.exactCenterY()
+                        val word = hit.elements.firstOrNull { normOcr(it.text).contains("粘贴") }
+                        val wordRatio = word?.let { (it.rect.exactCenterX() - hit.rect.left) / hit.rect.width().toFloat().coerceAtLeast(1f) }
+                        val px: Float
+                        val py: Float
+                        // v1.51：ML Kit 偶尔把「粘贴」词框偏到「常用语」上（真机曾点到 56% 位置），
+                        // 只有词框落在整行中段偏左的合理范围才采信，否则按文字索引比例兜底。
+                        if (word != null && wordRatio != null && wordRatio in 0.20f..0.50f) {
+                            px = word.rect.exactCenterX()
+                            py = word.rect.exactCenterY()
+                        } else {
+                            px = hit.rect.left + hit.rect.width() * ratio
+                            py = hit.rect.exactCenterY()
+                        }
+                        pastePoint = px to py
+                        pasteLabel = "${hit.text.trim().take(20)}@${hit.rect.toShortString()}"
+                        break
                     }
-                    pastePoint = px to py
-                    pasteLabel = "${hit.text.trim().take(20)}@${hit.rect.toShortString()}"
-                    break
                 }
+                delay(220)
             }
-            delay(220)
+            val pp = pastePoint
+            if (pp == null) {
+                val diag = visualSnapshot(pkg)?.map { it.text.trim().take(12) }?.take(16)?.joinToString("|")
+                Log.w("LightLedgerCatchup", "wechat paste menu not found: $diag")
+                addAction("微信搜索框长按后没识别到「粘贴」按钮")
+                return false
+            }
+            if (!tapAndWait(pp.first, pp.second)) {
+                addAction("微信搜索页「粘贴」没点动")
+                return false
+            }
+            addAction("OCR 点击「粘贴」填入搜索关键词「微信支付」（命中 $pasteLabel，点击 ${pp.first.toInt()},${pp.second.toInt()}）")
         }
-        val pp = pastePoint
-        if (pp == null) {
-            val diag = visualSnapshot(pkg)?.map { it.text.trim().take(12) }?.take(16)?.joinToString("|")
-            Log.w("LightLedgerCatchup", "wechat paste menu not found: $diag")
-            addAction("微信搜索框长按后没识别到「粘贴」按钮")
-            return false
-        }
-        if (!tapAndWait(pp.first, pp.second)) {
-            addAction("微信搜索页「粘贴」没点动")
-            return false
-        }
-        addAction("OCR 点击「粘贴」填入搜索关键词「微信支付」（命中 $pasteLabel，点击 ${pp.first.toInt()},${pp.second.toInt()}）")
         delay(700)
         var match: ScreenOcr.Line? = null
-        val end = SystemClock.uptimeMillis() + 3800
+        val end = SystemClock.uptimeMillis() + 6500
         while (SystemClock.uptimeMillis() < end) {
             if (stopRequested || !currentCoroutineContext().isActive) return false
             val lines = visualSnapshot(pkg)

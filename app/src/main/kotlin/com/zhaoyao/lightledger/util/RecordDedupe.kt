@@ -36,8 +36,8 @@ object RecordDedupe {
 
     /** 平台族：合并账单里的「其他」和原始「shop」都归 other，避免合并后回读识别不出同一平台 */
     fun family(source: String): String = when {
-        source.startsWith("wechat") || source.startsWith("auto-wechat") -> "wechat"
-        source.startsWith("alipay") || source.startsWith("auto-alipay") -> "alipay"
+        source.startsWith("wechat") || source.startsWith("auto-wechat") || source.startsWith("notify-wechat") -> "wechat"
+        source.startsWith("alipay") || source.startsWith("auto-alipay") || source.startsWith("notify-alipay") -> "alipay"
         source.startsWith("tmall") -> "tmall"
         source.startsWith("taobao") -> "taobao"
         source.startsWith("pdd") -> "pdd"
@@ -141,8 +141,10 @@ object RecordDedupe {
      * 这类「泛化商户」和正式账单里的真实店名不能当作两家不同商户，否则 2 分钟内会漏合并成两条。
      */
     private val GENERIC_MERCHANTS = listOf(
-        "微信支付", "微信", "支付宝", "淘宝", "天猫", "京东", "拼多多", "抖音", "闲鱼",
+        "微信支付", "微信", "支付宝", "支付宝支付", "淘宝", "天猫", "京东", "拼多多", "抖音", "闲鱼",
         "交易提醒", "支付提醒", "付款提醒", "消费提醒", "服务通知", "支付成功", "付款成功",
+        "账单", "账单明细", "交易账单", "银行卡支出提醒", "银行卡消费提醒", "账户变动", "动账提醒",
+        "账单提醒", "扣款提醒", "还款提醒", "支出提醒", "月账单", "年度账单",
         "支付", "付款", "通知", "商家", "商户", "收款方", "测试支付",
     )
 
@@ -345,6 +347,16 @@ object RecordDedupe {
     }
 
     /**
+     * v1.51：找出历史上被通知监听误记入账的「账单汇总 / 昨日卡账单 / 月报年报 / 还款提醒」记录。
+     * 只检查通知来源（notify*），正式账单、手工记录、支付页与屏幕补漏一律不动。
+     */
+    fun findStatementSummaryNotificationIds(records: List<TxRecord>): List<Long> =
+        records.filter { r ->
+            r.id > 0L && r.source.startsWith("notify") &&
+                PayNoticeParser.isStatementOrSummaryNotice("${r.merchant} ${r.note}")
+        }.map { it.id }
+
+    /**
      * 决定重复组里保留哪一条：优先真实交易单号（账单原记录） > 非自动来源 > 商户/备注更完整 > 后写入的（id 更大）。
      */
     fun survivorScore(r: TxRecord): Int {
@@ -355,6 +367,8 @@ object RecordDedupe {
             if (!ne.numbered) score += 2 // 优先保留不带 #n 的原始单号行
         }
         if (!isAutoSource(r.source)) score += 10
+        // v1.51：同一笔同时有通知记录和官方账单列表补漏记录时，优先保留屏幕补漏（商户名更接近账单原文）
+        if (screenCatchupPlatform(r.source) != null) score += 4
         if (r.merchant.isNotBlank()) score += 1
         if (r.note.isNotBlank()) score += 1
         return score
