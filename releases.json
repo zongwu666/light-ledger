@@ -1,6 +1,30 @@
 {
   "releases": [
     {
+      "versionCode": 52,
+      "versionName": "1.51",
+      "date": "2026-12-31",
+      "title": "轻记 v1.51 — 修复账单提醒误记与重复入账",
+      "points": [
+        "修复账单提醒 / 汇总通知被误记成消费：支付宝「银行卡支出提醒 昨日卡账单已出 / 月账单 / 消费汇总 / 年度账单 / 还款提醒」等通知只做提醒，不再自动记账，也不再触发补漏提示",
+        "升级后自动清理历史误记：只清理通知来源里的账单汇总流水，真实逐笔通知、官方账单列表和手工记录都不动",
+        "修复同一笔消费被通知监听和屏幕补漏各记一条：通知来源按平台区分（notify-wechat / notify-alipay），「账单 / 交易提醒 / 银行卡支出提醒」不再当真实商户名，同平台通知与补漏流水自动判重，优先保留官方账单列表记录",
+        "顺带修复假商户名：支付页「使用说明 / 帮助中心 / 在线客服」等页面链接不再被当成商户名，历史记录自动改回平台名或备注里的真实商户",
+        "加固微信补漏入口：优先点输入法剪贴板建议「微信支付」，粘贴点击坐标防跑偏，搜索结果等待加长；微信入口一时没打开会自动退回首页重试一次，不跳过微信",
+        "验证：真机 真机覆盖安装自动清理 4 条汇总误记；手动补漏连续验证微信、支付宝都实际检查，微信发现真实红包并补记，最终无重复流水；全量 278 项单元测试 0 失败"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.51/light-ledger-v1.51.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.51/light-ledger-v1.51.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.51/light-ledger-v1.51.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.51/light-ledger-v1.51.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.51/light-ledger-v1.51.apk"
+      ],
+      "apkSize": 37564126,
+      "sha256": "d8e0d4ac6811d287936f509b1a83c98a090c5eda7c32ef31ffca98a53a19ac75",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.51"
+    },
+    {
       "versionCode": 51,
       "versionName": "1.50",
       "date": "2026-12-30",
