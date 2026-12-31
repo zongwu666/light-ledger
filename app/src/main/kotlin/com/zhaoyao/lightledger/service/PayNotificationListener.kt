@@ -172,7 +172,13 @@ class PayNotificationListener : NotificationListenerService() {
                     note = if (parsed.isTransfer && merchant.isNotBlank()) "转账·$merchant" else combined.take(80),
                     merchant = merchant,
                     timeMillis = eventTime,
-                    source = "notify",
+                    // v1.51：通知来源带上平台（notify-wechat / notify-alipay），
+                    // 和之后屏幕补漏 / 正式账单按平台族精确判重（旧记录仍是 notify，靠泛化商户名兼容）
+                    source = when (pkg) {
+                        "com.tencent.mm" -> "notify-wechat"
+                        "com.eg.android.AlipayGphone" -> "notify-alipay"
+                        else -> "notify"
+                    },
                     extId = "notify-${eventTime / 1000}-$amount-${combined.hashCode().toUInt()}",
                 )
                 // 直接自动入账（同一笔付款 2 分钟内只记一次），并在通知栏提供「撤销」
@@ -193,6 +199,8 @@ class PayNotificationListener : NotificationListenerService() {
     }
 
     private fun looksLikeUnparsedPayNotice(text: String): Boolean {
+        // v1.51：账单汇总 / 昨日报表 / 还款提醒不是漏记的付款，不要因此触发「自动补漏」提示
+        if (PayNoticeParser.isStatementOrSummaryNotice(text)) return false
         val hints = listOf(
             "支付成功", "付款成功", "交易成功", "已支付", "扣款", "你有一笔", "支出", "消费了", "转账",
             "付款", "收款到账", "支出提醒", "交易提醒",

@@ -69,9 +69,44 @@ object PayNoticeParser {
 
     /** 这些标题只是通知类型 / 平台名，不是真实商户名，不能拿来当商户 */
     private val GENERIC_TITLES = listOf(
-        "微信支付", "微信", "支付宝", "支付", "付款", "交易提醒", "支付提醒", "付款提醒", "消费提醒",
-        "账单提醒", "扣款提醒", "通知", "服务通知", "消息", "支付成功", "付款成功", "交易成功",
+        "微信支付", "微信", "支付宝", "支付宝支付", "支付", "付款", "交易提醒", "支付提醒", "付款提醒", "消费提醒",
+        "账单提醒", "扣款提醒", "还款提醒", "账单", "账单明细", "交易账单", "银行卡支出提醒", "银行卡消费提醒",
+        "账户变动", "动账提醒", "服务通知", "通知", "消息", "支付成功", "付款成功", "交易成功",
     )
+
+    /**
+     * v1.51：支付宝等 App 会推送「昨日卡账单已出 / 本月消费 X 元」这类账单汇总、提醒通知。
+     * 它们不是一笔新消费，但常带「支出 / 消费 / 扣款」和金额，以前会被当成今天的一笔付款记进账本
+     * （例如昨天只花 29.99，今天收到「昨日卡账单已出，共支出 29.99 元」，又记一笔今天的 29.99）。
+     * 这里专门识别「汇总 / 回顾 / 应还 / 报告」文案，宁可交给补漏从官方账单列表核对，也不凭通知乱记。
+     */
+    private val SUMMARY_PHRASES = listOf(
+        "昨日卡账单", "昨日账单", "昨天账单", "前日账单", "上月账单", "本月账单", "这月账单", "周账单", "月账单", "年度账单", "年账单",
+        "账单已出", "账单出炉", "账单已生成", "账单已更新", "账单来了", "出账提醒", "账单提醒",
+        "消费汇总", "支出汇总", "收支汇总", "消费报告", "支出报告", "收支报告", "消费总结", "账单总结",
+        "消费分析", "支出分析", "消费总览", "支出总览", "账单总览", "消费年报", "年度报告", "月度报告", "收支报告",
+        "共支出", "共消费", "合计支出", "合计消费", "支出合计", "消费合计", "总支出", "总消费", "累计支出", "累计消费",
+        "本期应还", "本月应还", "上月应还", "最低还款", "还款日", "账单金额", "账单周期", "账单分期",
+    )
+
+    private val SUMMARY_REGEXES = listOf(
+        // 「昨日 / 本月 / 上周 ... 账单 / 共消费 / 总支出 ...」
+        Regex("(昨日|昨天|前天|上周|上月|上个月|本月|这个月|本周|今年|本年|全年|本季度|季度)[^。！？!]{0,8}(账单|总支出|总消费|共支出|共消费|合计|累计|一共|支出合计|消费合计|消费了|支出了|花了)"),
+        // 「本月消费 123.45 元 / 上月支出 ¥500」这种无「共」字的汇总句式
+        Regex("(昨日|昨天|前天|上周|上月|上个月|本月|这个月|本周|今年|本年|全年|季度)[^。！？!]{0,8}(消费|支出|花费|开销)[了共合总计累一]?[0-9¥￥]"),
+        // 「12 月账单 / 2026 年度账单 / 每周账单」
+        Regex("(周|月|季|年)度?账单"),
+        Regex("(消费|支出|花费|开销)[^。！？!]{0,4}(汇总|统计|报告|分析|总结|总览)"),
+        // 信用卡 / 花呗账单项
+        Regex("(应还|待还|需还|最低还款|还款金额)[^。！？!]{0,6}[0-9¥￥]"),
+    )
+
+    fun isStatementOrSummaryNotice(raw: String): Boolean {
+        val s = TextSanitizer.cleanField(raw).replace(Regex("\\s+"), "")
+        if (s.isBlank()) return false
+        if (SUMMARY_PHRASES.any { s.contains(it) }) return true
+        return SUMMARY_REGEXES.any { it.containsMatchIn(s) }
+    }
 
     fun labelFor(pkg: String, debuggable: Boolean): String? =
         APP_LABELS[pkg] ?: if (debuggable && pkg == "com.android.shell") "测试支付" else null
@@ -92,6 +127,8 @@ object PayNoticeParser {
         val title = titleRaw.trim()
         val combined = "$titleRaw $textRaw".trim()
         if (combined.isBlank()) return null
+        // v1.51：账单汇总 / 昨日卡账单 / 月报年报 / 还款提醒不是一笔新交易，绝不自动入账
+        if (isStatementOrSummaryNotice(combined)) return null
 
         val payWords = if (isShopping) SHOP_PAY_WORDS else PAY_WORDS
         val transferOutTo = !isShopping && TRANSFER_OUT_TO_RE.containsMatchIn(combined)
