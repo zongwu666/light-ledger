@@ -33,50 +33,50 @@ class V149WechatSearchAndMerchantTest {
 
     @Test
     fun fixesOcrTransferTypoAndKeepsTransferNote() {
-        assertEquals("某用户", CatchupMerchantVerifier.sanitizeCandidate("转账-转绘某用户"))
-        assertEquals("某用户", CatchupMerchantVerifier.sanitizeCandidate("转账-转给某用户"))
-        assertEquals("某用户", CatchupMerchantVerifier.sanitizeCandidate("转绘某用户"))
+        assertEquals("陈明远", CatchupMerchantVerifier.sanitizeCandidate("转账-转绘陈明远"))
+        assertEquals("陈明远", CatchupMerchantVerifier.sanitizeCandidate("转账-转给陈明远"))
+        assertEquals("陈明远", CatchupMerchantVerifier.sanitizeCandidate("转绘陈明远"))
 
-        val fixed = CatchupMerchantVerifier.verify("转账-转绘某用户", "", "微信支付", knownEmpty)
-        assertEquals("某用户", fixed.merchant)
+        val fixed = CatchupMerchantVerifier.verify("转账-转绘陈明远", "", "微信支付", knownEmpty)
+        assertEquals("陈明远", fixed.merchant)
         assertEquals("转账", fixed.note)
         assertTrue(fixed.changed)
 
-        val clean = CatchupMerchantVerifier.verify("转账-转给某用户", "", "微信支付", knownEmpty)
-        assertEquals("某用户", clean.merchant)
+        val clean = CatchupMerchantVerifier.verify("转账-转给陈明远", "", "微信支付", knownEmpty)
+        assertEquals("陈明远", clean.merchant)
         assertEquals("转账", clean.note)
         assertTrue(clean.changed)
 
         // 正常商户名不受影响
-        val shop = CatchupMerchantVerifier.verify("某高校", "", "微信支付", knownEmpty)
-        assertEquals("某高校", shop.merchant)
+        val shop = CatchupMerchantVerifier.verify("示例科技大学", "", "微信支付", knownEmpty)
+        assertEquals("示例科技大学", shop.merchant)
         assertEquals("", shop.note)
     }
 
     @Test
     fun repairMigrationCleansExistingTransferRecordAndPreservesHumanCategory() {
         val repair = CatchupMerchantVerifier.repairExistingMerchant(
-            rawMerchant = "转账-转绘某用户",
+            rawMerchant = "转账-转绘陈明远",
             rawNote = "",
             fallbackMerchant = "微信支付",
             known = knownEmpty,
             screenSource = true,
         )
-        assertEquals("某用户", repair?.merchant)
+        assertEquals("陈明远", repair?.merchant)
         assertEquals("转账", repair?.note)
 
         val existing = listOf(
-            rec(4271, "转账-转绘某用户", 1200, t(2026, 12, 27, 10, 33), cat = 4L),
+            rec(4271, "转账-转绘陈明远", 1200, t(2026, 12, 27, 10, 33), cat = 4L),
         )
         assertEquals(
-            "某用户",
-            CatchupMerchantVerifier.betterMerchantForExisting("转账-转绘某用户", "转账-转给某用户", knownEmpty),
+            "陈明远",
+            CatchupMerchantVerifier.betterMerchantForExisting("转账-转绘陈明远", "转账-转给陈明远", knownEmpty),
         )
         val parsed = listOf(
             ParsedBill(
                 type = TYPE_EXPENSE, amountCents = 1200,
                 timeMillis = t(2026, 12, 27, 10, 33),
-                title = "转账-转给某用户", note = "",
+                title = "转账-转给陈明远", note = "",
                 extId = "auto-wechat-screen-4271", timeLabel = "",
             )
         )
@@ -90,7 +90,7 @@ class V149WechatSearchAndMerchantTest {
         )
         assertEquals(1, plan.merchantFixes.size)
         assertEquals(4271L, plan.merchantFixes[0].id)
-        assertEquals("某用户", plan.merchantFixes[0].merchant)
+        assertEquals("陈明远", plan.merchantFixes[0].merchant)
         assertEquals("转账", plan.merchantFixes[0].note)
         // 原本就是「人情」，新商户 + 备注「转账」仍猜「人情」，不会把分类改坏
         assertNull(plan.merchantFixes[0].categoryId)

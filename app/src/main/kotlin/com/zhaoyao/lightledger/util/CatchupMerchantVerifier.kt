@@ -111,7 +111,7 @@ object CatchupMerchantVerifier {
         ' ', '\u3000', '·', '•', '|', '｜', '-', '—', '–', '_', ';', '；', ',', '，', '。', '.', '、', ':', '：',
     )
 
-    /** OCR 常在名字末尾带出只有标点 / 省略号的括号噪声，如「某用户 (.)」「某用户（。。）」 */
+    /** OCR 常在名字末尾带出只有标点 / 省略号的括号噪声，如「陈明远 (.)」「林晓雨（。。）」 */
     private val TRAILING_PUNCT_PAREN = Regex("\\s*[（(][^\\p{L}\\p{N}]*[）)]\\s*$")
     private val TRAILING_PAREN = Regex("\\s*[（(][^）)]*[）)]\\s*$")
 
@@ -126,14 +126,14 @@ object CatchupMerchantVerifier {
     fun sanitizeCandidate(raw: String): String {
         var s = TextSanitizer.cleanField(raw).trim().trim(*EDGE_JUNK)
         if (s.isEmpty()) return ""
-        // v1.50：去掉 OCR 尾巴上的标点括号噪声，避免把「某用户 (.)」当成完整名字
+        // v1.50：去掉 OCR 尾巴上的标点括号噪声，避免把「陈明远 (.)」当成完整名字
         while (true) {
             val stripped = TRAILING_PUNCT_PAREN.replace(s, "").trim().trim(*EDGE_JUNK)
             if (stripped == s || stripped.isEmpty()) break
             s = stripped
         }
         // v1.49：OCR 常把「转账-转给张三」里的「给」认成「绘」，先修正这个固定搭配，
-        // 否则后续 TRANSFER_PREFIX 剥不掉「转绘」，会把「转绘某用户」当成商户名。
+        // 否则后续 TRANSFER_PREFIX 剥不掉「转绘」，会把「转绘陈明远」当成商户名。
         if (s.startsWith("转帐")) s = "转账" + s.removePrefix("转帐")
         val ocrTransfer = Regex("^(转账\\s*[-—–_:：·]?\\s*)转绘").find(s)
         if (ocrTransfer != null) {
@@ -202,15 +202,15 @@ object CatchupMerchantVerifier {
         fun isKnownScreen(raw: String): Boolean = screenKnown.contains(normKey(raw))
 
         /**
-         * v1.50：账单列表会把长名字截断（如「微信红包-来自某好友」），
-         * 若前缀在账本里只对应同一个人名（或「某用户」这种短名是其它昵称的前缀），补全成完整名字；
+         * v1.50：账单列表会把长名字截断（如「微信红包-来自陈」），
+         * 若前缀在账本里只对应同一个人名（或「林晓雨」这种短名是其它昵称的前缀），补全成完整名字；
          * 优先从转账记录里出现过的人名匹配，避免被「杨国福」这类店名干扰；对不上或有歧义时返回 null。
          */
         fun expandNameByPrefix(prefixRaw: String, batchNames: List<String> = emptyList()): String? {
             val p = normalizeNameForPrefix(prefixRaw)
             if (p.isEmpty()) return null
             // 优先用本次账单列表里本来就完整显示的红包发送人姓名（最直接的证据；
-            // 例如同一批里完整出现过「微信红包-来自某用户」，就能消歧三个某姓氏联系人）
+            // 例如同一批里完整出现过「微信红包-来自林晓雨」，就能消歧三个林姓联系人）
             if (hasPrefixMatch(batchNames, p)) return matchPrefix(batchNames, p)
             // 转账记录里的人名池出现多个候选时是真正有歧义，不能退回只保留短名的子集去瞎选
             if (hasPrefixMatch(transferNames, p)) return matchPrefix(transferNames, p)
@@ -280,7 +280,7 @@ object CatchupMerchantVerifier {
                 val base = sanitizeCandidate(TRAILING_PAREN.replace(m, ""))
                 if (isUsableMerchant(base)) transferNames.add(base)
             }
-            // v1.50：屏幕补漏 / 支付页自动识别 / 通知自动记账都可能带 OCR 错字（如「某高校」），
+            // v1.50：屏幕补漏 / 支付页自动识别 / 通知自动记账都可能带 OCR 错字（如「示例料技大学」），
             // 这些自动来源只作为候选名字，不再当权威参照；只有正式导入账单和手工记录才是权威商户名。
             if (RecordDedupe.isAutoLike(r)) {
                 if (RecordDedupe.screenCatchupPlatform(r.source) != null) screen.add(n)
@@ -393,7 +393,7 @@ object CatchupMerchantVerifier {
     }
 
     /**
-     * v1.50：微信 / 支付宝账单列表会把个人名截断（如「微信红包-来自某好友」「转账-转给某好友」）。
+     * v1.50：微信 / 支付宝账单列表会把个人名截断（如「微信红包-来自陈」「转账-转给陈」）。
      * 当截断前缀在账本里能唯一补全成一个人名时，补全成完整名字，避免把半截名字写进账本。
      */
     private fun completeTruncatedTitle(
@@ -556,7 +556,7 @@ object CatchupMerchantVerifier {
         if (parsedAuth && !curAuth) return parsedCanon
         if (curCanon != cur && curCanon != parsedCanon) return curCanon
         // v1.50：旧记录是支付页/通知/屏幕自动识别的，这次从官方账单列表读到了更完整的名字
-        // （如截断的「微信红包-来自某好友」补全为「微信红包-来自某用户」，或单字 OCR 错字），以新读到的为准。
+        // （如截断的「微信红包-来自陈」补全为「微信红包-来自陈明远」，或单字 OCR 错字），以新读到的为准。
         if (preferParsedForAuto && parsedCanon != cur && parsedCanon != curCanon &&
             (isOneEditApart(cur, parsedCanon) || parsedCanon.startsWith(cur) || cur.startsWith(parsedCanon))
         ) {
@@ -649,7 +649,7 @@ object CatchupMerchantVerifier {
         return diff <= 1
     }
 
-    /** v1.50：长中文商户名偶发两处 OCR 错字（如「某高校」vs「某高校」）的保守容错 */
+    /** v1.50：长中文商户名偶发两处 OCR 错字（如「示例科料枝大学」vs「示例科技大学」）的保守容错 */
     private fun canAllowTwoEdits(a: String, b: String): Boolean =
         a.length >= 5 && b.length >= 5 && abs(a.length - b.length) <= 2 &&
             a.all { it.code in 0x4E00..0x9FFF } && b.all { it.code in 0x4E00..0x9FFF }

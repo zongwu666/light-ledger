@@ -79,7 +79,7 @@ class LedgerRepository(context: Context) {
                 // v1.49：再次体检——修正 OCR 把「转账-转给XX」认成「转账-转绘XX」等旧商户名错字，并保留转账备注
                 runCatching { repairMerchantsV141("merchant_repair_v149_done") }
                     .onFailure { Log.w("LedgerRepository", "v1.49 商户名修复迁移失败：${it.javaClass.simpleName}") }
-                // v1.50：自动记账/支付页/屏幕补漏里的 OCR 错字（如「某高校」）按正式账单里的商户名纠正
+                // v1.50：自动记账/支付页/屏幕补漏里的 OCR 错字（如「示例料技大学」）按正式账单里的商户名纠正
                 runCatching { repairMerchantsV141("merchant_repair_v150b_done") }
                     .onFailure { Log.w("LedgerRepository", "v1.50 商户名修复迁移失败：${it.javaClass.simpleName}") }
                 // v1.51：把支付页功能入口「使用说明 / 帮助中心 / 在线客服」等伪商户名改回平台名或备注里的真实商户
