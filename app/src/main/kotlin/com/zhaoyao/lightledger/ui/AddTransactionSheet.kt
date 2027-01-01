@@ -164,12 +164,24 @@ fun AddTransactionSheet(
     var showWheel by remember { mutableStateOf(false) }
 
     val cats = remember(categories, type) { categories.filter { it.type == type } }
+    val topCats = remember(cats) {
+        cats.filter { c -> c.parentId == 0L || cats.none { it.id == c.parentId } }
+    }
     LaunchedEffect(type, cats) {
         if (cats.none { it.id == categoryId }) {
             val preferred = defaultCategoryForType(type)
-            categoryId = if (cats.any { it.id == preferred }) preferred else cats.firstOrNull()?.id ?: -1L
+            categoryId = when {
+                cats.any { it.id == preferred } -> preferred
+                topCats.isNotEmpty() -> topCats.first().id
+                else -> cats.firstOrNull()?.id ?: -1L
+            }
         }
     }
+    val selectedCategory = cats.firstOrNull { it.id == categoryId }
+    val activeRoot = selectedCategory?.let { sel ->
+        if (sel.parentId > 0L) cats.firstOrNull { it.id == sel.parentId } else sel
+    }
+    val activeChildren = activeRoot?.let { root -> cats.filter { it.parentId == root.id } } ?: emptyList()
 
     val evaluated = evalAmountExpression(expr)
     val saveCents: Long? = evaluated?.movePointRight(2)?.setScale(0, RoundingMode.HALF_UP)?.toLong()?.takeIf { it > 0 }
@@ -284,8 +296,8 @@ fun AddTransactionSheet(
                 TextButton(onClick = { showWheel = true }) { Text(tr("🎡 转盘帮我选")) }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                cats.forEach { c ->
-                    val isSelected = categoryId == c.id
+                topCats.forEach { c ->
+                    val isSelected = activeRoot?.id == c.id
                     val chipScale by animateFloatAsState(
                         targetValue = if (isSelected) 1.08f else 1f,
                         animationSpec = spring(dampingRatio = 0.40f, stiffness = 460f),
@@ -303,6 +315,40 @@ fun AddTransactionSheet(
                         },
                         label = { Text("${c.emoji} ${tr(c.name)}") },
                     )
+                }
+            }
+            if (activeRoot != null && activeChildren.isNotEmpty()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    tr("${activeRoot.emoji} ${tr(activeRoot.name)} · 细分"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.height(4.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    activeChildren.forEach { child ->
+                        val isChildSelected = categoryId == child.id
+                        val childScale by animateFloatAsState(
+                            targetValue = if (isChildSelected) 1.08f else 1f,
+                            animationSpec = spring(dampingRatio = 0.40f, stiffness = 460f),
+                            label = "sub_cat_chip_${child.id}",
+                        )
+                        FilterChip(
+                            modifier = Modifier.graphicsLayer {
+                                scaleX = childScale
+                                scaleY = childScale
+                            },
+                            selected = isChildSelected,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                categoryId = child.id
+                            },
+                            label = {
+                                val emoji = child.emoji.ifBlank { activeRoot.emoji }
+                                Text("$emoji ${tr(child.name)}")
+                            },
+                        )
+                    }
                 }
             }
 
@@ -443,7 +489,7 @@ fun AddTransactionSheet(
 
     if (showWheel) {
         SpinWheelDialog(
-            categories = cats,
+            categories = topCats.ifEmpty { cats },
             onDismiss = { showWheel = false },
             onPick = { picked ->
                 categoryId = picked.id

@@ -10,6 +10,8 @@ data class Category(
     val type: Int = TYPE_EXPENSE,
     val sortOrder: Int = 0,
     val builtin: Boolean = false,
+    /** 0 表示一级分类；大于 0 表示挂在对应一级分类下的二级分类 */
+    val parentId: Long = 0,
 )
 
 data class TxRecord(

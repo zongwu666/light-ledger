@@ -5,7 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
-class AppDb(context: Context) : SQLiteOpenHelper(context, "lightledger.db", null, 1) {
+class AppDb(context: Context) : SQLiteOpenHelper(context, "lightledger.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
@@ -15,7 +15,8 @@ class AppDb(context: Context) : SQLiteOpenHelper(context, "lightledger.db", null
                 "emoji TEXT NOT NULL, " +
                 "type INTEGER NOT NULL, " +
                 "sort_order INTEGER NOT NULL DEFAULT 0, " +
-                "builtin INTEGER NOT NULL DEFAULT 0)"
+                "builtin INTEGER NOT NULL DEFAULT 0, " +
+                "parent_id INTEGER NOT NULL DEFAULT 0)"
         )
         db.execSQL(
             "CREATE TABLE transactions (" +
@@ -48,7 +49,9 @@ class AppDb(context: Context) : SQLiteOpenHelper(context, "lightledger.db", null
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // 第一版尚无历史版本
+        if (oldVersion < 2) {
+            db.execSQL("ALTER TABLE categories ADD COLUMN parent_id INTEGER NOT NULL DEFAULT 0")
+        }
     }
 
     private fun seed(db: SQLiteDatabase) {

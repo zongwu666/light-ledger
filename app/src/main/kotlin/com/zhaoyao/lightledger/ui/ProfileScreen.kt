@@ -1328,7 +1328,7 @@ fun ProfileScreen(
         CategoryManagerDialog(
             categories = categories,
             onDismiss = { showCategories = false },
-            onAdd = { name, emoji, type -> vm.addCategory(name, emoji, type) },
+            onAdd = { name, emoji, type, parentId -> vm.addCategory(name, emoji, type, parentId) },
             onDelete = { id -> vm.deleteCategory(id) },
         )
     }
@@ -2116,38 +2116,71 @@ private fun BudgetDialog(initialCents: Long, monthLabel: String, onDismiss: () -
 private fun CategoryManagerDialog(
     categories: List<Category>,
     onDismiss: () -> Unit,
-    onAdd: (String, String, Int) -> Unit,
+    onAdd: (String, String, Int, Long) -> Unit,
     onDelete: (Long) -> Unit,
 ) {
     var name by remember { mutableStateOf("") }
     var emoji by remember { mutableStateOf("") }
     var type by remember { mutableStateOf(TYPE_EXPENSE) }
+    var parentId by remember { mutableLongStateOf(0L) }
+    val topForType = categories.filter { it.type == type && it.parentId == 0L }
+    if (parentId > 0L && topForType.none { it.id == parentId }) parentId = 0L
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface) {
             Column(
                 Modifier
                     .padding(16.dp)
-                    .heightIn(max = 600.dp)
+                    .heightIn(max = 620.dp)
                     .verticalScroll(rememberScrollState()),
             ) {
                 Text(tr("分类管理"), style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(8.dp))
                 for (t in listOf(TYPE_EXPENSE, TYPE_INCOME)) {
+                    val typeCats = categories.filter { it.type == t }
+                    val topCats = typeCats.filter { c -> c.parentId == 0L || typeCats.none { it.id == c.parentId } }
                     Text(
                         if (t == TYPE_EXPENSE) tr("支出分类") else tr("收入分类"),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(top = 6.dp, bottom = 2.dp),
                     )
-                    categories.filter { it.type == t }.forEach { c ->
+                    topCats.forEach { c ->
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text("${c.emoji} ${tr(c.name)}", modifier = Modifier.weight(1f))
+                            TextButton(
+                                onClick = {
+                                    type = t
+                                    parentId = c.id
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            ) { Text(tr("＋子分类"), style = MaterialTheme.typography.labelMedium) }
                             IconButton(onClick = { onDelete(c.id) }) {
                                 Icon(Icons.Default.Delete, contentDescription = tr("删除"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
+                        typeCats.filter { it.parentId == c.id }.forEach { child ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(start = 22.dp),
+                            ) {
+                                Text(
+                                    "└ ${child.emoji} ${tr(child.name)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.weight(1f),
+                                )
+                                IconButton(onClick = { onDelete(child.id) }) {
+                                    Icon(Icons.Default.Delete, contentDescription = tr("删除"), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                            }
+                        }
                     }
                 }
+                Text(
+                    tr("删除一级分类会连同其二级分类一起移除，相关流水会归到「其他」。"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 HorizontalDivider(Modifier.padding(vertical = 8.dp))
                 Text(tr("新增分类"), style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
                 Spacer(Modifier.height(6.dp))
@@ -2170,20 +2203,37 @@ private fun CategoryManagerDialog(
                 }
                 Spacer(Modifier.height(6.dp))
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = type == TYPE_EXPENSE, onClick = { type = TYPE_EXPENSE }, label = { Text(tr("支出")) })
-                    FilterChip(selected = type == TYPE_INCOME, onClick = { type = TYPE_INCOME }, label = { Text(tr("收入")) })
+                    FilterChip(selected = type == TYPE_EXPENSE, onClick = { type = TYPE_EXPENSE; parentId = 0L }, label = { Text(tr("支出")) })
+                    FilterChip(selected = type == TYPE_INCOME, onClick = { type = TYPE_INCOME; parentId = 0L }, label = { Text(tr("收入")) })
+                }
+                Spacer(Modifier.height(4.dp))
+                Text(tr("归属"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(2.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = parentId == 0L,
+                        onClick = { parentId = 0L },
+                        label = { Text(tr("一级分类")) },
+                    )
+                    topForType.forEach { p ->
+                        FilterChip(
+                            selected = parentId == p.id,
+                            onClick = { parentId = p.id },
+                            label = { Text("${p.emoji} ${tr(p.name)}") },
+                        )
+                    }
                 }
                 Spacer(Modifier.height(6.dp))
                 Button(
                     onClick = {
                         if (name.isNotBlank()) {
-                            onAdd(name, emoji, type)
+                            onAdd(name, emoji, type, parentId)
                             name = ""
                             emoji = ""
                         }
                     },
                     enabled = name.isNotBlank(),
-                ) { Text(tr("添加分类")) }
+                ) { Text(if (parentId > 0L) tr("添加二级分类") else tr("添加一级分类")) }
             }
         }
     }

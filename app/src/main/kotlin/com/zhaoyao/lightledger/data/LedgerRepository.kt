@@ -559,8 +559,9 @@ class LedgerRepository(context: Context) {
                 if (!ambiguousConflict) return remembered
             }
         }
-        return cats.firstOrNull { it.type == type && it.name == guess }
-            ?: cats.firstOrNull { it.type == type && it.name == "其他" }
+        return cats.firstOrNull { it.type == type && it.parentId == 0L && it.name == guess }
+            ?: cats.firstOrNull { it.type == type && it.parentId == 0L && it.name == "其他" }
+            ?: cats.firstOrNull { it.type == type && it.parentId == 0L }
             ?: cats.firstOrNull { it.type == type }
     }
 
@@ -632,11 +633,11 @@ class LedgerRepository(context: Context) {
     private fun reloadInternal() {
         val d = db.readableDatabase
         _categories.value = d.rawQuery(
-            "SELECT id,name,emoji,type,sort_order,builtin FROM categories ORDER BY type, sort_order, id", null
+            "SELECT id,name,emoji,type,sort_order,builtin,parent_id FROM categories ORDER BY type, sort_order, id", null
         ).use { c ->
             buildList {
                 while (c.moveToNext()) {
-                    add(Category(c.getLong(0), c.getString(1), c.getString(2), c.getInt(3), c.getInt(4), c.getInt(5) == 1))
+                    add(Category(c.getLong(0), c.getString(1), c.getString(2), c.getInt(3), c.getInt(4), c.getInt(5) == 1, c.getLong(6)))
                 }
             }
         }
@@ -819,18 +820,24 @@ class LedgerRepository(context: Context) {
     }
 
     @Synchronized
-    fun addCategory(name: String, emoji: String, type: Int): Long {
+    fun addCategory(name: String, emoji: String, type: Int, parentId: Long = 0): Long {
         awaitReady()
         val d = db.writableDatabase
+        // 只允许两级：二级分类必须挂在同类型的一级分类下
+        val parent = if (parentId > 0) {
+            _categories.value.firstOrNull { it.id == parentId && it.type == type && it.parentId == 0L }
+        } else null
+        val resolvedParentId = parent?.id ?: 0L
         val maxOrder = d.rawQuery("SELECT IFNULL(MAX(sort_order),0) FROM categories WHERE type=?", arrayOf(type.toString())).use { c ->
             if (c.moveToFirst()) c.getInt(0) else 0
         }
         val id = d.insert("categories", null, ContentValues().apply {
             put("name", name.trim())
-            put("emoji", emoji.ifBlank { if (type == TYPE_INCOME) "✨" else "📦" })
+            put("emoji", emoji.ifBlank { parent?.emoji ?: if (type == TYPE_INCOME) "✨" else "📦" })
             put("type", type)
             put("sort_order", maxOrder + 1)
             put("builtin", 0)
+            put("parent_id", resolvedParentId)
         })
         reloadInternal()
         return id
@@ -847,19 +854,25 @@ class LedgerRepository(context: Context) {
     fun deleteCategory(id: Long) {
         awaitReady()
         val category = _categories.value.firstOrNull { it.id == id } ?: return
+        val childIds = _categories.value.filter { it.parentId == id }.map { it.id }
+        val removeIds = listOf(id) + childIds
         val fallback: Long = _categories.value
-            .firstOrNull { it.type == category.type && it.name == "其他" && it.id != id }?.id
+            .firstOrNull { it.type == category.type && it.parentId == 0L && it.name == "其他" && it.id !in removeIds }?.id
             ?: addCategoryInternal("其他", if (category.type == TYPE_INCOME) "✨" else "📦", category.type)
+        val d = db.writableDatabase
         if (fallback != id) {
             val values = ContentValues().apply { put("category_id", fallback) }
-            db.writableDatabase.update("transactions", values, "category_id=?", arrayOf(id.toString()))
-            db.writableDatabase.update("templates", values, "category_id=?", arrayOf(id.toString()))
+            for (cid in removeIds) {
+                d.update("transactions", values, "category_id=?", arrayOf(cid.toString()))
+                d.update("templates", values, "category_id=?", arrayOf(cid.toString()))
+            }
         }
-        db.writableDatabase.delete("categories", "id=?", arrayOf(id.toString()))
+        d.delete("categories", "parent_id=?", arrayOf(id.toString()))
+        d.delete("categories", "id=?", arrayOf(id.toString()))
         reloadInternal()
     }
 
-    private fun addCategoryInternal(name: String, emoji: String, type: Int): Long {
+    private fun addCategoryInternal(name: String, emoji: String, type: Int, parentId: Long = 0L): Long {
         val d = db.writableDatabase
         val maxOrder = d.rawQuery("SELECT IFNULL(MAX(sort_order),0) FROM categories WHERE type=?", arrayOf(type.toString())).use { c ->
             if (c.moveToFirst()) c.getInt(0) else 0
@@ -870,6 +883,7 @@ class LedgerRepository(context: Context) {
             put("type", type)
             put("sort_order", maxOrder + 1)
             put("builtin", 0)
+            put("parent_id", parentId)
         })
     }
 
@@ -1035,7 +1049,13 @@ class LedgerRepository(context: Context) {
     }
 
     private fun buildPlainBackupJson(): String {
+        val catById = _categories.value.associateBy { it.id }
         val catName = _categories.value.associate { it.id to it.name }
+        fun catPath(id: Long): String {
+            val c = catById[id] ?: return ""
+            val parent = c.parentId.takeIf { it > 0 }?.let { catById[it] }
+            return if (parent != null) "${parent.name}/${c.name}" else c.name
+        }
         val root = JSONObject()
         root.put("app", "lightledger")
         root.put("version", 2)
@@ -1044,12 +1064,15 @@ class LedgerRepository(context: Context) {
             for (c in _categories.value) put(JSONObject().apply {
                 put("id", c.id); put("name", c.name); put("emoji", c.emoji); put("type", c.type)
                 put("sortOrder", c.sortOrder); put("builtin", c.builtin)
+                put("parentId", c.parentId)
+                put("parentName", catById[c.parentId]?.name ?: "")
             })
         })
         root.put("templates", JSONArray().apply {
             for (t in _templates.value) put(JSONObject().apply {
                 put("name", t.name); put("type", t.type); put("amountCents", t.amountCents)
                 put("categoryId", t.categoryId); put("categoryName", catName[t.categoryId] ?: "")
+                put("categoryPath", catPath(t.categoryId))
                 put("note", t.note)
             })
         })
@@ -1057,6 +1080,7 @@ class LedgerRepository(context: Context) {
             for (r in _records.value) put(JSONObject().apply {
                 put("type", r.type); put("amountCents", r.amountCents); put("categoryId", r.categoryId)
                 put("categoryName", catName[r.categoryId] ?: "")
+                put("categoryPath", catPath(r.categoryId))
                 put("note", r.note); put("merchant", r.merchant); put("timeMillis", r.timeMillis)
                 put("source", r.source); put("extId", r.extId)
             })
@@ -1084,34 +1108,74 @@ class LedgerRepository(context: Context) {
         runCatching { writeLocalSnapshot("恢复前自动备份") }
 
         val d = db.writableDatabase
+        val catById = _categories.value.associateBy { it.id }
         val catIdByKey = HashMap<String, Long>()
-        for (c in _categories.value) catIdByKey["${c.type}:${c.name}"] = c.id
+        val catIdByPath = HashMap<String, Long>()
+        val localCatNameById = HashMap<Long, String>()
+        for (c in _categories.value) {
+            localCatNameById[c.id] = c.name
+            val parentName = catById[c.parentId]?.name
+            val path = if (c.parentId > 0 && parentName != null) "$parentName/${c.name}" else c.name
+            catIdByKey["${c.type}:${c.parentId}:${c.name}"] = c.id
+            if (c.parentId == 0L || !catIdByKey.containsKey("${c.type}:${c.name}")) {
+                catIdByKey["${c.type}:${c.name}"] = c.id
+            }
+            catIdByPath["${c.type}:$path"] = c.id
+        }
 
-        // 分类：按 名称+类型 对齐，缺的补上；同时记录旧 id → 本机 id 的映射
+        // 分类：按 类型+父分类+名称 对齐，缺的补上；同时记录旧 id → 本机 id 的映射
         val oldIdMap = HashMap<Long, Long>()
         val catArray = root.optJSONArray("categories") ?: JSONArray()
+        val catObjects = ArrayList<JSONObject>()
         for (i in 0 until catArray.length()) {
             val o = catArray.optJSONObject(i) ?: continue
+            if (o.optString("name").trim().isNotEmpty()) catObjects.add(o)
+        }
+        fun importCategory(o: JSONObject, forceParentLocal: Long? = null) {
             val type = o.optInt("type")
             val name = o.optString("name").trim()
-            if (name.isEmpty()) continue
-            val key = "$type:$name"
+            val emoji = o.optString("emoji", if (type == TYPE_INCOME) "✨" else "📦")
+            val oldId = o.optLong("id", -1L)
+            val oldParentId = o.optLong("parentId", 0L)
+            val parentName = o.optString("parentName").trim()
+            val parentLocal = forceParentLocal ?: when {
+                oldParentId <= 0L -> 0L
+                oldIdMap.containsKey(oldParentId) -> oldIdMap[oldParentId]!!
+                parentName.isNotEmpty() -> catIdByKey["$type:0:$parentName"] ?: 0L
+                else -> 0L
+            }
+            val key = "$type:$parentLocal:$name"
             var localId = catIdByKey[key]
             if (localId == null) {
-                localId = addCategoryInternal(name, o.optString("emoji", if (type == TYPE_INCOME) "✨" else "📦"), type)
+                localId = addCategoryInternal(name, emoji, type, parentLocal)
                 catIdByKey[key] = localId
+                localCatNameById[localId] = name
+                if (parentLocal == 0L) {
+                    // 兼容旧格式（无 parentId 的备份）按 类型+名称 查找一级分类
+                    if (!catIdByKey.containsKey("$type:$name")) catIdByKey["$type:$name"] = localId
+                    catIdByPath["$type:$name"] = localId
+                } else {
+                    val pName = parentName.ifEmpty { localCatNameById[parentLocal] ?: "" }
+                    if (pName.isNotEmpty()) catIdByPath["$type:$pName/$name"] = localId
+                }
             }
-            val oldId = o.optLong("id", -1L)
             if (oldId > 0) oldIdMap[oldId] = localId
         }
+        // 先导入一级分类，再导入二级分类，保证父分类 id 已建立
+        catObjects.filter { it.optLong("parentId", 0L) <= 0L }.forEach { importCategory(it) }
+        catObjects.filter { it.optLong("parentId", 0L) > 0L }.forEach { importCategory(it) }
         fun fallbackCat(type: Int): Long =
-            catIdByKey["$type:其他"]
-                ?: _categories.value.firstOrNull { it.type == type }?.id
+            catIdByKey["$type:0:其他"] ?: catIdByKey["$type:其他"]
+                ?: _categories.value.firstOrNull { it.type == type && it.parentId == 0L }?.id
                 ?: catIdByKey.values.firstOrNull()
                 ?: 0L
 
-        fun resolveCat(oldId: Long, type: Int, name: String): Long {
-            if (name.isNotBlank()) catIdByKey["$type:$name"]?.let { return it }
+        fun resolveCat(oldId: Long, type: Int, name: String, path: String = ""): Long {
+            if (path.isNotBlank()) catIdByPath["$type:$path"]?.let { return it }
+            if (name.isNotBlank()) {
+                catIdByKey["$type:0:$name"]?.let { return it }
+                catIdByKey["$type:$name"]?.let { return it }
+            }
             if (oldId > 0) oldIdMap[oldId]?.let { return it }
             return fallbackCat(type)
         }
@@ -1125,7 +1189,7 @@ class LedgerRepository(context: Context) {
             if (name.isEmpty()) continue
             val type = o.optInt("type")
             val amount = o.optLong("amountCents")
-            val cat = resolveCat(o.optLong("categoryId"), type, o.optString("categoryName"))
+            val cat = resolveCat(o.optLong("categoryId"), type, o.optString("categoryName"), o.optString("categoryPath"))
             val sig = "$name|$type|$amount|$cat"
             if (sig in existingTpl) continue
             existingTpl.add(sig)
@@ -1160,7 +1224,7 @@ class LedgerRepository(context: Context) {
                 TxRecord(
                     type = type,
                     amountCents = amount,
-                    categoryId = resolveCat(o.optLong("categoryId"), type, o.optString("categoryName")),
+                    categoryId = resolveCat(o.optLong("categoryId"), type, o.optString("categoryName"), o.optString("categoryPath")),
                     note = o.optString("note"),
                     merchant = o.optString("merchant"),
                     timeMillis = time,

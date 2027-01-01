@@ -143,8 +143,8 @@ class LedgerViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun addCategory(name: String, emoji: String, type: Int) {
-        viewModelScope.launch { withContext(Dispatchers.IO) { repo.addCategory(name, emoji, type) } }
+    fun addCategory(name: String, emoji: String, type: Int, parentId: Long = 0L) {
+        viewModelScope.launch { withContext(Dispatchers.IO) { repo.addCategory(name, emoji, type, parentId) } }
     }
 
     fun renameCategory(id: Long, name: String) {
