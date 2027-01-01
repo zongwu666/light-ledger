@@ -1,6 +1,27 @@
 {
   "releases": [
     {
+      "versionCode": 53,
+      "versionName": "1.52",
+      "date": "2027-01-01",
+      "title": "新增自定义二级分类：主分类下可以再分小类",
+      "points": [
+        "分类管理支持给任意一级分类添加自定义二级分类（例如在「餐饮」下添加「吃饭」「买菜」），最多两级，也可以单独删除二级分类",
+        "记账选分类时先选一级分类，下方会展开它的二级分类；选中二级分类后流水按小类记录，不填图标时自动沿用父分类图标",
+        "统计和筛选按实际选中的分类展示；备份导出与恢复会完整保留父子关系，旧账本升级时自动迁移，不丢已有记录；全量单元测试通过"
+      ],
+      "apkUrl": "https://github.com/zongwu666/light-ledger/releases/download/v1.52/light-ledger-v1.52.apk",
+      "apkMirrorUrls": [
+        "https://ghfast.top/https://github.com/zongwu666/light-ledger/releases/download/v1.52/light-ledger-v1.52.apk",
+        "https://ghproxy.net/https://github.com/zongwu666/light-ledger/releases/download/v1.52/light-ledger-v1.52.apk",
+        "https://gh-proxy.com/https://github.com/zongwu666/light-ledger/releases/download/v1.52/light-ledger-v1.52.apk",
+        "https://github.com/zongwu666/light-ledger/releases/download/v1.52/light-ledger-v1.52.apk"
+      ],
+      "apkSize": 37338016,
+      "sha256": "d209adca60576f406404a7310b93f42cdf1759a5f3874d4859cad15d8ec3de3d",
+      "htmlUrl": "https://github.com/zongwu666/light-ledger/releases/tag/v1.52"
+    },
+    {
       "versionCode": 52,
       "versionName": "1.51",
       "date": "2026-12-31",
